@@ -81,6 +81,49 @@ describe('queueProgress', () => {
       total: 0, queued: 0, inFlight: 0, done: 0, ratio: 0,
     });
   });
+
+  describe('scoped to a session', () => {
+    /** Finished at `at` — the log says when, which is what the scope reads. */
+    const doneAt = (url: string, at: number): JobUrlEntry => {
+      const e = makeEntry(url, 100);
+      return { ...e, status: 'done', updatedAt: at, history: [...e.history, { status: 'done', at }] };
+    };
+
+    it('leaves out postings finished before the session started — yesterday\'s queue is not today\'s', () => {
+      const yesterday = Array.from({ length: 100 }, (_, i) => doneAt(`old${i}`, 500));
+      const today = list(...Array.from({ length: 10 }, (_, i): [string, JobUrlStatus] => [`new${i}`, 'new']));
+      const p = queueProgress([...yesterday, ...today], [], 1000);
+      expect(p).toEqual({ total: 10, queued: 10, inFlight: 0, done: 0, ratio: 0 });
+    });
+
+    it('counts a posting finished during the session as done, out of the same total', () => {
+      const l = [doneAt('a', 2000), ...list(['b', 'new'], ['c', 'new'])];
+      expect(queueProgress(l, ['b'], 1000)).toEqual({
+        total: 3, queued: 1, inFlight: 1, done: 1, ratio: 1 / 3,
+      });
+    });
+
+    it('reads the latest finish — a posting reopened and finished again today belongs to today', () => {
+      const e = doneAt('a', 500);
+      const again: JobUrlEntry = {
+        ...e,
+        history: [...e.history, { status: 'new', at: 600 }, { status: 'done', at: 1500 }],
+      };
+      expect(queueProgress([again], [], 1000).done).toBe(1);
+    });
+
+    it('with no session running, is the next queue: what is waiting, nothing done yet', () => {
+      const l = [doneAt('a', 500), ...list(['b', 'new'])];
+      expect(queueProgress(l, [], Infinity)).toEqual({
+        total: 1, queued: 1, inFlight: 0, done: 0, ratio: 0,
+      });
+    });
+
+    it('falls back to updatedAt for a finished posting with no finish in its log', () => {
+      const e: JobUrlEntry = { ...makeEntry('a', 100), status: 'done', updatedAt: 2000 };
+      expect(queueProgress([e], [], 1000).done).toBe(1);
+    });
+  });
 });
 
 describe('progressDots', () => {

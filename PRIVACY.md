@@ -55,9 +55,12 @@ cover letter, and your settings — to a hidden per-application folder in your o
 Google Drive, using the `drive.appdata` scope. That scope gives the extension no
 visibility of any other file in your Drive. **The answers you've typed, the OAuth
 client and its sign-in tokens are never synced**, and neither are three settings
-that belong to one browser: the on/off switch, the "Sync this browser" switch and
-where the review card sits. Options → Sync lists exactly what syncs and what stays.
-Sync runs when you press "Sync now" and once at browser startup — never on a timer.
+that belong to one browser: the on/off switch, the "Sync this browser" and "Sync
+automatically" switches and where the review card sits. Options → Sync lists exactly
+what syncs and what stays. Sync runs when you press "Sync now", once at browser
+startup, and — with "Sync automatically" on (the default) — a few seconds after
+anything that syncs changes on this browser, and when you open Options. Never on a
+timer.
 
 ## Reading web pages
 

@@ -68,6 +68,12 @@ export const MSG = {
    * that is the auth module's business.
    */
   SYNC_SET_CLIENT: 'CF_SYNC_SET_CLIENT',
+  /**
+   * options -> background: Options just opened — sync if "Sync automatically" is
+   * on and the last sync is more than a minute old, so the other browser's changes
+   * come in. Goes through the same guard as every automatic sync (`syncIfReady`).
+   */
+  SYNC_AUTO: 'CF_SYNC_AUTO',
 } as const;
 
 /** Session snapshot shown by the popup, the options queue, and the modal strip. */
@@ -124,6 +130,10 @@ export interface SyncState {
   account?: string;
   lastSyncAt?: number;
   lastError?: string;
+  /** A sync is running right now — the badge's "Syncing…". */
+  running?: boolean;
+  /** Connected, but the first merge is waiting for the user's Combine. */
+  awaitingConfirm?: boolean;
   /** What is held here and on the far side — the first-merge confirmation. */
   pending?: {
     local: SnapshotSummary;
@@ -171,4 +181,5 @@ export type Message =
   // this one, and that is worth one look before it happens.
   | { type: typeof MSG.SYNC_NOW; confirmed?: boolean }
   | { type: typeof MSG.SYNC_STATE }
+  | { type: typeof MSG.SYNC_AUTO }
   | { type: typeof MSG.SYNC_SET_CLIENT; clientId: string; clientSecret: string };

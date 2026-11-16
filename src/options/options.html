@@ -18,7 +18,15 @@
 
     <div class="topbar">
       <div class="topbar-inner">
-        <h1>Chromium Filler</h1>
+        <div class="topbar-head">
+          <h1>Chromium Filler</h1>
+          <!-- Whether this browser is in step with the other — drawn by options.ts
+               from the background's sync state, and only once an account is
+               connected. A link, because the answer to "why?" is the Sync tab. -->
+          <a id="sync-badge" class="chip sync-badge" href="#sync" hidden>
+            <span class="cf-dot" aria-hidden="true"></span><span class="sync-badge-text"></span>
+          </a>
+        </div>
         <div class="tabs" role="tablist" aria-label="Sections">
           <button class="tab" role="tab" id="tab-queue" aria-controls="panel-queue" aria-selected="true">Queue</button>
           <button class="tab" role="tab" id="tab-profile" aria-controls="panel-profile" aria-selected="false">Profile</button>
@@ -69,8 +77,22 @@
             </label>
             <button id="session-toggle" class="primary">Start session</button>
           </div>
+        </section>
 
-          <h3>Postings</h3>
+        <!-- Between the session and the list it feeds: paste, one press, and the
+             links are queued — the dialog below says how many, with an Undo. -->
+        <section id="import-section">
+          <h2>Add to the queue</h2>
+          <p class="hint">Paste a messy blob of text — every link in it is picked out, tidied and added once.</p>
+          <textarea id="urls-paste" rows="5" placeholder="Paste anything containing links…"></textarea>
+          <div class="row">
+            <button id="add-urls">Add to queue</button>
+            <span id="extract-status" class="status" role="status" aria-live="polite"></span>
+          </div>
+        </section>
+
+        <section id="postings-section">
+          <h2>Postings</h2>
           <div class="filters" id="url-filters" role="group" aria-label="Filter by status"></div>
           <input type="search" id="url-search" class="search" placeholder="Search by host or path…" />
 
@@ -87,19 +109,18 @@
             <button id="clear-cancel">Cancel</button>
             <button id="clear-really" class="btn-danger">Delete</button>
           </div>
-
         </section>
 
-        <section id="import-section">
-          <h2>Import URLs</h2>
-          <p class="hint">Paste a messy blob of text — every URL in it is extracted, normalized and deduped.</p>
-          <textarea id="urls-paste" rows="6" placeholder="Paste anything containing links…"></textarea>
-          <div class="row">
-            <button id="extract-urls" class="primary">Extract URLs</button>
-            <span id="extract-status" class="status" role="status" aria-live="polite"></span>
+        <!-- What one press of "Add to queue" did, with the way back. Modal, so the
+             Undo cannot time out from under the user the way a toast does. -->
+        <dialog id="add-dialog" class="dialog" aria-labelledby="add-dialog-title">
+          <h2 id="add-dialog-title"></h2>
+          <p id="add-dialog-detail" class="hint"></p>
+          <div class="dialog-actions">
+            <button id="add-undo">Undo</button>
+            <button id="add-done" class="primary" autofocus>Done</button>
           </div>
-          <div id="urls-preview"></div>
-        </section>
+        </dialog>
       </div>
 
       <!-- ---------------- Profile ---------------- -->
@@ -246,6 +267,10 @@
               <div class="setrow-text"><h5>Keep queued links in the browser</h5></div>
               <label class="switch"><input type="checkbox" id="keep-in-browser" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
             </div>
+            <div class="setrow">
+              <div class="setrow-text"><h5>Turn on for the queue</h5></div>
+              <label class="switch"><input type="checkbox" id="queue-turns-on" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
+            </div>
           </div>
 
           <h3 id="panels-heading">Review card — size &amp; position</h3>
@@ -346,6 +371,12 @@
               <button id="sync-connect" class="btn">Connect</button>
               <button id="sync-now" class="btn">Sync now</button>
               <button id="sync-disconnect" class="btn">Disconnect</button>
+            </div>
+            <div class="settings-list sync-auto-row">
+              <div class="setrow">
+                <div class="setrow-text"><h5>Sync automatically</h5></div>
+                <label class="switch"><input type="checkbox" id="sync-auto" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
+              </div>
             </div>
           </div>
           <p id="sync-status" class="status" role="status" aria-live="polite"></p>

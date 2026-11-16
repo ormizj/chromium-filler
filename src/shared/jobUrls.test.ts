@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   ALL_JOB_STATUSES, addUrls, applyStatus, deleteUrl, finishOnClose, jobUrlStats, makeEntry,
   normalizeEntry, pruneTombstones, recordStatus, removeUrl, statusForUrl, TOMBSTONE_TTL_MS,
-  visibleUrls,
+  visibleUrls, lastAddedAt,
 } from './jobUrls';
 import type { JobUrlEntry } from './types';
 
@@ -67,6 +67,41 @@ describe('addUrls — unique by URL', () => {
     const { list, added } = addUrls([], ['https://x.com/1', 'https://x.com/1'], 1000);
     expect(added).toBe(1);
     expect(list).toHaveLength(1);
+  });
+
+  it('names the URLs it added, so the add can be undone exactly', () => {
+    const first = addUrls([], ['https://x.com/1'], 1000).list;
+    const { addedUrls } = addUrls(first, ['https://x.com/1', 'https://x.com/2', 'https://x.com/3'], 2000);
+    expect(addedUrls).toEqual(['https://x.com/2', 'https://x.com/3']);
+  });
+
+  it('brings back a removed posting as a later event — removing a link must not ban it', () => {
+    const removed = deleteUrl(addUrls([], ['https://x.com/1'], 1000).list, 'https://x.com/1', 2000);
+    const { list, added, addedUrls } = addUrls(removed, ['https://x.com/1'], 3000);
+    expect(added).toBe(1);
+    expect(addedUrls).toEqual(['https://x.com/1']);
+    expect(list).toHaveLength(1);
+    expect(list[0].status).toBe('new');
+    expect(list[0].history.map((h) => h.status)).toEqual(['new', 'deleted', 'new']);
+    expect(visibleUrls(list)).toHaveLength(1);
+  });
+});
+
+describe('lastAddedAt — the order the posting list shows', () => {
+  it('is when the posting was added', () => {
+    const [e] = addUrls([], ['https://x.com/1'], 1000).list;
+    expect(lastAddedAt(e)).toBe(1000);
+  });
+
+  it('is when it was last put back in the queue, for one added again after a removal', () => {
+    const removed = deleteUrl(addUrls([], ['https://x.com/1'], 1000).list, 'https://x.com/1', 2000);
+    const [e] = addUrls(removed, ['https://x.com/1'], 3000).list;
+    expect(lastAddedAt(e)).toBe(3000);
+  });
+
+  it('is not moved by finishing it', () => {
+    const [e] = applyStatus(addUrls([], ['https://x.com/1'], 1000).list, 'https://x.com/1', 'done', 5000);
+    expect(lastAddedAt(e)).toBe(1000);
   });
 });
 

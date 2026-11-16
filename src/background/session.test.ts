@@ -383,3 +383,116 @@ describe('queue membership — what a page is told about itself', () => {
     expect((await sessionTabs()).map(([, u]) => u)).toEqual(['https://j.test/2']);
   });
 });
+
+describe('progress counts this queue, not every queue before it', () => {
+  it('leaves postings finished before the session out of its total', async () => {
+    // Yesterday's queue: two postings, both done before today's session started.
+    const old = addUrls([], ['https://old.test/a', 'https://old.test/b'], 100).list
+      .map((e) => ({ ...e, status: 'done' as const, history: [...e.history, { status: 'done' as const, at: 200 }] }));
+    await saveJobUrls([...old, ...addUrls([], URLS.slice(0, 3), 1000).list]);
+
+    const state = await settled(startSession(1));
+    expect(state.progress.total).toBe(3);
+    expect(state.progress.done).toBe(0);
+
+    const [[tab]] = await sessionTabs();
+    closeTab(tab);
+    await settled(onTabClosed(tab));
+    const after = await sessionState();
+    expect(after.progress.done).toBe(1);
+    expect(after.progress.total).toBe(3);
+  });
+
+  it('tells a queue tab the session-scoped numbers for its chip', async () => {
+    const old = addUrls([], ['https://old.test/a'], 100).list
+      .map((e) => ({ ...e, status: 'done' as const, history: [...e.history, { status: 'done' as const, at: 200 }] }));
+    await saveJobUrls([...old, ...addUrls([], URLS.slice(0, 2), 1000).list]);
+    await settled(startSession(1));
+    const [[tab]] = await sessionTabs();
+    expect((await queueTab(tab)).progress?.total).toBe(2);
+  });
+
+  it('with no session running, reports the next queue: what is waiting', async () => {
+    const old = addUrls([], ['https://old.test/a'], 100).list
+      .map((e) => ({ ...e, status: 'done' as const, history: [...e.history, { status: 'done' as const, at: 200 }] }));
+    await saveJobUrls([...old, ...addUrls([], URLS.slice(0, 4), 1000).list]);
+    const state = await sessionState();
+    expect(state.progress).toMatchObject({ total: 4, done: 0, queued: 4 });
+  });
+});
+
+describe('the on/off switch follows the queue', () => {
+  const switchOn = async () => (await getSettings()).fillAutomatically;
+  const setSwitch = async (on: boolean, turnsOn = true) =>
+    saveSettings({ ...(await getSettings()), fillAutomatically: on, queueTurnsOn: turnsOn });
+
+  it('a queue started while paused turns filling on, and off again once it drains', async () => {
+    await setSwitch(false);
+    await seed(1);
+    await settled(startSession(1));
+    expect(await switchOn()).toBe(true);
+
+    const [[tab]] = await sessionTabs();
+    closeTab(tab);
+    await settled(onTabClosed(tab));
+    expect((await sessionState()).active).toBe(false);
+    expect(await switchOn()).toBe(false);
+  });
+
+  it('leaves a switch that was already on alone when the queue is over', async () => {
+    await setSwitch(true);
+    await seed(1);
+    await settled(startSession(1));
+    const [[tab]] = await sessionTabs();
+    closeTab(tab);
+    await settled(onTabClosed(tab));
+    expect(await switchOn()).toBe(true);
+  });
+
+  it('after Stop, waits for the last queue tab to close — the user may be mid-application', async () => {
+    await setSwitch(false);
+    await seed(3);
+    await settled(startSession(2));
+    await stopSession();
+    expect(await switchOn()).toBe(true);
+
+    const [[t1], [t2]] = await sessionTabs();
+    closeTab(t1);
+    await settled(onTabClosed(t1));
+    expect(await switchOn()).toBe(true);
+    closeTab(t2);
+    await settled(onTabClosed(t2));
+    expect(await switchOn()).toBe(false);
+  });
+
+  it('Stop with no tab open turns it straight back off', async () => {
+    await setSwitch(false);
+    await seed(1);
+    await settled(startSession(1));
+    const [[tab]] = await sessionTabs();
+    closeTab(tab);
+    // The tab closed while the worker slept: Stop is the first thing to hear of it.
+    await stopSession();
+    expect(await switchOn()).toBe(false);
+  });
+
+  it('resizing a running queue does not take the switch\'s original state again', async () => {
+    await setSwitch(false);
+    await seed(3);
+    await settled(startSession(1));
+    await settled(startSession(2)); // a resize: the switch is on now, but was off
+    await stopSession();
+    for (const [tab] of await sessionTabs()) {
+      closeTab(tab);
+      await settled(onTabClosed(tab));
+    }
+    expect(await switchOn()).toBe(false);
+  });
+
+  it('with the setting off, a paused extension stays paused', async () => {
+    await setSwitch(false, false);
+    await seed(1);
+    await settled(startSession(1));
+    expect(await switchOn()).toBe(false);
+  });
+});

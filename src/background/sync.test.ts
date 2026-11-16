@@ -180,6 +180,49 @@ describe('a sync', () => {
     expect(google.stored).toBe(first);
   });
 
+  it('does not upload when the merge left the far side as it was', async () => {
+    // Auto-sync runs far more often than a press did; a run with nothing new on
+    // either side should cost one download, not a write and a version bump.
+    await chrome.storage.local.set({ jobUrls: [entry('https://a.example/1')] });
+    await syncNow(true);
+    const uploads = () => google.driveCalls.filter((c) => c.url.includes('/upload/')).length;
+    const before = uploads();
+
+    const s = await syncNow(true);
+    expect(s.lastError).toBeUndefined();
+    expect(uploads()).toBe(before);
+    expect(s.lastSyncAt).toBeDefined();
+  });
+
+  it('says when something besides the job list arrived, so an open Options page can redraw', async () => {
+    const at = Date.now();
+    google.seed(JSON.stringify(snapshot([], { 'profile.values.firstName': { at, value: 'Ada' } })));
+    await syncNow(true);
+    const { syncStatus } = await chrome.storage.local.get('syncStatus');
+    expect((syncStatus as { arrivedAt?: number }).arrivedAt).toBeGreaterThan(0);
+  });
+
+  it('does not say so when only postings arrived — the queue redraws itself', async () => {
+    google.seed(JSON.stringify(snapshot([entry('https://b.example/1')])));
+    await syncNow(true);
+    const { syncStatus } = await chrome.storage.local.get('syncStatus');
+    expect((syncStatus as { arrivedAt?: number }).arrivedAt).toBeUndefined();
+  });
+
+  it('marks itself running while it runs, for the badge, and clears it after', async () => {
+    let during: unknown;
+    google.beforeList = async () => {
+      during ??= ((await chrome.storage.local.get('syncStatus')).syncStatus as { runningSince?: number })
+        .runningSince;
+    };
+    await chrome.storage.local.set({ jobUrls: [entry('https://a.example/1')] });
+    const s = await syncNow(true);
+    expect(during).toBeGreaterThan(0);
+    expect(s.running).toBe(false);
+    const { syncStatus } = await chrome.storage.local.get('syncStatus');
+    expect((syncStatus as { runningSince?: number }).runningSince).toBeUndefined();
+  });
+
   it('does not write a database it merely failed to understand', async () => {
     await chrome.storage.local.set({ jobUrls: [entry('https://a.example/1')] });
     google.seed('{"schema":999,"jobUrls":[]}');

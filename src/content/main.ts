@@ -181,6 +181,9 @@ class Controller {
     const wasOn = this.settings.fillAutomatically;
     await this.loadState();
     if (keys.some((k) => DOC_KEYS.includes(k))) await this.loadDocs();
+    // A posting finished in another tab moves this queue's count: ask again, or
+    // the chip and the card's strip keep the numbers this page loaded with.
+    if (keys.includes('jobUrls') && this.queue.inQueue && IS_TOP) await this.refreshQueue();
     const on = this.settings.fillAutomatically;
     if (wasOn && !on) { this.pause(); return; }
     if (!wasOn && on) { this.resume(); return; }
@@ -545,6 +548,13 @@ class Controller {
     this.queue = state;
     this.showChip();
     this.render();
+  }
+
+  private async refreshQueue(): Promise<void> {
+    const state = await this.ask<QueueTabState>({ type: MSG.QUEUE_TAB });
+    if (!state?.inQueue) return;
+    this.queue = state;
+    this.chip?.render(state.progress);
   }
 
   private showChip(): void {

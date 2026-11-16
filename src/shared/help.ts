@@ -116,6 +116,15 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
       + 'with no web address at all is not opened.',
     when: 'Turn it off only if you would rather finish those applications in the app.',
   },
+  queueTurnsOn: {
+    title: 'Turn on for the queue',
+    short: 'Starting a queue while paused turns filling on until the queue is over',
+    body: 'If the on/off switch is off when you start a queue, starting it turns the switch '
+      + 'on, so the queue’s tabs are filled. Once the queue is over — it ran out, or you '
+      + 'stopped it and closed its last tab — the switch goes back off. If it was already on, '
+      + 'it is left on.',
+    when: 'Turn it off if a paused extension should stay paused, queue or not.',
+  },
   sessionBatchSize: {
     title: 'Tabs at once',
     body: 'How many job tabs a queue session keeps open. Finishing one — skipping it or '
@@ -138,9 +147,20 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
       + 'that stay on each browser. Both browsers connect to the same Google account, and '
       + 'the data is kept in a folder there that only this extension can see. Neither side '
       + 'overwrites the other: the two are combined, and where both changed the same thing '
-      + 'the more recent change wins. It runs when you press Sync now and once when the '
-      + 'browser starts, never on a timer.',
+      + 'the more recent change wins. It runs when you press Sync now, once when the '
+      + 'browser starts, and — with “Sync automatically” on — a few seconds after you '
+      + 'change anything that syncs, and when you open Options. Never on a timer.',
     when: 'You fill applications from more than one computer, or a computer and a phone.',
+  },
+  syncAutomatically: {
+    title: 'Sync automatically',
+    short: 'Sync a few seconds after a change here, and when Options opens',
+    body: 'A few seconds after anything that syncs changes on this browser — a profile '
+      + 'value, a setting, a lesson, your CV, a posting finished — it syncs by itself, and '
+      + 'it syncs again when you open Options, so the other browser’s changes come in. '
+      + 'Sync now still works whenever you want it. The first sync with a newly connected '
+      + 'account always waits for you to press Combine.',
+    when: 'Turn it off to sync only when you press Sync now (and once at browser start).',
   },
 };
 
@@ -182,6 +202,10 @@ export const LOCAL_SCOPE_TEXT: Record<LocalSetting, ScopeLine> = {
     detail: 'Measured against this screen — another screen needs its own.',
   },
   syncEnabled: { title: 'The “Sync this browser” switch', detail: 'Each browser decides for itself whether to sync.' },
+  syncAutomatically: {
+    title: 'The “Sync automatically” switch',
+    detail: 'Each browser decides for itself whether to sync without a press.',
+  },
   fillAutomatically: {
     title: 'The on/off switch',
     detail: 'Pausing it here leaves your other browsers filling.',

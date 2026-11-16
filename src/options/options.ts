@@ -32,7 +32,7 @@ import { dropField, forget, lessonsFor, targetField } from '../shared/lessons';
 import { isFragile } from '../shared/inputSignature';
 import { extractUrls } from '../shared/urlImport';
 import {
-  ALL_JOB_STATUSES, addUrls, applyStatus, deleteUrl, jobUrlStats, visibleUrls,
+  ALL_JOB_STATUSES, addUrls, applyStatus, deleteUrl, jobUrlStats, lastAddedAt, visibleUrls,
 } from '../shared/jobUrls';
 import { MSG } from '../shared/messages';
 import {
@@ -40,12 +40,14 @@ import {
   getLessons, mutateLessons, getTypedAnswers, mutateTypedAnswers,
   getJobUrls, mutateJobUrls,
 } from '../shared/storage';
-import { JOB_STATUS_LABELS } from '../shared/labels';
+import { JOB_STATUS_LABELS, addedText } from '../shared/labels';
+import { formatDay, formatDayTime } from '../shared/timeText';
+import { syncBadge } from '../shared/syncBadge';
 import {
-  buildSnapshot, mergeIntoLocal, parseSnapshot, snapshotFilename, summarize as summarizeSnapshot,
-  type SnapshotSummary,
+  buildSnapshot, deviceFingerprint, mergeIntoLocal, parseSnapshot, snapshotFilename,
+  summarize as summarizeSnapshot, type SnapshotSummary,
 } from '../shared/syncSnapshot';
-import { SYNCED_SETTINGS, SYNC_DOMAINS, canonical } from '../shared/syncUnits';
+import { SYNCED_SETTINGS, SYNC_DOMAINS } from '../shared/syncUnits';
 import { getCv, getDoc, setDoc, clearDoc } from '../shared/cvStore';
 import { readSyncClient } from '../shared/syncConfig';
 import {
@@ -57,8 +59,12 @@ import { setLimitAttrs } from '../ui/limits';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
-/** How many rows to render before "Show more". A 500-URL import must not build 500 rows. */
-const PAGE_SIZE = 50;
+/**
+ * How many rows to render, and how many more each "Show more" adds. Ten: the
+ * list is newest first, so the first ten are today's links, and a long history of
+ * done postings is a press away rather than a scroll past.
+ */
+const PAGE_SIZE = 10;
 
 function setStatus(el: HTMLElement, text: string, kind: 'ok' | 'err' | '' = ''): void {
   el.textContent = text;
@@ -704,8 +710,11 @@ function initDoc(kind: DocKind, ids: { input: string; current: string; clear: st
   const current = $(ids.current);
   const show = async () => {
     const doc = await getDoc(kind);
+    // The date says which version this is — the one point of a CV that gets
+    // re-uploaded every few weeks. Older files with no date simply have none.
+    const uploaded = doc?.uploadedAt ? ` · uploaded ${formatDay(doc.uploadedAt)}` : '';
     current.textContent = doc
-      ? `Current: ${doc.name} (${Math.round(doc.data.byteLength / 1024)} KB)`
+      ? `Current: ${doc.name} (${Math.round(doc.data.byteLength / 1024)} KB)${uploaded}`
       : 'None stored.';
   };
   input.addEventListener('change', async () => {
@@ -971,6 +980,7 @@ async function initSettings(): Promise<void> {
   const showPill = $<HTMLInputElement>('show-pill');
   const openCard = $<HTMLInputElement>('open-card-filled');
   const keepInBrowser = $<HTMLInputElement>('keep-in-browser');
+  const queueTurnsOn = $<HTMLInputElement>('queue-turns-on');
 
   const settings = await getSettings();
   fillAuto.checked = settings.fillAutomatically;
@@ -980,6 +990,7 @@ async function initSettings(): Promise<void> {
   showPill.checked = settings.showActivePill;
   openCard.checked = settings.openCardWhenFilled;
   keepInBrowser.checked = settings.keepInBrowser;
+  queueTurnsOn.checked = settings.queueTurnsOn;
 
   const persist = async () => {
     const s = await getSettings();
@@ -992,11 +1003,14 @@ async function initSettings(): Promise<void> {
       showActivePill: showPill.checked,
       openCardWhenFilled: openCard.checked,
       keepInBrowser: keepInBrowser.checked,
+      queueTurnsOn: queueTurnsOn.checked,
     });
     setStatus($('settings-status'), 'Saved', 'ok');
   };
 
-  for (const control of [fillAuto, learnTyping, updateFromEdits, rememberTyped, showPill, openCard, keepInBrowser]) {
+  for (const control of [
+    fillAuto, learnTyping, updateFromEdits, rememberTyped, showPill, openCard, keepInBrowser, queueTurnsOn,
+  ]) {
     control.addEventListener('change', persist);
   }
   // The popup's and the card's switch write the same setting; this row follows them.
@@ -1012,6 +1026,7 @@ async function initSettings(): Promise<void> {
   attachRowHelp(showPill, SETTINGS_HELP.showActivePill);
   attachRowHelp(openCard, SETTINGS_HELP.openCardWhenFilled);
   attachRowHelp(keepInBrowser, SETTINGS_HELP.keepInBrowser);
+  attachRowHelp(queueTurnsOn, SETTINGS_HELP.queueTurnsOn);
   attachHelp($('queue-settings-heading'), CONCEPT_HELP.sessions);
 
   // What the stored rectangle *is* — that a drag on a page does not write it, that
@@ -1328,46 +1343,58 @@ function previewData(layout: ModalLayout): ModalData {
 
 /* ---------------- URL import ---------------- */
 
-let previewUrls: string[] = [];
+/** The links the last "Add to queue" added — what the dialog's Undo takes out. */
+let lastAdded: string[] = [];
 
-function renderPreview(): void {
-  const box = $('urls-preview');
-  if (previewUrls.length === 0) { box.replaceChildren(); return; }
-
-  const head = document.createElement('b');
-  head.textContent = `${previewUrls.length} URL(s) found.`;
-  const ul = document.createElement('ul');
-  ul.append(...previewUrls.map((u) => {
-    const li = document.createElement('li');
-    li.textContent = u;
-    return li;
-  }));
-  const add = document.createElement('button');
-  add.className = 'primary';
-  add.textContent = `Add ${previewUrls.length} to the queue`;
-  add.addEventListener('click', addParsed);
-
-  box.replaceChildren(head, ul, add);
-}
-
-async function addParsed(): Promise<void> {
-  const before = previewUrls.length;
-  let added = 0;
+/**
+ * One press: pick the links out of the paste and queue the new ones, then say
+ * how many in a dialog with an Undo. Nothing found, or nothing new, is said on
+ * the status line instead — there is nothing to undo.
+ */
+async function addFromPaste(): Promise<void> {
+  const textarea = $<HTMLTextAreaElement>('urls-paste');
+  const found = extractUrls(textarea.value);
+  if (found.length === 0) {
+    setStatus($('extract-status'), 'No links found in that text', 'err');
+    return;
+  }
+  let added: string[] = [];
   await mutateJobUrls((list) => {
-    const res = addUrls(list, previewUrls);
-    added = res.added;
+    const res = addUrls(list, found);
+    added = res.addedUrls;
     return res.list;
   });
-  previewUrls = [];
-  ($('urls-paste') as HTMLTextAreaElement).value = '';
-  renderPreview();
+  const text = addedText(added.length, found.length - added.length);
+  textarea.value = '';
+  shownCount = PAGE_SIZE;
   await renderQueue();
-  const dupes = before - added;
-  setStatus(
-    $('extract-status'),
-    `Added ${added} new URL(s)${dupes > 0 ? ` · ${dupes} already in the queue` : ''}`,
-    'ok',
-  );
+  if (added.length === 0) {
+    setStatus($('extract-status'), text.title, 'ok');
+    return;
+  }
+  lastAdded = added;
+  $('add-dialog-title').textContent = text.title;
+  const detail = $('add-dialog-detail');
+  detail.textContent = text.detail;
+  detail.hidden = !text.detail;
+  const dialog = $<HTMLDialogElement>('add-dialog');
+  if (!dialog.open) dialog.showModal();
+}
+
+/**
+ * Take the last add back out: a tombstone per link, as any removal is, so the
+ * other browser removes them too if a sync ran in between — and pasting the same
+ * links again adds them again (`addUrls` revives a tombstone).
+ */
+async function undoAdd(): Promise<void> {
+  const urls = lastAdded;
+  lastAdded = [];
+  $<HTMLDialogElement>('add-dialog').close();
+  if (urls.length === 0) return;
+  const now = Date.now();
+  await mutateJobUrls((list) => urls.reduce((acc, url) => deleteUrl(acc, url, now), list));
+  await renderQueue();
+  setStatus($('extract-status'), `Took ${urls.length === 1 ? 'that link' : `those ${urls.length} links`} back out`, 'ok');
 }
 
 /* ---------------- Queue ---------------- */
@@ -1376,10 +1403,7 @@ let urlFilter: JobUrlStatus | 'all' = 'all';
 let urlQuery = '';
 let shownCount = PAGE_SIZE;
 
-function fmtDate(ts?: number): string {
-  if (!ts) return '';
-  return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-}
+const fmtDate = (ts?: number): string => formatDay(ts);
 
 /** Host + a trimmed path — a full wrapped URL made every row a different height. */
 function shortUrl(url: string): string {
@@ -1441,11 +1465,14 @@ function visibleEntries(list: JobUrlEntry[]): JobUrlEntry[] {
   const q = urlQuery.trim().toLowerCase();
   // Removed postings stay in the database as tombstones so a sync cannot
   // resurrect them (see jobUrls.deleteUrl); they are never shown.
+  // Newest first: the links just added are the ones being looked for. Stable, so
+  // one paste keeps its own order. Sorted here, not in storage — sync re-sorts
+  // the stored list by URL.
   return visibleUrls(list).filter((e) => {
     if (urlFilter !== 'all' && e.status !== urlFilter) return false;
     if (q && !e.url.toLowerCase().includes(q)) return false;
     return true;
-  });
+  }).sort((a, b) => lastAddedAt(b) - lastAddedAt(a));
 }
 
 async function renderQueue(): Promise<void> {
@@ -1467,7 +1494,7 @@ async function renderQueue(): Promise<void> {
     // Clear all the raw list is still full and this read "Nothing matches this
     // filter." to someone who had not set one.
     empty.textContent = visibleUrls(list).length === 0
-      ? 'No postings yet — paste some links under “Import URLs”.'
+      ? 'No postings yet — paste some links under “Add to the queue”.'
       : 'Nothing matches this filter.';
     ul.replaceChildren(empty);
   } else {
@@ -1500,7 +1527,7 @@ function urlRow(entry: JobUrlEntry): HTMLElement {
   chip.textContent = JOB_STATUS_LABELS[entry.status as JobUrlStatus] ?? entry.status;
 
   const info = document.createElement('small');
-  const bits = [`added ${fmtDate(entry.addedAt)}`];
+  const bits = [`added ${fmtDate(lastAddedAt(entry))}`];
   const doneAt = entry.status === 'done'
     ? entry.history.filter((h) => h.status === 'done').at(-1)?.at
     : undefined;
@@ -1667,7 +1694,9 @@ async function renderSession(list: JobUrlEntry[]): Promise<void> {
     toggle.className = 'primary';
     toggle.disabled = queued === 0;
   }
-  sub.textContent = p ? `${p.done}/${p.total} done` : '';
+  // This queue's tally — the postings finished since it started, out of those
+  // plus what is left (`queueProgress`), not every posting ever done.
+  sub.textContent = p && p.total > 0 ? `${p.done}/${p.total} done` : '';
 
   if (document.activeElement !== batch) {
     batch.value = String(session?.batchSize ?? (await getSettings()).sessionBatchSize);
@@ -1721,12 +1750,11 @@ async function initUrls(): Promise<void> {
   attachHelp($('urls-heading'), CONCEPT_HELP.sessions);
   $('urls-section').querySelector('.hint')!.textContent = CONCEPT_HELP.sessions.short ?? '';
 
-  $('extract-urls').addEventListener('click', () => {
-    const raw = ($('urls-paste') as HTMLTextAreaElement).value;
-    previewUrls = extractUrls(raw);
-    renderPreview();
-    if (previewUrls.length === 0) setStatus($('extract-status'), 'No URLs found', 'err');
-  });
+  $('add-urls').addEventListener('click', () => void addFromPaste());
+  $('add-undo').addEventListener('click', () => void undoAdd());
+  $('add-done').addEventListener('click', () => $<HTMLDialogElement>('add-dialog').close());
+  // Escape or Done: the add stands.
+  $('add-dialog').addEventListener('close', () => { lastAdded = []; });
 
   $('url-search').addEventListener('input', (e) => {
     urlQuery = (e.target as HTMLInputElement).value;
@@ -1751,7 +1779,8 @@ async function initUrls(): Promise<void> {
   // Clearing the database is unrecoverable and used to happen on one tap.
   const confirmBox = $('clear-confirm');
   $('clear-urls').addEventListener('click', async () => {
-    const list = await getJobUrls();
+    // Counted without the tombstones: removed postings are not "in the queue".
+    const list = visibleUrls(await getJobUrls());
     if (list.length === 0) { setStatus($('queue-status'), 'Queue is already empty', 'err'); return; }
     // With sync on this is not a local delete: the entries are tombstoned so the
     // other browser does not resurrect them, which means it clears there too.
@@ -1824,16 +1853,6 @@ function describeHoldings(s: SnapshotSummary): string {
   return `${s.postings} posting(s), ${s.fields} profile field(s) and ${s.lessons} lesson(s)`;
 }
 
-/**
- * What this browser holds besides the job list, as one comparable string —
- * values only. A sync that merely adopts the far side's timestamps for equal
- * values has changed nothing anyone could see, and must not reload the page.
- */
-async function deviceFingerprint(): Promise<string> {
-  const { state } = await buildSnapshot();
-  return canonical(Object.fromEntries(Object.entries(state).map(([k, u]) => [k, u.value])));
-}
-
 /** Where a status line to show after a reload is parked for the next page load. */
 const AFTER_RELOAD_KEY = 'cf-sync-note';
 
@@ -1846,10 +1865,14 @@ const AFTER_RELOAD_KEY = 'cf-sync-note';
  * instead.
  */
 async function showArrived(beforeState: string, statusEl: HTMLElement, note: string): Promise<void> {
-  const after = await deviceFingerprint();
+  await reflectArrival((await deviceFingerprint()) !== beforeState, statusEl, note);
+}
+
+/** `showArrived`'s second half, for when the background already said what changed. */
+async function reflectArrival(changed: boolean, statusEl: HTMLElement, note: string): Promise<void> {
   const unsaved = [...document.querySelectorAll<HTMLElement>('.savebar')].some((b) => !b.hidden);
-  if (after === beforeState || unsaved) {
-    setStatus(statusEl, after === beforeState
+  if (!changed || unsaved) {
+    setStatus(statusEl, !changed
       ? note
       : `${note}. Save your edits, then reload this page to see what arrived.`, 'ok');
     await renderQueue();
@@ -1889,8 +1912,10 @@ async function initSync(): Promise<void> {
   const fileStatus = $('sync-file-status');
   const importInput = $<HTMLInputElement>('sync-import-input');
 
+  const auto = $<HTMLInputElement>('sync-auto');
   attachHelp($('sync-heading'), SETTINGS_HELP.syncEnabled);
   attachRowHelp(toggle, SETTINGS_HELP.syncEnabled);
+  attachRowHelp(auto, SETTINGS_HELP.syncAutomatically);
   attachHelp($('sync-client-heading'), CONCEPT_HELP.syncClient);
   renderSyncScope();
   showNoteFromBeforeReload();
@@ -1901,8 +1926,14 @@ async function initSync(): Promise<void> {
   const showControls = () => {
     for (const el of document.querySelectorAll<HTMLElement>('.sync-when-on')) el.hidden = !toggle.checked;
   };
-  toggle.checked = (await getSettings()).syncEnabled;
+  const initial = await getSettings();
+  toggle.checked = initial.syncEnabled;
+  auto.checked = initial.syncAutomatically;
   showControls();
+  auto.addEventListener('change', async () => {
+    await saveSettings({ ...(await getSettings()), syncAutomatically: auto.checked });
+    setStatus(status, auto.checked ? 'Syncs by itself' : 'Syncs only when you press Sync now', 'ok');
+  });
   toggle.addEventListener('change', async () => {
     showControls();
     await saveSettings({ ...(await getSettings()), syncEnabled: toggle.checked });
@@ -1942,7 +1973,7 @@ async function initSync(): Promise<void> {
     if (s?.configured === false) {
       showAccount('Sync needs a Google OAuth client — see “Google OAuth client” below, and its setup guide', true);
     } else if (connected) {
-      const when = s.lastSyncAt ? `last synced ${fmtDate(s.lastSyncAt)}` : 'not synced yet';
+      const when = s.lastSyncAt ? `last synced ${formatDayTime(s.lastSyncAt)}` : 'not synced yet';
       // Google did not say which account, so the honest thing is to say so
       // rather than print "undefined" where the email goes.
       showAccount(`Syncing through ${s.account ?? 'a Google account'} — ${when}`);
@@ -2028,7 +2059,11 @@ async function initSync(): Promise<void> {
   async function runSync(confirmed: boolean): Promise<void> {
     setStatus(status, 'Syncing…');
     const before = await deviceFingerprint();
+    syncingHere = true;
     const s = await sendBg<SyncState>(MSG.SYNC_NOW, { confirmed });
+    // The run's own `arrivedAt` lands in storage around now; this press answers
+    // for it below, so the page does not reload twice.
+    setTimeout(() => { syncingHere = false; }, 1500);
     if (!s) return setStatus(status, 'No answer from the extension', 'err');
     // Same check as Connect and Save client beside it. Without it a throw from
     // outside `syncNow`'s own catch arrives as `{error}`, which carries no
@@ -2088,7 +2123,67 @@ async function initSync(): Promise<void> {
     }
   });
 
+  // A sync this page did not start — after a change, or the one on opening —
+  // can bring in new values too. The sections that read storage once at load
+  // would then show the old ones, and saving one would re-stamp it over what
+  // arrived; so the page redraws the same way a Sync now does.
+  let seenArrival: number | undefined = (await chrome.storage.local.get('syncStatus'))
+    .syncStatus?.arrivedAt as number | undefined;
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local' || !changes.syncStatus) return;
+    const arrived = (changes.syncStatus.newValue as { arrivedAt?: number } | undefined)?.arrivedAt;
+    void renderSync();
+    if (!arrived || arrived === seenArrival) return;
+    seenArrival = arrived;
+    if (syncingHere) return;
+    void reflectArrival(true, status, 'Synced — changes from your other browser arrived');
+  });
+
   await renderSync();
+}
+
+/** A Sync now from this page is running; it reports its own arrivals. */
+let syncingHere = false;
+
+/* ---------------- Sync badge ---------------- */
+
+/**
+ * The top bar's sync chip: whether this browser is in step with the other, on
+ * every tab. Drawn from the background's sync state (`syncBadge` decides the
+ * state and the words), redrawn whenever the sync's status, its tokens or the
+ * settings change, and every half minute so "2 min ago" keeps counting.
+ */
+async function initSyncBadge(): Promise<void> {
+  const badge = $<HTMLAnchorElement>('sync-badge');
+  const dot = badge.querySelector<HTMLElement>('.cf-dot')!;
+  const text = badge.querySelector<HTMLElement>('.sync-badge-text')!;
+  let pending: Promise<void> | undefined;
+
+  const render = async () => {
+    const [state, settings] = await Promise.all([sendBg<SyncState>(MSG.SYNC_STATE), getSettings()]);
+    const shown = state && !('error' in state)
+      ? syncBadge({ ...state, enabled: settings.syncEnabled })
+      : null;
+    badge.hidden = !shown;
+    if (!shown) return;
+    badge.className = `chip sync-badge ${shown.tone === 'idle' ? '' : shown.tone}`.trim();
+    dot.className = `cf-dot ${shown.tone}`;
+    text.textContent = shown.text;
+    badge.setAttribute('aria-label', `${shown.text} — open the Sync tab`);
+  };
+  const refresh = () => { pending ??= render().finally(() => { pending = undefined; }); };
+
+  badge.addEventListener('click', (e) => {
+    e.preventDefault();
+    selectTab('sync');
+  });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && (changes.syncStatus || changes.syncAuth || changes.settings || changes.syncClient)) {
+      refresh();
+    }
+  });
+  setInterval(refresh, 30_000);
+  await render();
 }
 
 /* ---------------- Getting started ---------------- */
@@ -2210,7 +2305,7 @@ async function main(): Promise<void> {
   initGettingStarted();
   await Promise.all([
     initProfile(), initWordings(), initCustomFields(), initLearned(), initTypedAnswers(), initCv(), initCoverLetter(),
-    initSettings(), initSession(), initUrls(), initSync(),
+    initSettings(), initSession(), initUrls(), initSync(), initSyncBadge(),
   ]);
   await renderGettingStarted();
 
@@ -2244,6 +2339,12 @@ async function main(): Promise<void> {
   // writes storage underneath a booting options page has to wait for this or it
   // races the prune, and the E2E archive spec is exactly that shape.
   document.body.dataset.ready = '1';
+
+  // Opening Options is when someone looks at their data, so pull the other
+  // browser's changes now — if "Sync automatically" is on and the last sync is
+  // over a minute old (the background decides). What arrives comes back through
+  // `syncStatus`, which the Sync tab and the badge already watch.
+  void sendBg(MSG.SYNC_AUTO);
 }
 
 main().catch((e) => console.error('[chromium-filler] options failed', e));

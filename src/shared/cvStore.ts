@@ -16,7 +16,7 @@
 
 import type { CvFile, DocKind, StoredDoc } from './types';
 import { docUnits } from './syncUnits';
-import { stampedSet } from './storage';
+import { getStamps, stampedSet } from './storage';
 
 /**
  * Storage key per document. `resume` is `'cv'` and not `'resumeFile'` because
@@ -73,18 +73,36 @@ async function writeDoc(kind: DocKind, stored: StoredDoc | undefined): Promise<v
   await stampedSet('docs', DOC_KEYS[kind], stored, docUnits({ [kind]: before }), docUnits({ [kind]: stored }));
 }
 
+/**
+ * Store an upload, dated now. The date travels with the file (the doc unit is the
+ * whole stored object), so the other browser shows the same "uploaded" day — and
+ * uploading the same file again is a new upload, dated and synced as one.
+ */
 export async function setDoc(kind: DocKind, file: File): Promise<CvFile> {
-  const doc = await fileToCvFile(file);
-  await writeDoc(kind, { name: doc.name, type: doc.type, dataBase64: arrayBufferToBase64(doc.data) });
+  const doc = { ...(await fileToCvFile(file)), uploadedAt: Date.now() };
+  await writeDoc(kind, {
+    name: doc.name, type: doc.type, dataBase64: arrayBufferToBase64(doc.data), uploadedAt: doc.uploadedAt,
+  });
   return doc;
 }
 
+/**
+ * The stored document, decoded. A file stored before uploads were dated answers
+ * with the time it last changed (its sync stamp), which is the same moment; one
+ * with neither stays undated rather than claiming a day it does not know.
+ */
 export async function getDoc(kind: DocKind): Promise<CvFile | null> {
   const key = DOC_KEYS[kind];
   const raw = await chrome.storage.local.get(key);
   const stored = raw[key] as StoredDoc | undefined;
   if (!stored) return null;
-  return { name: stored.name, type: stored.type, data: base64ToArrayBuffer(stored.dataBase64) };
+  const uploadedAt = stored.uploadedAt ?? ((await getStamps('docs'))[`doc.${kind}`] || undefined);
+  return {
+    name: stored.name,
+    type: stored.type,
+    data: base64ToArrayBuffer(stored.dataBase64),
+    ...(uploadedAt ? { uploadedAt } : {}),
+  };
 }
 
 export async function clearDoc(kind: DocKind): Promise<void> {

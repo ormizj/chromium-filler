@@ -16,7 +16,7 @@ import {
   SYNC_SCHEMA, isSupportedSnapshot, mergeSnapshots, upgradeSnapshot, type Snapshot,
 } from './syncState';
 import {
-  fromUnits, toUnits, unitDomain, type DeviceState, type Stamps, type UnitMap,
+  canonical, fromUnits, toUnits, unitDomain, type DeviceState, type Stamps, type UnitMap,
 } from './syncUnits';
 import type { DocKind, JobUrlEntry, Lesson, Settings, StoredDoc } from './types';
 
@@ -77,6 +77,39 @@ async function readLocal(): Promise<Local> {
 export async function buildSnapshot(): Promise<Snapshot> {
   const local = await readLocal();
   return { schema: SYNC_SCHEMA, jobUrls: local.jobUrls, state: toUnits(local.device, local.stamps) };
+}
+
+/**
+ * What this browser holds besides the job list, as one comparable string —
+ * values only. A sync that merely adopts the far side's timestamps for equal
+ * values has changed nothing anyone could see: it must not reload the page.
+ * The background compares it across a sync to say whether anything arrived
+ * (`syncStatus.arrivedAt`).
+ */
+export async function deviceFingerprint(snapshot?: Snapshot): Promise<string> {
+  const { state } = snapshot ?? await buildSnapshot();
+  return canonical(Object.fromEntries(Object.entries(state).map(([k, u]) => [k, u.value])));
+}
+
+/**
+ * A short digest of everything that syncs, stamps and all — so the background
+ * can tell "something changed since the last sync" from "that change event was
+ * the sync's own write" without keeping a copy of the snapshot (the CV alone can
+ * be megabytes). cyrb53: not cryptographic, and it need not be — a collision
+ * would only skip one automatic sync until the next change.
+ */
+export function snapshotDigest(snapshot: Snapshot): string {
+  const text = canonical(snapshot);
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `${text.length.toString(36)}-${(4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36)}`;
 }
 
 /**

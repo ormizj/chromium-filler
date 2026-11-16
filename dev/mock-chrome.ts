@@ -175,6 +175,7 @@ function contentReply(msg: { type?: string }): StatusResponse {
 /* --- Fake queue session: enough to drive the options queue UI. --- */
 
 let sessionActive = false;
+let sessionStartedAt = 0;
 let sessionBatch = DEFAULT_SETTINGS.sessionBatchSize;
 /** URLs the simulated session has "open"; no real tabs exist in the harness. */
 let openUrls: string[] = [];
@@ -192,7 +193,9 @@ function sessionSnapshot(): SessionState {
   return {
     active: sessionActive,
     batchSize: sessionBatch,
-    progress: queueProgress(readJobUrls(), openUrls),
+    // Scoped as the background scopes it: this session's finished postings, or —
+    // with none running — the next queue, what is waiting.
+    progress: queueProgress(readJobUrls(), openUrls, sessionActive ? sessionStartedAt : Infinity),
   };
 }
 
@@ -212,10 +215,28 @@ function readSyncClientSync(): SyncClient {
   return normalizeClient(readAll().syncClient as Partial<SyncClient> | undefined);
 }
 
+/**
+ * `&sync=synced|running|failed|confirm|never` — a connected account in that
+ * state, for the sync badge in the Options top bar and the popup's footer line.
+ * Without it the harness is never connected: there is no OAuth flow behind it.
+ */
+const SYNC_MODE = new URLSearchParams(location.search).get('sync');
+
 function fakeSyncState(): SyncState {
   const { clientId } = readSyncClientSync();
-  // Never connected: there is no OAuth flow behind the harness, and pretending
-  // otherwise would show a Sync tab offering to sync through nothing.
+  if (SYNC_MODE) {
+    const connected: SyncState = {
+      configured: true, connected: true, clientId: '1234.apps.googleusercontent.com', account: 'ada@example.com',
+    };
+    const now = Date.now();
+    switch (SYNC_MODE) {
+      case 'running': return { ...connected, running: true, lastSyncAt: now - 20 * 60_000 };
+      case 'failed': return { ...connected, lastSyncAt: now - 3 * 3600_000, lastError: 'Could not reach Google Drive.' };
+      case 'confirm': return { ...connected, awaitingConfirm: true };
+      case 'never': return connected;
+      default: return { ...connected, lastSyncAt: now - 2 * 60_000 };
+    }
+  }
   return { configured: clientId.length > 0, connected: false, clientId };
 }
 
@@ -234,6 +255,7 @@ function backgroundReply(
       return fakeSyncState();
     }
     case MSG.SESSION_START:
+      if (!sessionActive) sessionStartedAt = Date.now();
       sessionActive = true;
       if (msg.batchSize) sessionBatch = msg.batchSize;
       topUp();

@@ -258,13 +258,14 @@ describe('design system — no hover repaints the primary button', () => {
 });
 
 describe('design system — every status is complete', () => {
-  const ICONS: Record<'ok' | 'warn' | 'none', string> = {
+  const ICONS: Record<'ok' | 'warn' | 'none' | 'idle', string> = {
     ok: '--icon-check',
     warn: '--icon-alert',
     none: '--icon-teach',
+    idle: '--icon-dash',
   };
 
-  for (const cls of ['ok', 'warn', 'none'] as const) {
+  for (const cls of ['ok', 'warn', 'none', 'idle'] as const) {
     it(`.cf-dot.${cls} has a colour, an icon, and its icon token`, () => {
       const rule = new RegExp(`\\.cf-dot\\.${cls}\\s*\\{[\\s\\S]*?--i:\\s*var\\(${ICONS[cls]}\\)`);
       expect(primitivesCss, `.cf-dot.${cls} must set --i: var(${ICONS[cls]})`).toMatch(rule);

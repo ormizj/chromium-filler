@@ -49,7 +49,7 @@ export function nextBatch(
 }
 
 export interface QueueProgress {
-  /** Every entry in the database. */
+  /** The postings in scope: waiting, open, and done within the scope (see `queueProgress`). */
   total: number;
   /** Waiting to be opened. */
   queued: number;
@@ -85,8 +85,27 @@ export function progressDots(progress: QueueProgress, max = 7): ProgressDot[] {
     i < filled ? 'done' : i < filled + live ? 'now' : 'waiting');
 }
 
-/** Summarize the queue for the popup, modal, and options headers. */
-export function queueProgress(rawList: JobUrlEntry[], inFlight: string[]): QueueProgress {
+/** When a finished posting was finished: its latest `done` event, else `updatedAt`. */
+function finishedAt(entry: JobUrlEntry): number {
+  for (let i = entry.history.length - 1; i >= 0; i--) {
+    if (entry.history[i].status === 'done') return entry.history[i].at;
+  }
+  return entry.updatedAt;
+}
+
+/**
+ * Summarize the queue for the popup, modal, and options headers.
+ *
+ * `since` scopes it to one session. A posting belongs to the session when it is
+ * still waiting (it will be opened) or was finished at or after `since` — so a
+ * queue of 10 started today reads x/10, not x/110 with yesterday's hundred in
+ * it. Links imported mid-session are waiting, so they join the total; a posting
+ * finished on the other browser during the session counts, because sync carries
+ * the event's time. The session passes its `startedAt`, or `Infinity` when none
+ * is running: then this is the *next* queue — what is waiting, nothing done yet.
+ * The default `0` is the whole database.
+ */
+export function queueProgress(rawList: JobUrlEntry[], inFlight: string[], since = 0): QueueProgress {
   // A tombstone is a posting the user removed; counting it would leave the
   // session reporting progress against a denominator it can never finish.
   const list = visibleUrls(rawList);
@@ -95,16 +114,20 @@ export function queueProgress(rawList: JobUrlEntry[], inFlight: string[]): Queue
   let done = 0;
   let live = 0;
   for (const entry of list) {
-    if (open.has(entry.url)) live++;
-    // A waiting posting with a tab on it is in flight, not queued.
-    if (entry.status === WAITING && !open.has(entry.url)) queued++;
-    else if (entry.status === 'done') done++;
+    if (entry.status === WAITING) {
+      // A waiting posting with a tab on it is in flight, not queued.
+      if (open.has(entry.url)) live++;
+      else queued++;
+    } else if (entry.status === 'done' && finishedAt(entry) >= since) {
+      done++;
+    }
   }
+  const total = queued + live + done;
   return {
-    total: list.length,
+    total,
     queued,
     inFlight: live,
     done,
-    ratio: list.length === 0 ? 0 : done / list.length,
+    ratio: total === 0 ? 0 : done / total,
   };
 }

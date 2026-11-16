@@ -71,6 +71,26 @@ async function bootPage(name: 'popup' | 'options'): Promise<void> {
 
   await import(/* @vite-ignore */ `${base}/${name}.ts`);
 
+  // The Queue tab right after one press of "Add to queue": the dialog with its
+  // Undo, over the list the links just joined.
+  if (state === 'queue-added') {
+    const add = () => {
+      const paste = document.getElementById('urls-paste') as HTMLTextAreaElement | null;
+      if (!paste) return;
+      paste.value = [
+        'Saw these today: https://jobs.acme.test/postings/2001 and',
+        'https://careers.widget.dev/postings/2002, plus https://boards.example/postings/1000 again.',
+      ].join('\n');
+      document.getElementById('add-urls')?.click();
+    };
+    if (document.body.dataset.ready) add();
+    else new MutationObserver((_, obs) => {
+      if (!document.body.dataset.ready) return;
+      obs.disconnect();
+      add();
+    }).observe(document.body, { attributes: true, attributeFilter: ['data-ready'] });
+  }
+
   // A closed <details> is a state a screenshot cannot reach: opening it takes a
   // click, and the whole point of the harness is that it does not.
   if (state === 'wordings') {

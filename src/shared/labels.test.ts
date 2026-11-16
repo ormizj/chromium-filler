@@ -9,7 +9,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   ACTION_LABELS, FLOW_TEXT, JOB_STATUS_LABELS, STATUS_TEXT,
-  pillText, queueChipText, type ActionKey,
+  addedText, pillText, queueChipText, type ActionKey,
 } from './labels';
 import { STATUS_LABELS } from './fieldStatus';
 import { DOT_LEGEND } from './help';
@@ -75,5 +75,24 @@ describe('queueChipText', () => {
   it('carries the position, and stays short', () => {
     expect(queueChipText(4, 12)).toBe('Queue · 4/12');
     expect(queueChipText(0, 0)).toBe('Queue');
+  });
+});
+
+describe('addedText — what one press of "Add to queue" did', () => {
+  it('counts what was added, and what was already there', () => {
+    expect(addedText(10, 2)).toEqual({
+      title: 'Added 10 links to the queue',
+      detail: '2 were already in it.',
+    });
+    expect(addedText(1, 1)).toEqual({ title: 'Added 1 link to the queue', detail: '1 was already in it.' });
+  });
+
+  it('says nothing about duplicates when there were none', () => {
+    expect(addedText(3, 0).detail).toBe('');
+  });
+
+  it('says so when every link was already queued', () => {
+    expect(addedText(0, 4).title).toBe('All 4 links are already in the queue');
+    expect(addedText(0, 1).title).toBe('That link is already in the queue');
   });
 });

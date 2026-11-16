@@ -233,6 +233,31 @@ button.reset-link {
   border-color: var(--border-strong);
 }
 
+.sync-line {
+  margin-top: var(--space-4);
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: center;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  text-decoration: none;
+}
+.sync-line[hidden] {
+  display: none;
+}
+.sync-line .cf-dot {
+  width: 12px;
+  height: 12px;
+}
+.sync-line:hover {
+  color: var(--fg);
+}
+/* The line sits right above the build stamp; one gap between them is enough. */
+.sync-line:not([hidden]) + .build {
+  margin-top: var(--space-2);
+}
+
 .build {
   margin-top: var(--space-4);
   display: flex;

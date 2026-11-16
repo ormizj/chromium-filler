@@ -46,8 +46,8 @@ const full = (): DeviceState => device({
 });
 
 describe('the settings split', () => {
-  it('keeps the card layout, the sync switch and the on/off switch on the device', () => {
-    expect([...LOCAL_SETTINGS].sort()).toEqual(['fillAutomatically', 'modalLayout', 'syncEnabled']);
+  it('keeps the card layout, the two sync switches and the on/off switch on the device', () => {
+    expect([...LOCAL_SETTINGS].sort()).toEqual(['fillAutomatically', 'modalLayout', 'syncAutomatically', 'syncEnabled']);
   });
 
   it('puts every other setting on the synced side, and none on both', () => {

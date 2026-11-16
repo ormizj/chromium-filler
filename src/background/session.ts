@@ -20,8 +20,8 @@
  */
 
 import type { QueueTabState, SessionState } from '../shared/messages';
-import type { JobUrlEntry } from '../shared/types';
-import { getJobUrls, getSettings, mutateJobUrls } from '../shared/storage';
+import type { JobUrlEntry, Settings } from '../shared/types';
+import { getJobUrls, getSettings, mutateJobUrls, setFillingOn } from '../shared/storage';
 import { finishOnClose, recordStatus } from '../shared/jobUrls';
 import { nextBatch, queueProgress } from '../shared/queue';
 import { navigableUrl } from '../shared/appLink';
@@ -58,6 +58,13 @@ interface SessionRecord {
    * Reset when a session starts, so the next one offers the unfinished again.
    */
   opened?: string[];
+  /**
+   * The on/off switch was off when this session started, and the session turned
+   * it on (`queueTurnsOn`): turn it back off once the queue is over. Absent when
+   * the switch was already on — then nothing is restored. Kept here, in
+   * `chrome.storage.local`, so a worker restart mid-queue does not forget it.
+   */
+  restoreFillingOff?: boolean;
 }
 
 const NO_SESSION: SessionRecord = { active: false, batchSize: DEFAULT_SETTINGS.sessionBatchSize, startedAt: 0 };
@@ -169,10 +176,42 @@ async function openJobTab(url: string, keepInBrowser: boolean): Promise<chrome.t
   });
 }
 
+/**
+ * Whether starting a queue turns the switch on. The one place `queueTurnsOn` is
+ * read: only when it is on, and only when the switch is actually off.
+ */
+export function fillingForQueue(settings: Pick<Settings, 'queueTurnsOn' | 'fillAutomatically'>): boolean {
+  return settings.queueTurnsOn && !settings.fillAutomatically;
+}
+
+/**
+ * The queue is over — stopped or drained, and its last tab closed — so put the
+ * switch back the way the session found it. Not at Stop itself: Stop leaves the
+ * tabs open because the user may be mid-application in one, and switching off
+ * would strip the card and the outlines from the form they are filling.
+ */
+async function restoreFillingIfOver(): Promise<void> {
+  const record = await getRecord();
+  if (record.active || !record.restoreFillingOff) return;
+  if (Object.keys(await liveTabs()).length > 0) return;
+  await setRecord({ ...record, restoreFillingOff: false });
+  await setFillingOn(false);
+  console.info(LOG, 'queue over — the switch is back off, as the queue found it');
+}
+
+/**
+ * Which finished postings count towards the progress: the ones finished since this
+ * session started, while it runs or still has a tab open. With none, the progress
+ * is the *next* queue — what is waiting (see `queueProgress`).
+ */
+function progressSince(record: SessionRecord, tabs: Record<string, string>): number {
+  return record.active || Object.keys(tabs).length > 0 ? record.startedAt : Infinity;
+}
+
 /** Open enough waiting postings to bring the window back up to `batchSize`. */
 async function topUp(): Promise<void> {
   const record = await getRecord();
-  if (!record.active) return;
+  if (!record.active) return restoreFillingIfOver();
 
   const tabs = await liveTabs();
   const inFlight = Object.values(tabs);
@@ -183,6 +222,7 @@ async function topUp(): Promise<void> {
     if (inFlight.length === 0) {
       await setRecord({ ...record, active: false });
       console.info(LOG, 'queue drained — session complete');
+      await restoreFillingIfOver();
     }
     return;
   }
@@ -217,10 +257,23 @@ export async function startSession(batchSize?: number): Promise<SessionState> {
   const settings = await getSettings();
   const size = Math.max(1, batchSize ?? settings.sessionBatchSize);
   const record = await getRecord();
-  // A resize keeps the running session's history; a fresh start forgets it.
-  await setRecord(record.active
-    ? { ...record, batchSize: size }
-    : { active: true, batchSize: size, startedAt: Date.now(), opened: [] });
+  if (record.active) {
+    // A resize keeps the running session's history — and its note about the
+    // switch: it is on now because this session turned it on.
+    await setRecord({ ...record, batchSize: size });
+  } else {
+    // A fresh start forgets the last session. A stopped one still winding down its
+    // tabs owes the switch a restore, and this session inherits that debt.
+    const turnOn = fillingForQueue(settings);
+    if (turnOn) await setFillingOn(true);
+    await setRecord({
+      active: true,
+      batchSize: size,
+      startedAt: Date.now(),
+      opened: [],
+      restoreFillingOff: turnOn || !!record.restoreFillingOff,
+    });
+  }
   await serialize(topUp);
   return sessionState();
 }
@@ -232,6 +285,9 @@ export async function startSession(batchSize?: number): Promise<SessionState> {
 export async function stopSession(): Promise<SessionState> {
   const record = await getRecord();
   await setRecord({ ...record, active: false });
+  // Nothing left open (or nothing but tabs closed while the worker slept): the
+  // queue is over now, and the switch can go back.
+  await serialize(restoreFillingIfOver);
   return sessionState();
 }
 
@@ -314,7 +370,7 @@ export async function adoptChildTab(tabId: number, openerTabId: number): Promise
  */
 export async function queueTab(tabId: number | undefined): Promise<QueueTabState> {
   if (tabId == null) return { inQueue: false };
-  const [tabs, children, list] = await Promise.all([getTabs(), getChildren(), getJobUrls()]);
+  const [tabs, children, list, record] = await Promise.all([getTabs(), getChildren(), getJobUrls(), getRecord()]);
   const key = String(tabId);
   const root = key in tabs ? key : children[key];
   const url = root ? tabs[root] : undefined;
@@ -323,7 +379,7 @@ export async function queueTab(tabId: number | undefined): Promise<QueueTabState
     inQueue: true,
     child: root !== key,
     url,
-    progress: queueProgress(list, Object.values(tabs)),
+    progress: queueProgress(list, Object.values(tabs), progressSince(record, tabs)),
   };
 }
 
@@ -338,7 +394,7 @@ export async function sessionState(): Promise<SessionState> {
   return {
     active: record.active,
     batchSize: record.active ? record.batchSize : settings.sessionBatchSize,
-    progress: queueProgress(list, Object.values(tabs)),
+    progress: queueProgress(list, Object.values(tabs), progressSince(record, tabs)),
   };
 }
 

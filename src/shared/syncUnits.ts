@@ -55,7 +55,7 @@ export interface DeviceState {
  * Everything else syncs, including any setting added later — it lands here only
  * by being named.
  */
-export const LOCAL_SETTINGS = ['modalLayout', 'syncEnabled', 'fillAutomatically'] as const satisfies ReadonlyArray<keyof Settings>;
+export const LOCAL_SETTINGS = ['modalLayout', 'syncEnabled', 'syncAutomatically', 'fillAutomatically'] as const satisfies ReadonlyArray<keyof Settings>;
 
 export type LocalSetting = (typeof LOCAL_SETTINGS)[number];
 export type SyncedSetting = Exclude<keyof Settings, LocalSetting>;

@@ -5,7 +5,7 @@
  * popup.ts fresh, and assert what the user actually sees for each state.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import type { SessionState, StatusResponse } from '../shared/messages';
+import type { SessionState, StatusResponse, SyncState } from '../shared/messages';
 import { MSG } from '../shared/messages';
 import { saveProfile } from '../shared/storage';
 import { setCv, clearCv } from '../shared/cvStore';
@@ -296,5 +296,34 @@ describe('minimized report', () => {
     await flush();
     expect(sent).toContainEqual(expect.objectContaining({ type: MSG.SHOW_REPORT }));
     expect(sent).not.toContainEqual(expect.objectContaining({ type: MSG.RESET }));
+  });
+});
+
+describe('sync line', () => {
+  const answerSync = (state: Partial<SyncState> | undefined) => {
+    chrome.runtime.sendMessage = vi.fn((msg: unknown, cb?: (r: unknown) => void) => {
+      cb?.((msg as { type: string }).type === MSG.SYNC_STATE ? state : { ok: true });
+    }) as unknown as typeof chrome.runtime.sendMessage;
+  };
+  const line = () => document.getElementById('sync-line')!;
+
+  it('says when this browser last synced, once an account is connected', async () => {
+    answerSync({ configured: true, connected: true, lastSyncAt: Date.now() - 3 * 60_000 });
+    await mountPopup(matched());
+    expect(line().hidden).toBe(false);
+    expect(line().textContent).toContain('Synced · 3 min ago');
+    expect(line().querySelector('.cf-dot')!.className).toBe('cf-dot ok');
+  });
+
+  it('says a failure as a failure', async () => {
+    answerSync({ configured: true, connected: true, lastSyncAt: Date.now(), lastError: 'offline' });
+    await mountPopup(matched());
+    expect(line().textContent).toContain('Sync failed');
+  });
+
+  it('is not there without a connected account — nothing to report', async () => {
+    answerSync({ configured: false, connected: false });
+    await mountPopup(matched());
+    expect(line().hidden).toBe(true);
   });
 });

@@ -22,10 +22,14 @@ export const DEFAULT_SETTINGS: Settings = {
   // Two: a phone cannot hold more job pages in memory, and on a laptop two tabs
   // is still one to work in and one loading behind it.
   sessionBatchSize: 2,
+  // On: a queue started with the switch off would open tabs that fill nothing.
+  queueTurnsOn: true,
   modalLayout: DEFAULT_MODAL_LAYOUT,
   // On: it does nothing at all until a client is entered and an account
   // connected, so the first request is still one the user asked for.
   syncEnabled: true,
+  // On: a change made here should reach the other browser without a press.
+  syncAutomatically: true,
 };
 
 export const DEFAULT_STATE: StoredState = {

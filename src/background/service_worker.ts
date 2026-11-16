@@ -13,8 +13,9 @@ import {
   adoptChildTab, onTabClosed, openUrls, queueTab, sessionState, skipUrl, startSession, stopSession,
 } from './session';
 import {
-  connectAccount, disconnectAccount, setSyncClient, syncNow, syncOnStartup, syncState,
+  connectAccount, disconnectAccount, setSyncClient, syncIfReady, syncNow, syncOnStartup, syncState,
 } from './sync';
+import { handleStorageChange } from './autoSync';
 
 const LOG = '[chromium-filler:bg]';
 
@@ -29,12 +30,16 @@ chrome.runtime.onInstalled.addListener(async (details) => {
 });
 
 // Pull once per browser start, so a profile that was left behind is current
-// before the first posting is opened. There is no timer beyond this — sync is
-// otherwise only what the user asks for, which is why there is no `alarms`
-// permission.
+// before the first posting is opened. Beyond this, sync runs on a press, and —
+// with "Sync automatically" on — after a change here (`autoSync.ts`) and when
+// Options opens. All of those are events that wake the worker; there is no
+// timer, which is why there is no `alarms` permission.
 chrome.runtime.onStartup.addListener(() => {
   void syncOnStartup().catch((e) => console.warn(LOG, 'startup sync failed', e));
 });
+
+// Registered at the top level, so a change wakes a sleeping worker.
+chrome.storage.onChanged.addListener((changes, area) => handleStorageChange(changes, area));
 
 chrome.runtime.onMessage.addListener((msg: Message, sender, sendResponse) => {
   // An embedded form's report, carried to the card the top frame draws. The
@@ -110,6 +115,13 @@ chrome.runtime.onMessage.addListener((msg: Message, sender, sendResponse) => {
   if (msg.type === MSG.SYNC_NOW) {
     syncNow(msg.confirmed).then(sendResponse).catch((e) => sendResponse({ error: (e as Error).message }));
     return true;
+  }
+  // Options opened. Answered at once — the page learns the outcome the way it
+  // learns every sync's, from `syncStatus` changing in storage.
+  if (msg.type === MSG.SYNC_AUTO) {
+    void syncIfReady('open').catch((e) => console.warn(LOG, 'sync on open failed', e));
+    sendResponse({ ok: true });
+    return false;
   }
   if (msg.type === MSG.OPEN_OPTIONS) {
     // Every deep link is a hash on the options URL; `openOptionsPage` cannot

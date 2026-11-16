@@ -261,6 +261,10 @@ real session against the fixtures.
 
 ## Working through a batch (queue sessions)
 
+Paste the links into Options → Queue → **Add to the queue** (one press adds every
+link in the text, then a dialog says how many — with **Undo**). The postings list
+below it shows the newest ten first.
+
 Import 60 links and opening them all at once helps nobody — it is 60 tabs, 60
 forms filling simultaneously, and no way to tell where you got to. A **session**
 is a sliding window instead:
@@ -269,7 +273,11 @@ is a sliding window instead:
    session**. That many postings open in the background, staggered rather than in
    one burst.
 2. Each tab fills itself as usual, and carries a **Queue · n/total** chip so you
-   know which tabs are the queue's. You review, submit on the site yourself, and
+   know which tabs are the queue's. The count is *this* queue's: postings finished
+   since it started, out of those plus what is still waiting — yesterday's
+   finished queue is not in today's total. If the extension was switched off,
+   starting the queue switches it on, and it goes back off once the queue is over
+   ("Turn on for the queue", on by default). You review, submit on the site yourself, and
    close the tab — or press **Skip → next** on the card.
 3. Either one marks the posting **done**, the slot frees, and **the next waiting
    posting opens**. The window stays full until the queue drains.
@@ -322,8 +330,12 @@ Setting it up — step by step in Help → **Setting up sync**:
 
 Everything lives as one `jobs.json` in Drive's hidden `appDataFolder`
 (`drive.appdata` scope only), and every write is a compare-and-swap. Syncing runs
-when you press **Sync now** and once at browser startup — never on a timer, which
-is why there is no `alarms` permission.
+when you press **Sync now**, once at browser startup, and — with **Sync
+automatically** on — about five seconds after anything that syncs changes here and
+when you open Options. All of those are events that wake the worker; there is no
+timer, which is why there is no `alarms` permission. A sync that finds nothing new
+on either side does not write to Drive. A chip in the Options top bar and a line in
+the popup say whether this browser is synced, and when it last was.
 
 The **backup file** on the same tab moves the same snapshot by hand, and importing
 one combines rather than replaces, exactly as syncing does.

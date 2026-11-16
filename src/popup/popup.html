@@ -62,6 +62,11 @@
         <a id="open-queue" href="#">Queue</a>
         <a id="open-options" href="#">Options</a>
       </div>
+      <!-- Whether this browser is in step with the other — shown only once an
+           account is connected (popup.ts, from `syncBadge`). Opens the Sync tab. -->
+      <a id="sync-line" class="sync-line" href="#" hidden>
+        <span class="cf-dot" aria-hidden="true"></span><span class="sync-line-text"></span>
+      </a>
       <div id="build" class="build"></div>
     </div>
     <script type="module" src="./popup.ts"></script>

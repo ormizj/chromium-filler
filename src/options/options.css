@@ -133,6 +133,45 @@ body[data-scroll~='down'] .scrollfade {
   padding-inline: var(--space-6);
 }
 
+/* The title and, beside it, the sync badge — one row, the badge at the far end
+   so it reads as a status of the whole page rather than part of the name. */
+.topbar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+/**
+ * The sync badge: a `.chip` that is a link to the Sync tab. Its tone comes from
+ * the chip (`ok`/`warn`) and its shape from the dot inside it, so it is never
+ * colour alone. The text may shorten on a narrow screen; the dot never does.
+ */
+.sync-badge {
+  text-decoration: none;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+.sync-auto-row {
+  margin-top: var(--space-5);
+}
+.sync-badge[hidden] {
+  display: none;
+}
+.sync-badge .cf-dot {
+  width: 12px;
+  height: 12px;
+}
+.sync-badge-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sync-badge:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
 .tabs {
   display: flex;
   gap: var(--space-1);
@@ -920,16 +959,39 @@ label.fld.inline input {
   font-size: var(--text-md);
 }
 
-#urls-preview {
-  margin-top: var(--space-4);
-  font-size: var(--text-md);
-  color: var(--muted);
+/**
+ * "Added 10 links to the queue" with its Undo. A native modal `<dialog>`: the
+ * Undo waits for the user instead of timing out as the toast's does, and the
+ * browser handles focus, Escape and the inert page behind it.
+ */
+.dialog {
+  width: min(420px, calc(100vw - 32px));
+  padding: var(--space-6);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: var(--shadow-2);
 }
-#urls-preview ul {
-  max-height: 180px;
-  overflow: auto;
-  padding-left: 18px;
-  word-break: break-all;
+.dialog::backdrop {
+  background: var(--scrim);
+}
+.dialog h2 {
+  margin: 0 0 var(--space-2);
+}
+.dialog .hint {
+  margin: 0;
+}
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  margin-top: var(--space-6);
+}
+@media (max-width: 640px) {
+  .dialog-actions button {
+    flex: 1 1 0;
+  }
 }
 
 /* ---------------- Confirm + undo ---------------- */

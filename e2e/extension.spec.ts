@@ -674,6 +674,66 @@ test('Session: the queue marks its tabs, and closing one finishes it and opens t
   await plain.close();
 });
 
+test('Session: a new queue counts only itself, and turns a paused extension on until it is over', async () => {
+  test.setTimeout(120_000);
+  // The last two: the session test before this one never opens them, so a
+  // finish of its tabs landing late cannot mark these done.
+  const urls = queueSeedUrls().slice(-2);
+  const long = Date.now() - 2 * 86_400_000;
+  // Yesterday's queue, finished: it must not be in today's total.
+  await seedJobUrls([
+    ...['https://yesterday.example/1', 'https://yesterday.example/2'].map((url) => jobEntry(url, {
+      status: 'done', addedAt: long, updatedAt: long + 1000,
+      history: [{ status: 'new', at: long }, { status: 'done', at: long + 1000 }],
+    })),
+    ...urls.map((url) => jobEntry(url)),
+  ]);
+  await patchSettings({ fillAutomatically: false, queueTurnsOn: true });
+  const switchOn = () => onExtensionPage((page) => page.evaluate(
+    async () => ((await chrome.storage.local.get('settings')).settings as { fillAutomatically: boolean }).fillAutomatically,
+  ));
+
+  const jobTabs = (): Page[] => context.pages().filter((p) => p.url().includes('quick-board.html?job=plain&n='));
+  const waitFor = async (predicate: () => boolean | Promise<boolean>, what: string, timeoutMs = 30_000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (await predicate()) return;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    throw new Error(`timed out waiting for ${what}`);
+  };
+
+  try {
+    await onExtensionPage((page) => page.evaluate(
+      ([type, batchSize]) => chrome.runtime.sendMessage({ type, batchSize }),
+      [MSG.SESSION_START, 2] as [string, number],
+    ));
+    await waitFor(() => jobTabs().length === 2, '2 job tabs');
+    expect(await switchOn()).toBe(true);
+
+    const [first, second] = jobTabs();
+    await first.waitForLoadState();
+    // Filled, because starting the queue turned the switch on — and counted out
+    // of this queue's two postings, not the four in the database.
+    await expect(first.locator('#email')).toHaveValue('ada@example.com', { timeout: 20_000 });
+    await expect(first.locator('#chromium-filler-queue-chip .cf-qchip')).toContainText('Queue · 0/2', { timeout: 20_000 });
+
+    // Finishing one moves the other tab's chip without a reload.
+    await first.close();
+    await expect(second.locator('#chromium-filler-queue-chip .cf-qchip')).toContainText('Queue · 1/2', { timeout: 20_000 });
+
+    // The last tab closing ends the queue — and the switch goes back off.
+    await second.close();
+    await waitFor(async () => !(await switchOn()), 'the switch to go back off');
+  } finally {
+    await onExtensionPage((page) => page.evaluate(
+      (type) => chrome.runtime.sendMessage({ type }), MSG.SESSION_STOP as string,
+    ));
+    await Promise.all(jobTabs().map((p) => p.close()));
+    await patchSettings({ fillAutomatically: true });
+  }
+});
+
 /* ---------------- Getting-started checklist ---------------- */
 
 test('Options: a checklist “Go →” lands on the section it names, not just its tab', async () => {
@@ -1251,7 +1311,7 @@ test('Sync: an unreadable backup is refused without touching the database', asyn
   expect((await readJobUrls()).map((e) => e.url)).toEqual(['https://keep.example/1']);
 });
 
-test('Options: the importer extracts URLs from a mess, and counts what it already had', async () => {
+test('Options: one press adds the links from a mess, and the dialog counts what it already had', async () => {
   await seedJobUrls([jobEntry('https://board.example/jobs/1')]);
 
   await onExtensionPage(async (page) => {
@@ -1261,16 +1321,17 @@ test('Options: the importer extracts URLs from a mess, and counts what it alread
       'and https://board.example/jobs/2 — plus https://board.example/jobs/2 again',
       'nothing here',
     ].join('\n'));
-    await page.click('#extract-urls');
+    await page.click('#add-urls');
 
-    // Deduped on the way in; the URL is the unique key.
-    await expect(page.locator('#urls-preview')).toContainText('2 URL(s) found');
-    await page.click('#urls-preview button');
-
-    // One was already in the queue, and saying so is the difference between
-    // "nothing happened" and "nothing needed to happen".
-    await expect(page.locator('#extract-status')).toContainText('Added 1 new URL(s)');
-    await expect(page.locator('#extract-status')).toContainText('1 already in the queue');
+    // Deduped on the way in, and added on the one press. The one already in the
+    // queue is counted: "nothing happened" and "nothing needed to" read the same.
+    const dialog = page.locator('#add-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('Added 1 link to the queue');
+    await expect(dialog).toContainText('1 was already in it.');
+    await page.click('#add-done');
+    await expect(dialog).toBeHidden();
+    await expect(page.locator('#urls-paste')).toHaveValue('');
   });
 
   expect((await readJobUrls()).map((e) => e.url).sort()).toEqual([
@@ -1278,12 +1339,67 @@ test('Options: the importer extracts URLs from a mess, and counts what it alread
   ]);
 });
 
+test('Options: the add dialog\'s Undo takes the links back out, and the same paste adds them again', async () => {
+  await seedJobUrls([]);
+  const paste = 'https://undo.example/jobs/1 https://undo.example/jobs/2';
+
+  await onExtensionPage(async (page) => {
+    await page.click('#tab-queue');
+    await page.fill('#urls-paste', paste);
+    await page.click('#add-urls');
+    await expect(page.locator('#add-dialog')).toContainText('Added 2 links to the queue');
+    await expect(page.locator('#urls-list li')).toHaveCount(2);
+
+    await page.click('#add-undo');
+    await expect(page.locator('#add-dialog')).toBeHidden();
+    await expect(page.locator('#urls-list')).toContainText('No postings yet');
+
+    // A removal is a tombstone (so it syncs); it must not ban the link.
+    await page.fill('#urls-paste', paste);
+    await page.click('#add-urls');
+    await expect(page.locator('#add-dialog')).toContainText('Added 2 links to the queue');
+    await page.click('#add-done');
+    await expect(page.locator('#urls-list li')).toHaveCount(2);
+  });
+
+  expect((await readJobUrls()).filter((e) => e.status === 'new')).toHaveLength(2);
+});
+
 test('Options: nothing link-shaped in the box says so, rather than adding nothing', async () => {
   await onExtensionPage(async (page) => {
     await page.click('#tab-queue');
     await page.fill('#urls-paste', 'just some prose with no links in it');
-    await page.click('#extract-urls');
-    await expect(page.locator('#extract-status')).toContainText('No URLs found');
+    await page.click('#add-urls');
+    await expect(page.locator('#extract-status')).toContainText('No links found');
+    await expect(page.locator('#add-dialog')).toBeHidden();
+  });
+});
+
+test('Options: the postings list shows ten, newest first, and Show more adds ten', async () => {
+  const base = Date.now() - 100_000;
+  await seedJobUrls(Array.from({ length: 25 }, (_, i) => jobEntry(`https://many.example/jobs/${i}`, {
+    addedAt: base + i * 1000, updatedAt: base + i * 1000, history: [{ status: 'new', at: base + i * 1000 }],
+  })));
+
+  await onExtensionPage(async (page) => {
+    await page.click('#tab-queue');
+    await expect(page.locator('#urls-list li')).toHaveCount(10);
+    // The last one added is at the top.
+    await expect(page.locator('#urls-list li a').first()).toHaveText('many.example/jobs/24');
+    await page.click('#show-more');
+    await expect(page.locator('#urls-list li')).toHaveCount(20);
+    await expect(page.locator('#show-more')).toContainText('5 left');
+  });
+});
+
+test('Options: the stored CV says when it was uploaded', async () => {
+  await onExtensionPage(async (page) => {
+    await page.click('#tab-profile');
+    await page.setInputFiles('#cv-input', {
+      name: 'dated-cv.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 dated'),
+    });
+    await expect(page.locator('#cv-current')).toContainText('dated-cv.pdf');
+    await expect(page.locator('#cv-current')).toContainText('uploaded');
   });
 });
 

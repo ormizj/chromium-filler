@@ -3,11 +3,12 @@ import { defineManifest } from '@crxjs/vite-plugin';
 export default defineManifest({
   manifest_version: 3,
   name: 'Chromium Filler',
-  version: '0.2.0',
+  version: '0.2.1',
   description: 'Fills job application forms on any site as they appear, learns from the answers you type, and never submits for you.',
   // `identity` is for syncing through a Google Drive app folder (see
-  // src/shared/syncConfig.ts). Deliberately no `alarms`: sync runs when the user
-  // presses Sync now and once at browser startup, never on a timer. No `scripting`
+  // src/shared/syncConfig.ts). Deliberately no `alarms`: sync runs on Sync now, at
+  // browser startup, and (with "Sync automatically") a few seconds after a change
+  // and when Options opens — all events that wake the worker, never a timer. No `scripting`
   // or `activeTab` either: the content script is declared below, and the popup
   // reaches the page with `tabs.sendMessage`, which the host permission covers.
   permissions: ['storage', 'unlimitedStorage', 'tabs', 'identity'],

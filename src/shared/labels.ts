@@ -15,6 +15,7 @@
  */
 
 import type { JobUrlStatus, MatchConfidence } from './types';
+import type { SyncBadgeState } from './syncBadge';
 
 export interface StatusText {
   /** Capitalised, for the stat-tile caption: "Filled" / "To check" / "New". */
@@ -124,6 +125,37 @@ export const ACTION_LABELS: Record<ActionKey, string> = {
 export function queueChipText(done: number, total: number): string {
   return total > 0 ? `Queue · ${done}/${total}` : 'Queue';
 }
+
+/**
+ * What one press of "Add to queue" did — the dialog's title and line, or (with
+ * nothing added) the status line on its own. Built, because it carries counts.
+ */
+export function addedText(added: number, already: number): { title: string; detail: string } {
+  const links = (n: number) => `${n} link${n === 1 ? '' : 's'}`;
+  if (added === 0) {
+    return {
+      title: already === 1 ? 'That link is already in the queue' : `All ${links(already)} are already in the queue`,
+      detail: '',
+    };
+  }
+  return {
+    title: `Added ${links(added)} to the queue`,
+    detail: already === 0 ? '' : `${already} ${already === 1 ? 'was' : 'were'} already in it.`,
+  };
+}
+
+/**
+ * The sync badge's words (`shared/syncBadge.ts`). "Synced" is followed by how
+ * long ago — "Synced · 2 min ago" — built there, because it carries the time.
+ */
+export const SYNC_BADGE_TEXT: Record<SyncBadgeState, string> = {
+  synced: 'Synced',
+  running: 'Syncing…',
+  failed: 'Sync failed',
+  // Connected, but the first merge waits for Combine on the Sync tab.
+  confirm: 'Confirm sync',
+  never: 'Not synced yet',
+};
 
 /* ---------------- The pill ---------------- */
 

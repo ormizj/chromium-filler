@@ -3,7 +3,8 @@
  * that works on any page, and where you are in a running queue session.
  */
 
-import { MSG, type SessionState, type StatusResponse } from '../shared/messages';
+import { MSG, type SessionState, type StatusResponse, type SyncState } from '../shared/messages';
+import { syncBadge } from '../shared/syncBadge';
 import { ACTION_LABELS } from '../shared/labels';
 import { BUILD_ID, BUILD_LABEL } from '../shared/buildId';
 import { getProfile, getSettings, setFillingOn } from '../shared/storage';
@@ -111,12 +112,10 @@ function renderSession(): void {
   // below, where open / waiting read at a glance.
   sessionCount.textContent = `${p.done}`;
   sessionTotal.textContent = ` / ${p.total}`;
-  // "in the queue", not "this session": `queueProgress` counts done postings
-  // across the whole visible database against its whole length
-  // (`shared/queue.ts`), not against the postings this session has opened. Read
-  // as a session tally it told anyone with a backlog that 40 of their 60
-  // postings were done before the session's first one had been looked at.
-  sessionDetail.textContent = 'postings done in the queue';
+  // This queue's tally: `queueProgress` counts what was finished since the
+  // session started, out of that plus what is still waiting — yesterday's
+  // finished queue is not part of today's (`shared/queue.ts`).
+  sessionDetail.textContent = 'postings done in this queue';
   sessionBar.style.width = `${Math.round(p.ratio * 100)}%`;
   renderSessionChips(p.inFlight, p.queued);
   // Only offer Skip on a page that is one of the session's postings — the
@@ -250,7 +249,26 @@ nudge.addEventListener('click', (e) => {
   );
 }
 
+/** The footer's sync line: in step with the other browser, and since when. */
+async function renderSyncLine(): Promise<void> {
+  const line = document.getElementById('sync-line') as HTMLAnchorElement;
+  const [state, settings] = await Promise.all([sendBg<SyncState>(MSG.SYNC_STATE), getSettings()]);
+  const shown = state && !('error' in state) ? syncBadge({ ...state, enabled: settings.syncEnabled }) : null;
+  line.hidden = !shown;
+  if (!shown) return;
+  line.querySelector('.cf-dot')!.className = `cf-dot ${shown.tone}`;
+  line.querySelector('.sync-line-text')!.textContent = shown.text;
+  line.setAttribute('aria-label', `${shown.text} — open the Sync tab`);
+}
+
+document.getElementById('sync-line')!.addEventListener('click', (e) => {
+  e.preventDefault();
+  chrome.runtime.sendMessage({ type: MSG.OPEN_OPTIONS, hash: 'sync' });
+  window.close();
+});
+
 (async () => {
+  void renderSyncLine();
   // Storage only, so it neither waits for the content script nor for a service
   // worker that may be asleep — and "add your details first" is exactly what a
   // brand-new install needs before either of those has anything to say.

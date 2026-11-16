@@ -270,6 +270,13 @@ button.cf-btn.primary[aria-disabled='true'] {
   --i: var(--icon-teach);
 }
 
+/* `idle` is a state that is neither good nor bad — the sync badge's "Syncing…"
+   and "Not synced yet": the same grey as `none`, but a dash, not a question. */
+.cf-dot.idle {
+  background: var(--muted-2);
+  --i: var(--icon-dash);
+}
+
 /**
  * The counts and the key, in one line. Three colours mean nothing on their own,
  * and as a separate legend the key sat *below* the rows it explains — past the

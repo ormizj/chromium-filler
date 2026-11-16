@@ -55,6 +55,8 @@ export interface StoredDoc {
   name: string;
   type: string;
   dataBase64: string;
+  /** When this file was uploaded (`setDoc`). Absent on a file stored before 0.2.1. */
+  uploadedAt?: number;
 }
 
 /** A stored document, kept in chrome.storage.local (base64-encoded bytes) plus its metadata. */
@@ -63,6 +65,8 @@ export interface CvFile {
   type: string;
   /** Raw file bytes. */
   data: ArrayBuffer;
+  /** When it was uploaded — or, for an older file, when it last changed. */
+  uploadedAt?: number;
 }
 
 /**
@@ -352,6 +356,14 @@ export interface Settings {
    */
   sessionBatchSize: number;
   /**
+   * Starting a queue while the switch (`fillAutomatically`) is off turns it on for
+   * the queue, and back off once the queue is over — the session stopped and its
+   * last tab closed. A queue tab that fills nothing is not a queue. The switch is
+   * left alone when it was already on. Read in one place: `fillingForQueue` in
+   * `background/session.ts`.
+   */
+  queueTurnsOn: boolean;
+  /**
    * Where the review card sits, and how big it is, on desktop.
    *
    * The simulator in Options → Settings is the only thing that writes it: dragging
@@ -362,17 +374,22 @@ export interface Settings {
    */
   modalLayout: ModalLayout;
   /**
-   * Share the job database with another browser profile through a Google Drive
-   * folder only this extension can see.
-   *
-   * The job database only — the URL list and the captured postings. The profile,
-   * the custom fields, the lessons, the CV and these settings are device state and
-   * never leave the machine.
+   * Keep this browser in step with another through a Google Drive folder only this
+   * extension can see: the job list, the profile, the custom fields, the lessons,
+   * the CV and cover letter, and every setting not in `LOCAL_SETTINGS`.
    *
    * On by default. That does not make a request on its own: nothing is sent until
    * the user enters an OAuth client in Options → Sync and presses Connect.
+   * Stays on this browser (`LOCAL_SETTINGS`).
    */
   syncEnabled: boolean;
+  /**
+   * Sync by itself: a few seconds after anything that syncs changes here, and when
+   * Options opens — on top of Sync now and the sync at browser start. Off, only
+   * those two run. Never confirms the first merge on its own. Stays on this browser
+   * (`LOCAL_SETTINGS`); read in one place, `syncIfReady` in `background/sync.ts`.
+   */
+  syncAutomatically: boolean;
 }
 
 /** Everything persisted in chrome.storage.local (the CV bytes are stored separately, also in chrome.storage.local). */

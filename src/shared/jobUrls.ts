@@ -120,22 +120,47 @@ export function normalizeEntry(entry: JobUrlEntry): JobUrlEntry {
   return out;
 }
 
-/** Add only URLs not already present (unique by URL). Returns the count added. */
+/**
+ * Add the URLs not already in the queue (unique by URL), returning the count and
+ * the URLs themselves — the import's Undo removes exactly those.
+ *
+ * A *removed* posting is not "already in the queue": its tombstone is how the
+ * removal syncs, not a ban. It comes back as a later `new` event in its own log
+ * (never a second entry, and never a splice — see `deleteUrl`), which is also
+ * what lets an Undo of an import be followed by the same paste again.
+ */
 export function addUrls(
   list: JobUrlEntry[],
   urls: string[],
   now: number = Date.now(),
-): { list: JobUrlEntry[]; added: number } {
-  const known = new Set(list.map((e) => e.url));
-  const out = [...list];
-  let added = 0;
+): { list: JobUrlEntry[]; added: number; addedUrls: string[] } {
+  const index = new Map(list.map((e, i) => [e.url, i]));
+  let out = [...list];
+  const addedUrls: string[] = [];
   for (const url of urls) {
-    if (known.has(url)) continue;
-    known.add(url);
-    out.push(makeEntry(url, now));
-    added++;
+    const at = index.get(url);
+    if (at === undefined) {
+      index.set(url, out.length);
+      out.push(makeEntry(url, now));
+      addedUrls.push(url);
+    } else if (isDeleted(out[at])) {
+      out = applyStatus(out, url, 'new', now);
+      addedUrls.push(url);
+    }
   }
-  return { list: out, added };
+  return { list: out, added: addedUrls.length, addedUrls };
+}
+
+/**
+ * When a posting last joined the queue: its latest `new` event, else `addedAt`.
+ * The posting list sorts newest first on this, so a link added again after a
+ * removal sits with today's imports rather than where it first was.
+ */
+export function lastAddedAt(entry: JobUrlEntry): number {
+  for (let i = entry.history.length - 1; i >= 0; i--) {
+    if (entry.history[i].status === 'new') return entry.history[i].at;
+  }
+  return entry.addedAt;
 }
 
 /** Update a URL's status, appending to history and stamping timestamps. */

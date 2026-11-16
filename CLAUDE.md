@@ -47,8 +47,13 @@ store.
   chip then hides).
 - **`page=options`** takes `&state=profile|custom-fields|wordings|learned|typed` (the
   Profile tab's sections, via the same `#tab&at=` deep links the extension uses),
-  `sync` (the Sync tab at its "What syncs" lists), `sync-guide`, and `fresh` (an
+  `sync` (the Sync tab at its "What syncs" lists), `sync-guide`, `queue-added`
+  (one press of "Add to queue" — the dialog with its Undo), and `fresh` (an
   empty store — the getting-started checklist).
+- **`&sync=synced|running|failed|confirm|never`** (on `page=options` or
+  `page=popup`) makes the mock's account connected in that state — the Options
+  top bar's sync badge and the popup's footer line. Without it the harness is
+  never connected.
 
 Add a state whenever a surface gains a distinct rendering — **and link it from
 `dev/index.html`**, or it is a state nobody looks at.
@@ -296,7 +301,9 @@ same way in `liveTabs()`. A child tab finishes nothing.
 
 `content/queueChip.ts` draws "Queue · n/total" bottom-left (the pill rail is
 bottom-right; on a phone it rises one row above the centred pill and hides while
-the bottom sheet is open). Pressing it opens the card.
+the bottom sheet is open). Pressing it opens the card. A queue tab asks
+`QUEUE_TAB` again whenever `jobUrls` changes, so the chip and the card's strip
+count a posting finished in another tab without a reload.
 
 ### Surfaces
 - **Popup** — the on/off switch in the header (the same act as the card's; off
@@ -304,10 +311,21 @@ the bottom sheet is open). Pressing it opens the card.
   folded — it fills one page even while paused), then Queue · Options in equal
   halves, never hidden; "Reset this page" under the
   detail line once something was filled; the session card with Skip enabled only
-  on a queue tab. Queue deep-links to the URL importer.
+  on a queue tab. Queue deep-links to the URL importer. The footer carries the
+  sync line (below) once an account is connected.
 - **Options** — five tabs: Queue · Profile · Settings · Sync · Help, following the
   `tab-`/`panel-` id convention (deep-linking comes free: `#tab&at=<section>&focus=<selector>`).
-  At ≤640px the five tabs stay one row at a tighter padding.
+  At ≤640px the five tabs stay one row at a tighter padding. The Queue tab is, in
+  order: Job queue (stats + session panel) → **Add to the queue** (`#import-section`:
+  paste, one press of `#add-urls`, then the `#add-dialog` modal — "Added 10 links",
+  with **Undo**, which tombstones exactly those) → Postings, newest first
+  (`lastAddedAt`), ten at a time (`PAGE_SIZE`).
+- **The sync badge** — a `.chip` in the Options top bar (every tab; a link to the
+  Sync tab) and a line in the popup footer: "Synced · 2 min ago", "Syncing…",
+  "Sync failed", "Confirm sync", "Not synced yet". `shared/syncBadge.ts` decides
+  the state (`syncBadgeState`, pure) and `labels.SYNC_BADGE_TEXT` words it; shown
+  only with sync on and an account connected. Its dot uses `.cf-dot.idle` (a grey
+  dash) for the two neutral states.
 
 Cross-context messaging goes through the typed `MSG` contract in
 `src/shared/messages.ts` (payloads must be structured-clone friendly).
@@ -454,7 +472,10 @@ disclosure wraps into a second column and hangs off the card.
 - `lessons` — `Lesson[]`: signature, target (`{field}` or `{ignore: true}`),
   label, taughtOn, hits. Hits are counted, batched, by the content script.
 - `jobUrls`, `settings`; the CV and cover letter in `cvStore.ts` (base64 —
-  content scripts share the *page's* origin, so not extension IndexedDB).
+  content scripts share the *page's* origin, so not extension IndexedDB). A stored
+  doc carries `uploadedAt` (set by `setDoc`; it travels with the doc unit, so it
+  syncs); `getDoc` falls back to the doc's `docStamps` time for a file stored
+  before that field existed. Options shows "uploaded <day>" beside the file.
 - `typedAnswers` — `TypedAnswer[]` (see Learning). This browser only: written raw,
   never stamped, never in the snapshot.
 - `profileStamps`, `lessonStamps`, `settingsStamps`, `docStamps` — when each
@@ -570,8 +591,24 @@ job-URL database (status `new`), never copied.
 tabs exist at once, and *finishing one opens the next* — closing it (which marks
 it done) or `SESSION_SKIP`. Opens are staggered (`STAGGER_MS`) and serialized
 through a promise chain, because two events landing together would otherwise both
-claim the same slot. State splits by lifetime: `{ active, batchSize, opened }` in
-`chrome.storage.local`, the tab maps in `chrome.storage.session`.
+claim the same slot. State splits by lifetime: `{ active, batchSize, startedAt,
+opened, restoreFillingOff }` in `chrome.storage.local`, the tab maps in
+`chrome.storage.session`.
+
+**Progress is this queue's, not the database's.** `queueProgress(list, inFlight,
+since)` counts a posting when it is waiting/open, or `done` with its latest `done`
+event at or after `since`. The session passes `startedAt` while it runs or still
+has a tab open, and `Infinity` otherwise (the *next* queue: what is waiting). A
+queue of 10 started today reads x/10, never x/110 with yesterday's hundred.
+
+**The switch follows the queue** (`settings.queueTurnsOn`, on by default, read
+only in `fillingForQueue`): a fresh `startSession` with `fillAutomatically` off
+turns it on and records `restoreFillingOff`; `restoreFillingIfOver` turns it back
+off once the session is inactive *and* its last queue tab has closed — at drain,
+at Stop with nothing open, or on the last close after a Stop. Not at Stop itself:
+Stop leaves tabs open for an application in progress, and `pause()` would strip
+its card and outlines. A resize keeps the flag; a switch that was already on is
+never touched.
 
 A posting with a tab on it is still `new` — there is no `opened` status — so the
 session record keeps **`opened`, every URL this session has opened**, and
@@ -583,7 +620,10 @@ closing together each read-modify-write the whole list. Never restore
 the old behaviour of opening every URL in one loop — 60 links meant 60 tabs.
 
 ### Job-URL database
-`src/shared/jobUrls.ts` (pure) — `addUrls` dedupes by URL (the unique key),
+`src/shared/jobUrls.ts` (pure) — `addUrls` dedupes by URL (the unique key) and
+returns `addedUrls` (what an Undo takes out); a **tombstoned** URL is not "already
+there" — it is revived as a later `new` event, so a removed link can be added
+again,
 `applyStatus` records status transitions with timestamped history,
 `jobUrlStats` aggregates for the dashboard. `urlImport.ts`
 extracts/normalizes/dedupes URLs from a pasted text blob.
@@ -607,7 +647,7 @@ from it.
 Two browser profiles on different Google accounts, one state: **everything**,
 except the card's `modalLayout` (a rectangle measured
 against *one* screen — replicating it is the stranding `clampLayout` exists to
-undo), the `syncEnabled` switch itself, the on/off switch (`fillAutomatically` — a
+undo), the `syncEnabled` and `syncAutomatically` switches, the on/off switch (`fillAutomatically` — a
 pause on the browser in front of you), the typed answers, and the OAuth client and
 tokens. Those are `LOCAL_SETTINGS` (`syncUnits.ts`) and `DEVICE_ONLY_TEXT`; every other
 setting syncs, including one added later, unless it is named there.
@@ -694,8 +734,42 @@ first. `sync.ts` serializes runs through a promise chain, like `session.ts`.
 
 The UI is its own **tab**, not a section under Settings: it has a connected
 account to report, and below the layout simulator it sat a screen and a half past
-anything anyone was looking for. Triggers are the **Sync now** button and
-`chrome.runtime.onStartup` only — hence no `alarms` permission.
+anything anyone was looking for. Triggers are the **Sync now** button,
+`chrome.runtime.onStartup`, and — with `settings.syncAutomatically` (on by
+default) — a local change and opening Options. All are events that wake the
+worker; there is still no timer and no `alarms` permission.
+
+**Auto-sync** (`background/autoSync.ts`): a top-level `chrome.storage.onChanged`
+listener reacts only to `jobUrls` and the four stamp keys (stamps change only when
+a synced unit changes — never for a local setting, a hit count, `syncStatus` or
+`syncAuth`) and debounces `AUTO_SYNC_DELAY_MS` (5s, a plain `setTimeout`: storage
+events keep the worker alive). The run goes through **`syncIfReady(reason)`**, the
+one gate for every sync nobody pressed and the one reader of `syncAutomatically`:
+sync on, client + account present, **never while `awaitingConfirm`** (an automatic
+sync never confirms the first merge), `open` throttled to once a minute
+(`MSG.SYNC_AUTO`, sent by Options at boot), `startup` regardless of the setting.
+
+Three things keep it from feeding itself, each with a test:
+
+- **`localDigest`** — `snapshotDigest(buildSnapshot())` (cyrb53 over `canonical`)
+  stored in `syncStatus` right after `applySnapshot`, *before* the upload, so a
+  change made during the upload is not folded in. A `change` run whose digest
+  still matches has nothing to send: the event that woke it was the sync's own
+  write. This holds whatever Chromium does with a write of an unchanged value.
+- **No-op runs do not upload**: when the merged snapshot equals the remote file's
+  raw text (canonically), Drive is left alone — the raw text, so an older schema
+  on Drive is still rewritten.
+- A burst coalesces: a timer firing while a run is in flight sets `again` and
+  reschedules once it ends.
+
+`syncStatus` also carries `runningSince` (the badge's "Syncing…", stale after 2
+min) and **`arrivedAt`** — set when a run changed anything here besides the job
+list (`deviceFingerprint`, values only, before vs after apply). An open Options
+page watches it and goes through the same `reflectArrival` path as Sync now
+(reload, or "save your edits, then reload" with a savebar open), because a dozen
+sections read storage once and saving a stale form would re-stamp the old values
+over what arrived. A Sync now pressed on the page suppresses that for its own
+run (`syncingHere`).
 
 **The OAuth client is the user's, entered in Options → Sync**, not a build-time
 constant — a Google Cloud project is per-person, and as two constants an

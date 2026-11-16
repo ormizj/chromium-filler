@@ -65,6 +65,32 @@ describe('cv codec (File <-> CvFile)', () => {
     await clearCv();
     expect(await getCv()).toBeNull();
   });
+
+  it('dates an upload, so Options can say when the current file arrived', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(1_700_000_000_000);
+      await setCv(new File([new Uint8Array([1])], 'me.pdf', { type: 'application/pdf' }));
+      expect((await getCv())?.uploadedAt).toBe(1_700_000_000_000);
+      const raw = await chrome.storage.local.get('cv');
+      expect((raw.cv as { uploadedAt?: number }).uploadedAt).toBe(1_700_000_000_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('dates a file stored before uploads were dated by when it last changed', async () => {
+    await chrome.storage.local.set({
+      cv: { name: 'old.pdf', type: 'application/pdf', dataBase64: 'QQ==' },
+      docStamps: { 'doc.resume': 1234 },
+    });
+    expect((await getCv())?.uploadedAt).toBe(1234);
+  });
+
+  it('leaves an undated, unstamped file undated rather than guessing', async () => {
+    await chrome.storage.local.set({ cv: { name: 'old.pdf', type: 'application/pdf', dataBase64: 'QQ==' } });
+    expect((await getCv())?.uploadedAt).toBeUndefined();
+  });
 });
 
 describe('profile', () => {
