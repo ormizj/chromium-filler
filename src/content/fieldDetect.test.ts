@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { classify, collectCandidates, type Classified } from './fieldDetect';
 import type { Lesson, Profile } from '../shared/types';
 import { isDisplayed } from '../shared/visible';
+import { uniqueSignature } from '../shared/inputSignature';
 
 function mount(html: string): HTMLElement {
   const root = document.createElement('div');
@@ -17,9 +18,14 @@ afterEach(() => {
 const EMPTY: Profile = { values: {}, keywords: {}, customFields: [] };
 
 /** Everything on the page, classified at once — the engine's first sweep. */
-function run(root: ParentNode, opts: { profile?: Profile; lessons?: Lesson[]; host?: string } = {}): Classified[] {
+function run(
+  root: ParentNode,
+  opts: { profile?: Profile; lessons?: Lesson[]; host?: string; splitPhones?: boolean } = {},
+): Classified[] {
   const all = collectCandidates(root, { visible: isDisplayed });
-  return classify(all, all, { profile: opts.profile ?? EMPTY, lessons: opts.lessons ?? [], host: opts.host ?? 'a.test' });
+  return classify(all, all, {
+    profile: opts.profile ?? EMPTY, lessons: opts.lessons ?? [], host: opts.host ?? 'a.test', splitPhones: opts.splitPhones,
+  });
 }
 
 /** field -> the classified row that holds it. */
@@ -280,5 +286,158 @@ describe('classify — the two phone numbers', () => {
     expect(phoneOf(`
       <label for="a">Phone</label><input id="a">
       <label for="b">Local phone</label><input id="b">`)).toEqual({ intl: 'a', local: 'b' });
+  });
+});
+
+describe('classify — a phone number split across boxes', () => {
+  /** id -> [field, confidence] for every recognised row. */
+  const parts = (
+    html: string, opts: { splitPhones?: boolean; lessons?: Lesson[]; profile?: Profile } = {},
+  ): Record<string, [string, string]> =>
+    Object.fromEntries(run(mount(html), opts).filter((r) => r.field).map((r) => [idOf(r), [r.field!, r.confidence]]));
+
+  const DIAL = `<option value="">Code</option><option value="IL">Israel (+972)</option>
+    <option value="US">United States (+1)</option><option value="GB">United Kingdom (+44)</option>`;
+
+  it('a dial-code list and a box: the code, and the number after it', () => {
+    expect(parts(`
+      <label for="n">Full name</label><input id="n">
+      <div class="field"><label for="c">Phone</label>
+        <select id="c">${DIAL}</select><input id="p" type="tel" name="phone"></div>`)).toEqual({
+      n: ['fullName', 'high'],
+      c: ['phoneCountryCode', 'high'],
+      p: ['phoneAfterCode', 'high'],
+    });
+  });
+
+  it('a dial-code list labelled "Country" is still the dial code, not the country', () => {
+    expect(parts(`
+      <div><label for="c">Country</label><select id="c">${DIAL}</select>
+      <label for="p">Phone number</label><input id="p"></div>`)).toEqual({
+      c: ['phoneCountryCode', 'high'],
+      p: ['phoneAfterCode', 'high'],
+    });
+  });
+
+  it('a prefix list and a box: the prefix, and the rest', () => {
+    expect(parts(`
+      <div><label for="x">Mobile</label>
+        <select id="x"><option value="">—</option><option>050</option><option>052</option><option>054</option></select>
+        <input id="r" maxlength="7"></div>`)).toEqual({
+      x: ['phonePrefix', 'high'],
+      r: ['phoneAfterPrefix', 'high'],
+    });
+  });
+
+  it('three boxes the size of a US number: area code, exchange and line', () => {
+    expect(parts(`
+      <div><label for="a">Phone</label>
+        <input id="a" maxlength="3"> <input id="b" maxlength="3"> <input id="c" maxlength="4"></div>`)).toEqual({
+      a: ['phonePrefix', 'high'],
+      b: ['phoneLocalPrefix', 'high'],
+      c: ['phoneLocalSuffix', 'high'],
+    });
+  });
+
+  it('a code, a prefix and the rest', () => {
+    expect(parts(`
+      <div><label for="c">Phone</label><select id="c">${DIAL}</select>
+        <input id="a" maxlength="3"><input id="r"></div>`)).toEqual({
+      c: ['phoneCountryCode', 'high'],
+      a: ['phonePrefix', 'high'],
+      r: ['phoneAfterPrefix', 'high'],
+    });
+  });
+
+  it('names and autocomplete say which part, wherever the boxes sit', () => {
+    expect(parts(`
+      <input id="c" name="phone_country_code">
+      <input id="a" autocomplete="tel-area-code">
+      <input id="l" autocomplete="tel-local">`)).toEqual({
+      c: ['phoneCountryCode', 'high'],
+      a: ['phonePrefix', 'high'],
+      l: ['phoneAfterPrefix', 'high'],
+    });
+  });
+
+  it('a whole number that mentions its parts is still the whole number', () => {
+    expect(parts('<label for="p">Phone number (include area code)</label><input id="p">')).toEqual({ p: ['phone', 'high'] });
+    document.body.innerHTML = '';
+    expect(parts('<label for="p">Phone (with country code)</label><input id="p">')).toEqual({ p: ['phone', 'high'] });
+  });
+
+  it('two whole numbers side by side are two numbers, not one in parts', () => {
+    expect(parts(`
+      <div><label for="a">Phone</label><input id="a"><label for="b">Mobile</label><input id="b"></div>`)).toEqual({
+      a: ['phone', 'high'],
+    });
+  });
+
+  it('a name prefix and an ISO country code are not phone parts', () => {
+    expect(parts(`
+      <label for="t">Name prefix</label><select id="t"><option>Mr</option><option>Ms</option></select>
+      <label for="i">Country code</label><input id="i" maxlength="2">`)).toEqual({ i: ['country', 'high'] });
+  });
+
+  it('a short box beside the number that is something else breaks no number', () => {
+    expect(parts(`
+      <div><label for="z">Apt</label><input id="z" name="address_apt" maxlength="4">
+      <label for="p">Phone</label><input id="p"></div>`)).toMatchObject({ p: ['phone', 'high'] });
+  });
+
+  it('boxes that share a container with the rest of the form are not grouped: it fails closed', () => {
+    const got = parts(`
+      <label for="n">Full name</label><input id="n">
+      <label for="a">Phone</label><input id="a" maxlength="3"><input id="b" maxlength="3"><input id="c" maxlength="4">`);
+    expect(got.a?.[0]).not.toBe('phone');
+    expect(got.b).toBeUndefined();
+  });
+
+  it('a group shape it does not know fills none of it', () => {
+    const got = parts(`<div><label for="a">Phone</label><input id="a" maxlength="2"><input id="b" maxlength="2">
+      <input id="c" maxlength="2"><input id="d" maxlength="2"><input id="e" maxlength="2"></div>`);
+    expect(Object.values(got).every(([, conf]) => conf !== 'high')).toBe(true);
+  });
+
+  it('a group is filled whole or not at all: a part that will not go in holds back the rest', () => {
+    const US = `<div><label for="a">Phone</label><input id="a" maxlength="3"><input id="b" maxlength="3"><input id="c" maxlength="4"></div>`;
+    // A UK local number splits 020 · 7946 · 0958, and 7946 does not fit a 3-digit box.
+    const mixed: Profile = { ...EMPTY, values: { phone: '+1 555 123 4567', phoneLocal: '020 7946 0958' } };
+    expect(Object.values(parts(US, { profile: mixed })).map(([, c]) => c)).toEqual(['low', 'low', 'low']);
+    document.body.innerHTML = '';
+    const us: Profile = { ...EMPTY, values: { phone: '+1 (555) 123-4567' } };
+    expect(Object.values(parts(US, { profile: us })).map(([, c]) => c)).toEqual(['high', 'high', 'high']);
+  });
+
+  it('a dial-code list without the user\'s code holds back the number after it', () => {
+    const html = `<div><label for="c">Phone</label><select id="c"><option value="">Code</option>
+      <option>France (+33)</option><option>Germany (+49)</option></select><input id="p" type="tel"></div>`;
+    const il: Profile = { ...EMPTY, values: { phone: '+972 54-123-4567' } };
+    expect(parts(html, { profile: il })).toEqual({ c: ['phoneCountryCode', 'low'], p: ['phoneAfterCode', 'low'] });
+  });
+
+  it('with the setting off, nothing is read as a part', () => {
+    expect(parts(`
+      <div><label for="c">Phone</label><select id="c">${DIAL}</select><input id="p" type="tel" name="phone"></div>`,
+    { splitPhones: false })).toEqual({ p: ['phone', 'high'] });
+  });
+
+  it('a lesson on one box still decides that box', () => {
+    const html = `<div><label for="c">Phone</label><select id="c">${DIAL}</select><input id="p" type="tel" name="phone"></div>`;
+    const all = collectCandidates(mount(html), { visible: isDisplayed });
+    const lesson: Lesson = {
+      id: 'l1', signature: uniqueSignature(all.map((c) => c.parts), 1, 'a.test'), target: { field: 'phoneLocal' },
+      label: 'Phone', createdAt: 0, hits: 0,
+    };
+    document.body.innerHTML = '';
+    const got = parts(html, { lessons: [lesson] });
+    expect(got.p).toEqual(['phoneLocal', 'high']);
+    expect(got.c).toEqual(['phoneCountryCode', 'high']);
+  });
+
+  it('a box with no words of its own is titled by the group in the report', () => {
+    const rows = run(mount(`<div><label for="c">Phone</label><select id="c">${DIAL}</select><input id="p"></div>`));
+    const p = rows.find((r) => idOf(r) === 'p')!;
+    expect(p.question).toBe('Phone');
   });
 });

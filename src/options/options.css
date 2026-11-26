@@ -298,6 +298,33 @@ body:not([data-tab-pos='last']) [role='tabpanel'] > section {
   color: var(--muted);
 }
 
+/* How the two phone numbers split (`phoneSplitBlock`): a caption and a line per
+   number, read-only — the parts are never typed in, only read off the numbers. */
+.phone-split {
+  gap: var(--space-2);
+}
+.phone-split-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+}
+.phone-split-lines li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.phone-split-parts {
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+.phone-split-none {
+  color: var(--muted);
+  font-style: italic;
+}
+
 /* A control standing on the recessed body is paper, like every other object there.
    The nested case — a control inside a paper row — is the exception below. */
 input,
@@ -455,6 +482,20 @@ button.primary:disabled {
 }
 .status.ok {
   color: var(--ok);
+}
+
+/* What one press of "Add to queue" added, and its Undo — a line of the button's
+   row that stays put, unlike the status beside it, which clears itself. */
+.add-result {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--text-md);
+  color: var(--ok);
+}
+.add-result[hidden] {
+  display: none;
 }
 /**
  * An error the user has to act on is a block, not a red sentence floating between

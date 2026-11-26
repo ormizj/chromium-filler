@@ -165,14 +165,31 @@ describe('FillerModal — each row tells the truth about its input', () => {
     expect(r.dot).toContain('high');
   });
 
-  it('a corrected fill says the profile took the answer', () => {
+  it('a first answer saved to an empty detail says the profile took it', () => {
     const r = rows(render(data([match({
-      question: 'First name', field: 'firstName', fieldLabel: 'First name', valueToFill: 'John',
+      question: 'Given name', field: 'firstName', fieldLabel: 'First name', valueToFill: 'John',
       answered: true, saved: true, filled: false,
     })])))[0];
     expect(r.tag).toBe(ACTION_LABELS.saved);
     expect(r.detail).toBe('First name · saved to your profile');
     expect(r.dot).toContain('high');
+  });
+
+  it('an upload left empty because the document went in once already says so, and is done', () => {
+    const named = rows(render(data([match({
+      question: 'Résumé', kind: 'file', field: 'resume', fieldLabel: 'CV', valueToFill: 'cv.pdf',
+      filled: false, attachedOnce: true,
+    })])))[0];
+    expect(named.detail).toBe('CV · already attached once on this page');
+    expect(named.dot).toContain('high');
+  });
+
+  it('…and leaves the name off when the question already says it', () => {
+    const same = rows(render(data([match({
+      question: 'CV', kind: 'file', field: 'resume', fieldLabel: 'CV', valueToFill: 'cv.pdf',
+      filled: false, attachedOnce: true,
+    })])))[0];
+    expect(same.detail).toBe('Already attached once on this page');
   });
 
   it('a set-aside question stays in place and needs nothing', () => {

@@ -1,13 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { DEFAULT_SETTINGS } from './defaults';
 import {
-  decideLearning, isDistinctive, learningPolicy, looksLikeEdit, normalizeAnswer,
+  decideLearning, isDistinctive, learningPolicy, looksLikeEdit, normalizeAnswer, samePhone,
   type LearnInput, type LearningPolicy,
 } from './learning';
 
-const ON: LearningPolicy = { lessons: true, records: true, corrections: true };
-/** The profile is never corrected from the page — how it was before corrections. */
-const NO_CORRECTIONS: LearningPolicy = { ...ON, corrections: false };
+const ON: LearningPolicy = { lessons: true, records: true, firstAnswers: true };
 
 const input = (over: Partial<LearnInput> = {}): LearnInput => ({
   kind: 'text',
@@ -84,28 +82,37 @@ describe('decideLearning', () => {
     expect(decideLearning(input({ value: 'Software developer' }), ON)).toEqual({ record: {} });
   });
 
-  it('a value typed over our fill corrects that field in the profile', () => {
+  it('a value typed over our fill never changes the profile — it stops that fill', () => {
     const d = decideLearning(input({
       value: 'John',
       before: { field: 'firstName', confidence: 'high', filled: true, filledValue: 'Joe' },
     }), ON);
-    expect(d).toEqual({ update: { field: 'firstName' } });
+    expect(d).toEqual({ lesson: { ignore: true }, record: { field: 'firstName' } });
+    expect(d).not.toHaveProperty('save');
   });
 
-  it('a reformatted fill corrects the field too', () => {
+  it('a reformatted fill keeps the fill and changes nothing', () => {
     const d = decideLearning(input({
-      kind: 'tel', value: '+972 50 123 4567',
+      kind: 'tel', value: '+972 50 123 4567', matches: ['phone'],
       before: { field: 'phone', confidence: 'high', filled: true, filledValue: '+972501234567' },
     }), ON);
-    expect(d).toEqual({ update: { field: 'phone' } });
+    expect(d).toEqual({});
   });
 
-  it('a yes/no choice changed over our fill corrects the field, even when another field says the same', () => {
+  it('the international number typed over our local one moves the question to the international field', () => {
+    const d = decideLearning(input({
+      kind: 'tel', value: '+972 54-123-4567', matches: ['phone'],
+      before: { field: 'phoneLocal', confidence: 'high', filled: true, filledValue: '054-1234567' },
+    }), ON);
+    expect(d).toEqual({ lesson: { field: 'phone' } });
+  });
+
+  it('a yes/no choice changed over our fill never changes the profile, even when another field says the same', () => {
     const d = decideLearning(input({
       kind: 'radio', value: 'No', matches: ['c_sponsor'],
       before: { field: 'c_relocate', confidence: 'high', filled: true, filledValue: 'Yes' },
     }), ON);
-    expect(d).toEqual({ update: { field: 'c_relocate' } });
+    expect(d).toEqual({});
   });
 
   it('typing over our fill with what two other fields hold decides nothing', () => {
@@ -116,7 +123,7 @@ describe('decideLearning', () => {
     expect(d).toEqual({});
   });
 
-  it('a file or a checkbox never corrects the profile', () => {
+  it('a file or a checkbox never changes the profile', () => {
     expect(decideLearning(input({
       kind: 'file', value: 'other.pdf', before: { field: 'resume', confidence: 'high', filled: true, filledValue: 'cv.pdf' },
     }), ON)).toEqual({});
@@ -125,20 +132,78 @@ describe('decideLearning', () => {
     }), ON)).toEqual({});
   });
 
-  it('without corrections, an unrelated value typed over our fill stops that fill', () => {
+  it('an unrelated value typed over our fill stops that fill', () => {
     const d = decideLearning(input({
       value: 'Acme Corp',
       before: { field: 'lastName', confidence: 'high', filled: true, filledValue: 'Lovelace' },
-    }), NO_CORRECTIONS);
+    }), ON);
     expect(d).toEqual({ lesson: { ignore: true }, record: { field: 'lastName' } });
   });
 
-  it('without corrections, a tweak of our fill keeps the fill, and is recorded against the field it edits', () => {
+  it('a tweak of our fill keeps the fill, and is recorded against the field it edits', () => {
     const d = decideLearning(input({
       kind: 'tel', value: '050 1234567',
       before: { field: 'phone', confidence: 'high', filled: true, filledValue: '+972 50-123-4567' },
-    }), NO_CORRECTIONS);
+    }), ON);
     expect(d).toEqual({ record: { field: 'phone' } });
+  });
+
+  it('an empty detail takes the first answer typed into its box', () => {
+    const d = decideLearning(input({
+      value: 'linkedin.com/in/ada', fieldEmpty: true,
+      before: { field: 'linkedin', confidence: 'high', filled: false },
+    }), ON);
+    expect(d).toEqual({ save: { field: 'linkedin' } });
+  });
+
+  it('an empty detail takes a choice too, and a long answer, and a yes or no', () => {
+    const before = { field: 'country', confidence: 'high' as const, filled: false };
+    expect(decideLearning(input({ kind: 'select', value: 'Israel', fieldEmpty: true, before }), ON))
+      .toEqual({ save: { field: 'country' } });
+    expect(decideLearning(input({
+      kind: 'textarea', value: 'Available from March.', fieldEmpty: true,
+      before: { field: 'additionalInfo', confidence: 'high', filled: false },
+    }), ON)).toEqual({ save: { field: 'additionalInfo' } });
+    expect(decideLearning(input({
+      kind: 'radio', value: 'No', fieldEmpty: true,
+      before: { field: 'c_relocate', confidence: 'high', filled: false },
+    }), ON)).toEqual({ save: { field: 'c_relocate' } });
+  });
+
+  it('an answer that is another detail is a lesson, not a save', () => {
+    const d = decideLearning(input({
+      value: 'ada@example.test', matches: ['email'], fieldEmpty: true,
+      before: { field: 'linkedin', confidence: 'high', filled: false },
+    }), ON);
+    expect(d).toEqual({ lesson: { field: 'email' } });
+  });
+
+  it('a detail that already holds a value is never saved over', () => {
+    const d = decideLearning(input({
+      value: 'linkedin.com/in/ada', fieldEmpty: false,
+      before: { field: 'linkedin', confidence: 'high', filled: false },
+    }), ON);
+    expect(d).toEqual({ record: {} });
+  });
+
+  it('a guess, a checkbox or an upload never saves into an empty detail', () => {
+    expect(decideLearning(input({
+      value: 'London', fieldEmpty: true, before: { field: 'city', confidence: 'low', filled: false },
+    }), ON)).toEqual({ record: {} });
+    expect(decideLearning(input({
+      kind: 'checkbox', value: 'Yes', fieldEmpty: true, before: { field: 'c_x', confidence: 'high', filled: false },
+    }), ON)).toEqual({});
+    expect(decideLearning(input({
+      kind: 'file', value: 'cv.pdf', fieldEmpty: true, before: { field: 'resume', confidence: 'high', filled: false },
+    }), ON)).toEqual({});
+  });
+
+  it('with first answers off, an empty detail is only recorded', () => {
+    const d = decideLearning(input({
+      value: 'linkedin.com/in/ada', fieldEmpty: true,
+      before: { field: 'linkedin', confidence: 'high', filled: false },
+    }), { ...ON, firstAnswers: false });
+    expect(d).toEqual({ record: {} });
   });
 
   it('an answer typed into a recognised box we had nothing to fill with is only recorded', () => {
@@ -186,11 +251,28 @@ describe('decideLearning', () => {
   });
 });
 
+describe('samePhone', () => {
+  it('one number written two ways is the same number', () => {
+    expect(samePhone('+1 (555) 123-4567', '+1 555 123 4567')).toBe(true);
+    expect(samePhone('054-123-4567', '0541234567')).toBe(true);
+  });
+
+  it('the local and the international number are not the same', () => {
+    expect(samePhone('+972 54-123-4567', '054-123-4567')).toBe(false);
+  });
+
+  it('only phone-shaped text, with enough digits, is compared this way', () => {
+    expect(samePhone('12 Main St', '12')).toBe(false);
+    expect(samePhone('123-45', '12345')).toBe(false);
+    expect(samePhone('Flat 1234567', '1234567')).toBe(false);
+  });
+});
+
 describe('learningPolicy', () => {
   it('reads the three settings', () => {
-    expect(learningPolicy(DEFAULT_SETTINGS)).toEqual({ lessons: true, records: true, corrections: true });
+    expect(learningPolicy(DEFAULT_SETTINGS)).toEqual({ lessons: true, records: true, firstAnswers: true });
     expect(learningPolicy({ ...DEFAULT_SETTINGS, rememberTypedAnswers: false })).toMatchObject({ records: false });
     expect(learningPolicy({ ...DEFAULT_SETTINGS, learnFromTyping: false })).toMatchObject({ lessons: false });
-    expect(learningPolicy({ ...DEFAULT_SETTINGS, updateProfileFromEdits: false })).toMatchObject({ corrections: false });
+    expect(learningPolicy({ ...DEFAULT_SETTINGS, fillEmptyDetails: false })).toMatchObject({ firstAnswers: false });
   });
 });

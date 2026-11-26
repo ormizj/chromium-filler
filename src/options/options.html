@@ -88,6 +88,13 @@
           <div class="row">
             <button id="add-urls">Add to queue</button>
             <span id="extract-status" class="status" role="status" aria-live="polite"></span>
+            <!-- What one press added, with the way back. Not the status line, which
+                 clears itself: an Undo must not time out from under the user. It
+                 stays until the next add, or until the box is typed in again. -->
+            <span id="add-result" class="add-result" hidden>
+              <span id="add-result-text" role="status" aria-live="polite"></span>
+              <button id="add-undo-inline" class="btn-ghost">Undo</button>
+            </span>
           </div>
         </section>
 
@@ -111,8 +118,9 @@
           </div>
         </section>
 
-        <!-- What one press of "Add to queue" did, with the way back. Modal, so the
-             Undo cannot time out from under the user the way a toast does. -->
+        <!-- What one press of "Add to queue" did, with the way back — only with
+             "Add links in one press" off; on, the line beside the button says it.
+             Modal, so the Undo cannot time out from under the user. -->
         <dialog id="add-dialog" class="dialog" aria-labelledby="add-dialog-title">
           <h2 id="add-dialog-title"></h2>
           <p id="add-dialog-detail" class="hint"></p>
@@ -128,7 +136,13 @@
         <section id="profile-section">
           <h2>Your details</h2>
           <p class="hint">What the extension fills in for you. Leave a field blank to skip it.</p>
-          <div id="profile-fields" class="grid"></div>
+          <!-- One form, one Save: the numbers sit under their own heading so the
+               parts they split into have room, but they are details like the rest. -->
+          <div id="profile-form">
+            <div id="profile-fields" class="grid"></div>
+            <h3 id="phone-heading">Phone number</h3>
+            <div id="phone-fields" class="grid"></div>
+          </div>
           <div id="profile-savebar" class="savebar" hidden>
             <span class="label">Unsaved changes</span>
             <button id="save-profile" class="primary">Save profile</button>
@@ -243,8 +257,16 @@
               <label class="switch"><input type="checkbox" id="learn-typing" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
             </div>
             <div class="setrow">
-              <div class="setrow-text"><h5>Update your details when you correct them</h5></div>
-              <label class="switch"><input type="checkbox" id="update-from-edits" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
+              <div class="setrow-text"><h5>Save your first answer to an empty detail</h5></div>
+              <label class="switch"><input type="checkbox" id="fill-empty-details" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
+            </div>
+            <div class="setrow">
+              <div class="setrow-text"><h5>Offer a field menu in the box you are in</h5></div>
+              <label class="switch"><input type="checkbox" id="offer-field-menu" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
+            </div>
+            <div class="setrow">
+              <div class="setrow-text"><h5>Fill phone numbers split across boxes</h5></div>
+              <label class="switch"><input type="checkbox" id="split-phones" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
             </div>
             <div class="setrow">
               <div class="setrow-text"><h5>Remember answers you type</h5></div>
@@ -270,6 +292,10 @@
             <div class="setrow">
               <div class="setrow-text"><h5>Turn on for the queue</h5></div>
               <label class="switch"><input type="checkbox" id="queue-turns-on" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
+            </div>
+            <div class="setrow">
+              <div class="setrow-text"><h5>Add links in one press</h5></div>
+              <label class="switch"><input type="checkbox" id="add-one-press" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
             </div>
           </div>
 

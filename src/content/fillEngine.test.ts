@@ -26,6 +26,12 @@ const $ = <T extends HTMLElement = HTMLInputElement>(id: string) => document.get
 
 const user = (type: string) => Object.assign(new Event(type, { bubbles: true }), { user: true });
 
+/** The user pressing a box, which puts the focus in it. */
+function userFocuses(el: HTMLElement): void {
+  el.dispatchEvent(user('pointerdown'));
+  el.dispatchEvent(user('focusin'));
+}
+
 /** The user typing — a trusted event in a browser, which jsdom cannot make. */
 function userTypes(el: HTMLInputElement, value: string): void {
   el.value = value;
@@ -251,11 +257,13 @@ describe('FillEngine — learning from what the user types', () => {
     e.stop();
   });
 
-  it('a corrected row says the profile took the answer, and writes nothing', () => {
+  it('a first answer saved to an empty detail says the profile took it, and writes nothing', () => {
+    profile = { ...profile, values: { email: 'ada@example.test' } };
     document.body.innerHTML = '<label for="fn">First name</label><input id="fn">';
     const e = engine();
     e.start();
     e.sweep();
+    expect($('fn').value).toBe('');
     userAnswers($('fn'), 'John');
     profile = { ...profile, values: { ...profile.values, firstName: 'John' } };
     e.saved(e.rows[0].id, 'firstName', 'John');
@@ -301,6 +309,161 @@ describe('FillEngine — learning from what the user types', () => {
   });
 });
 
+describe('FillEngine — the field menu', () => {
+  beforeEach(() => {
+    profile = {
+      ...profile,
+      values: { ...profile.values, phone: '+1 555 123 4567', phoneLocal: '020 7946 0958', additionalInfo: 'Available from March.' },
+    };
+  });
+
+  it('a box bound to a field is filled with it when it is empty', () => {
+    document.body.innerHTML = '<label for="t">Tell us more about yourself</label><textarea id="t"></textarea>';
+    const e = engine();
+    e.sweep();
+    expect(e.rows[0].field).toBeUndefined();
+    e.bind($<HTMLTextAreaElement>('t'), { field: 'additionalInfo' }, 'l1');
+    expect($<HTMLTextAreaElement>('t').value).toBe('Available from March.');
+    expect(e.rows[0]).toMatchObject({ field: 'additionalInfo', learned: true, source: 'lesson', confidence: 'high', filled: true });
+  });
+
+  it('moving a box we filled to another field replaces our own fill', () => {
+    document.body.innerHTML = '<label for="p">Local phone</label><input id="p" type="tel">';
+    const e = engine();
+    e.sweep();
+    expect($('p').value).toBe('020 7946 0958');
+    e.bind($('p'), { field: 'phone' }, 'l1');
+    expect($('p').value).toBe('+1 555 123 4567');
+    expect(e.rows).toHaveLength(1);
+    expect(e.rows[0]).toMatchObject({ field: 'phone', filled: true });
+  });
+
+  it('never writes over what the user typed', () => {
+    document.body.innerHTML = '<label for="t">Tell us more about yourself</label><input id="t">';
+    const e = engine();
+    e.start();
+    e.sweep();
+    userAnswers($('t'), 'Mine');
+    e.bind($('t'), { field: 'additionalInfo' }, 'l1');
+    expect($('t').value).toBe('Mine');
+    expect(e.rows[0]).toMatchObject({ field: 'additionalInfo', learned: true, filled: false });
+    e.stop();
+  });
+
+  it('a box the user emptied takes the field they chose for it', () => {
+    document.body.innerHTML = '<label for="t">Tell us more about yourself</label><input id="t">';
+    const e = engine();
+    e.start();
+    e.sweep();
+    userAnswers($('t'), 'x');
+    userAnswers($('t'), '');
+    e.bind($('t'), { field: 'additionalInfo' }, 'l1');
+    expect($('t').value).toBe('Available from March.');
+    e.stop();
+  });
+
+  it('"Don\'t fill this box" empties our fill and sets the row aside', () => {
+    document.body.innerHTML = '<label for="fn">First name</label><input id="fn">';
+    const e = engine();
+    e.sweep();
+    e.bind($('fn'), { ignore: true }, 'l1');
+    expect($('fn').value).toBe('');
+    expect(e.rows[0]).toMatchObject({ ignored: true, learned: true, filled: false });
+    expect(document.querySelector('[data-cf-tag]')).toBeNull();
+  });
+
+  it('a box a lesson set aside can be bound again — it joins the report at the end', () => {
+    lessons = [{ id: 'l1', signature: { question: 'middle name', kind: 'text' }, target: { ignore: true }, label: 'Middle name', createdAt: 0, hits: 0 }];
+    document.body.innerHTML = '<label for="fn">First name</label><input id="fn"><label for="m">Middle name</label><input id="m">';
+    const e = engine();
+    e.sweep();
+    expect(e.rows).toHaveLength(1);
+    e.bind($('m'), { field: 'firstName' }, 'l2');
+    expect($('m').value).toBe('Ada');
+    expect(e.rows.map((r) => r.question)).toEqual(['First name', 'Middle name']);
+    expect(e.rows[1]).toMatchObject({ field: 'firstName', later: true });
+  });
+
+  it('says which box the user is in — trusted focus only, never our own UI', () => {
+    lessons = [{ id: 'l1', signature: { question: 'middle name', kind: 'text' }, target: { ignore: true }, label: 'Middle name', createdAt: 0, hits: 0 }];
+    document.body.innerHTML = `
+      <label for="fn">First name</label><input id="fn">
+      <label for="h">How did you hear about us?</label><input id="h">
+      <label for="m">Middle name</label><input id="m">
+      <input type="password" id="pw">
+      <div id="chromium-filler-bind-host"><button id="ours">x</button></div>`;
+    const onFocusInput = vi.fn();
+    const e = engine({ onFocusInput });
+    e.start();
+    e.sweep();
+
+    $('fn').dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    expect(onFocusInput).not.toHaveBeenCalled();
+
+    userFocuses($('fn'));
+    expect(onFocusInput).toHaveBeenLastCalledWith(expect.objectContaining({
+      el: $('fn'), row: expect.objectContaining({ field: 'firstName' }), ignored: false, recognisedOnPage: true,
+    }));
+    userFocuses($('h'));
+    expect(onFocusInput.mock.lastCall![0].row.field).toBeUndefined();
+    userFocuses($('m'));
+    expect(onFocusInput).toHaveBeenLastCalledWith(expect.objectContaining({ el: $('m'), ignored: true, lessonId: 'l1' }));
+
+    // Somewhere that is not a box it would fill: the chip goes. Our own chip: nothing.
+    onFocusInput.mockClear();
+    userFocuses($('pw'));
+    expect(onFocusInput).toHaveBeenCalledOnce();
+    expect(onFocusInput).toHaveBeenCalledWith(undefined);
+    userFocuses($('ours'));
+    expect(onFocusInput).toHaveBeenCalledOnce();
+    e.stop();
+  });
+
+  it('a focus the user did not cause is not the user moving in — the site\'s focus(), or our own fill', () => {
+    document.body.innerHTML = '<label for="fn">First name</label><input id="fn"><label for="h">Nickname</label><input id="h"><button id="next">Next</button>';
+    const onFocusInput = vi.fn();
+    // Every event counts as trusted here, as a focus() call's events do in a browser.
+    const e = engine({ onFocusInput, isUserEvent: () => true });
+    e.start();
+    // The user presses "Next"; the site moves the focus into a box.
+    $('next').dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    $('h').dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    expect(onFocusInput).not.toHaveBeenCalled();
+    // The user presses the box, and our fill focuses it as it writes.
+    $('fn').dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    e.sweep();
+    expect($('fn').value).toBe('Ada');
+    expect(onFocusInput).not.toHaveBeenCalled();
+    e.stop();
+  });
+
+  it('pressing a box\'s label, or Tab, is the user moving in', () => {
+    document.body.innerHTML = '<label for="fn" id="lbl">First name</label><input id="fn"><input id="x">';
+    const onFocusInput = vi.fn();
+    const e = engine({ onFocusInput });
+    e.start();
+    e.sweep();
+    $('lbl').dispatchEvent(user('pointerdown'));
+    $('fn').dispatchEvent(user('focusin'));
+    expect(onFocusInput).toHaveBeenCalledTimes(1);
+    document.dispatchEvent(Object.assign(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }), { user: true }));
+    $('fn').dispatchEvent(user('focusin'));
+    expect(onFocusInput).toHaveBeenCalledTimes(2);
+    e.stop();
+  });
+
+  it('a page with nothing recognised says so', () => {
+    document.body.innerHTML = '<label for="h">Message</label><input id="h">';
+    const onFocusInput = vi.fn();
+    const e = engine({ onFocusInput });
+    e.start();
+    e.sweep();
+    userFocuses($('h'));
+    expect(onFocusInput.mock.lastCall![0]).toMatchObject({ recognisedOnPage: false });
+    e.stop();
+  });
+});
+
 describe('FillEngine — the watch while the user works', () => {
   afterEach(() => { vi.useRealTimers(); });
 
@@ -342,5 +505,51 @@ describe('FillEngine — reset', () => {
     expect($('fn').value).toBe('');
     expect($('x').value).toBe('mine');
     expect(e.rows).toHaveLength(0);
+  });
+});
+
+describe('FillEngine — a phone number in parts', () => {
+  beforeEach(() => {
+    profile = { ...profile, values: { ...profile.values, phone: '+972 54-123-4567', phoneLocal: '054-123-4567', country: 'Israel' } };
+  });
+
+  it('fills a dial-code list and the number after it', () => {
+    document.body.innerHTML = `
+      <div><label for="c">Phone</label>
+        <select id="c"><option value="">Code</option><option value="US">USA (+1)</option><option value="IL">Israel (+972)</option></select>
+        <input id="p" type="tel" name="phone"></div>`;
+    const e = engine();
+    e.sweep();
+    expect($<HTMLSelectElement>('c').value).toBe('IL');
+    expect($('p').value).toBe('54-123-4567');
+    // The box with no words of its own is titled by its group.
+    expect(e.rows.find((r) => r.field === 'phoneAfterCode')?.question).toBe('Phone');
+  });
+
+  it('fills a prefix list and the rest, as digits where the box is short', () => {
+    document.body.innerHTML = `
+      <div><label for="x">Mobile</label>
+        <select id="x"><option value="">—</option><option>050</option><option>054</option></select>
+        <input id="r" maxlength="7"></div>`;
+    engine().sweep();
+    expect($<HTMLSelectElement>('x').value).toBe('054');
+    expect($('r').value).toBe('1234567');
+  });
+
+  it('fills three US boxes, and never a whole number into one of them', () => {
+    profile = { ...profile, values: { phone: '+1 (555) 123-4567' } };
+    document.body.innerHTML = `
+      <div><label for="a">Phone</label><input id="a" maxlength="3"><input id="b" maxlength="3"><input id="c" maxlength="4"></div>`;
+    engine().sweep();
+    expect([$('a').value, $('b').value, $('c').value]).toEqual(['555', '123', '4567']);
+  });
+
+  it('with the setting off, reads the boxes as it always did', () => {
+    profile = { ...profile, values: { phone: '+1 (555) 123-4567' } };
+    document.body.innerHTML = `
+      <div><label for="a">Phone</label><input id="a" maxlength="3"><input id="b" maxlength="3"><input id="c" maxlength="4"></div>`;
+    engine({ splitPhones: () => false }).sweep();
+    // The whole number does not fit a three-character box, so it is not cut to fit.
+    expect([$('a').value, $('b').value, $('c').value]).toEqual(['', '', '']);
   });
 });

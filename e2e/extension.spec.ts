@@ -15,7 +15,7 @@
 import { test, expect, chromium, type BrowserContext, type Page } from '@playwright/test';
 import type { JobUrlEntry } from '../src/shared/types';
 import { MSG } from '../src/shared/messages';
-import { ACTION_LABELS } from '../src/shared/labels';
+import { ACTION_LABELS, BIND_TEXT } from '../src/shared/labels';
 import type { Locator } from '@playwright/test';
 import { HOSTS, queueSeedUrls, urlFor } from '../test/fixtures/scenarios.mjs';
 import path from 'node:path';
@@ -150,10 +150,20 @@ async function waitForJobUrl(
 async function openCard(page: Page): Promise<void> {
   const card = page.locator('.cf-card');
   if (await card.count()) return;
-  // The pill's own button: while a correction's Undo sits beside it, `.cf-pill` is
+  // The pill's own button: while a saved answer's Undo sits beside it, `.cf-pill` is
   // the pair, and a press on its middle could land on Undo.
   await page.locator('button.cf-pill, .cf-pill-main').click({ timeout: 20_000 });
   await expect(card).toBeVisible();
+}
+
+/** The field chip beside the box the user is in. */
+function fieldChip(page: Page): Locator {
+  return page.locator('#chromium-filler-bind-host .cf-bchip');
+}
+
+/** One choice in the field chip's menu. */
+function menuItem(page: Page, label: string | RegExp): Locator {
+  return page.locator('#chromium-filler-bind-host .cf-bmenu button', { hasText: label });
 }
 
 /** The report row whose question is `question`. */
@@ -196,7 +206,7 @@ async function readProfile(): Promise<{ values: Record<string, string> }> {
   return onExtensionPage((p) => p.evaluate(async () => (await chrome.storage.local.get('profile')).profile));
 }
 
-/** Put the seeded profile back — a test that corrects a value changes it. */
+/** Put the seeded profile back — a test that saves a first answer changes it. */
 async function resetProfile(): Promise<void> {
   await onExtensionPage((p) => p.evaluate(async (profile) => { await chrome.storage.local.set({ profile }); }, PROFILE));
 }
@@ -263,6 +273,85 @@ test('QuickBoard: a cover-letter upload takes the cover letter, not the CV', asy
     expect(await attached('#cover')).toEqual(['cover.pdf']);
   } finally {
     await page.close();
+  }
+});
+
+/**
+ * The upload loop. A widget that re-draws a fresh `<input type=file>` after taking
+ * the file — and again on Remove — used to be filled on every re-draw: the CV sent
+ * over and over, and the user's Remove undone at once. Each document goes in once.
+ */
+test('UploadKit: the CV is uploaded once, and the site\'s Remove sticks', async () => {
+  const page = await context.newPage();
+  const uploads = () => page.evaluate(() => (window as unknown as { __uploads: number }).__uploads);
+  try {
+    await page.goto(urlFor('upload-widget'));
+    await expect(page.locator('#uploaded')).toHaveText('cv.pdf', { timeout: 20_000 });
+    // Long enough for several sweeps over the re-drawn box.
+    await page.waitForTimeout(2_000);
+    expect(await uploads()).toBe(1);
+
+    await page.click('#remove');
+    await page.waitForTimeout(2_000);
+    expect(await filesIn(page, '#resume')).toEqual([]);
+    await expect(page.locator('#uploaded')).toHaveCount(0);
+    expect(await uploads()).toBe(1);
+  } finally {
+    await page.close();
+  }
+});
+
+/*
+ * A phone number asked for in parts. Each box gets its part of the user's number —
+ * read off the two numbers in the profile, never stored — and a box too short for a
+ * whole number never gets one.
+ */
+test('DialCode: a dial-code list takes the code, the box beside it the number without it', async () => {
+  const page = await context.newPage();
+  try {
+    await page.goto(urlFor('phone-code'));
+    await expect(page.locator('#name')).toHaveValue('Ada Lovelace', { timeout: 20_000 });
+    await expect(page.locator('#code')).toHaveValue('US');
+    await expect(page.locator('#number')).toHaveValue('555 123 4567');
+  } finally {
+    await page.close();
+  }
+});
+
+test('PrefixHR: a prefix list takes the prefix, the short box the digits after it', async () => {
+  const page = await context.newPage();
+  try {
+    await page.goto(urlFor('phone-prefix'));
+    await expect(page.locator('#email')).toHaveValue('ada@example.com', { timeout: 20_000 });
+    await expect(page.locator('#prefix')).toHaveValue('020');
+    await expect(page.locator('#rest')).toHaveValue('79460958');
+  } finally {
+    await page.close();
+  }
+});
+
+test('ThreeBox: a US number fills three boxes; one that does not split that way fills none', async () => {
+  const page = await context.newPage();
+  const boxes = () => Promise.all(['#area', '#exchange', '#line'].map((s) => page.locator(s).inputValue()));
+  try {
+    // The seeded local number is a UK one: 020 · 7946 · 0958 does not go into 3/3/4,
+    // so none of it goes in — and the whole number is never squeezed into a box.
+    await page.goto(urlFor('phone-us'));
+    await expect(page.locator('#email')).toHaveValue('ada@example.com', { timeout: 20_000 });
+    await page.waitForTimeout(1_000);
+    expect(await boxes()).toEqual(['', '', '']);
+
+    await onExtensionPage((p) => p.evaluate(async (profile) => {
+      await chrome.storage.local.set({
+        profile: { ...profile, values: { ...profile.values, phone: '+1 (555) 123-4567', phoneLocal: '(555) 123-4567' } },
+      });
+    }, PROFILE));
+    await page.reload();
+    await expect(page.locator('#area')).toHaveValue('555', { timeout: 20_000 });
+    expect(await boxes()).toEqual(['555', '123', '4567']);
+  } finally {
+    await page.close();
+    await resetProfile();
   }
 });
 
@@ -358,35 +447,7 @@ test('Questions: a question learned on one site fills the same question on anoth
   await clearLearning();
 });
 
-test('Questions: correcting a filled value updates your profile, and the next form gets it', async () => {
-  await clearLearning();
-  const page = await context.newPage();
-  try {
-    await page.goto(urlFor('questions'));
-    await expect(page.locator('#q-given')).toHaveValue('Ada', { timeout: 20_000 });
-    // Every recognised box is named on the page, not only on a queue tab.
-    await expect(page.locator('[data-cf-tag]', { hasText: 'First name' })).toBeVisible();
-
-    await answer(page.locator('#q-given'), 'Ava');
-    await expect.poll(async () => (await readProfile()).values.firstName).toBe('Ava');
-    await expect(page.locator('.cf-pill-text')).toHaveText('Saved · First name');
-    await expect(page.locator('#q-given')).toHaveValue('Ava');
-    await openCard(page);
-    await expect(row(page, 'Given name').locator('.cf-tag')).toHaveText(ACTION_LABELS.saved);
-    await page.close();
-
-    const again = await context.newPage();
-    await again.goto(urlFor('questions'));
-    await expect(again.locator('#q-given')).toHaveValue('Ava', { timeout: 20_000 });
-    await again.close();
-  } finally {
-    if (!page.isClosed()) await page.close();
-    await resetProfile();
-    await clearLearning();
-  }
-});
-
-test('Questions: a correction typed into a referee\'s "Name" is undone — the profile is put back and that box left alone', async () => {
+test('Questions: typing over a filled value never changes your profile — that box stops being filled', async () => {
   await clearLearning();
   const page = await context.newPage();
   try {
@@ -394,17 +455,19 @@ test('Questions: a correction typed into a referee\'s "Name" is undone — the p
     // A bare "Name" reads as your full name, so the first one is filled with it —
     // and here that is wrong: it is a referee's name.
     await expect(page.locator('#ref1-name')).toHaveValue('Ada Lovelace', { timeout: 20_000 });
-    await answer(page.locator('#ref1-name'), 'Grace Hopper');
-    await expect.poll(async () => (await readProfile()).values.fullName).toBe('Grace Hopper');
+    // Every recognised box is named on the page, not only on a queue tab. (Scrolled
+    // to: each fill focuses its box, which leaves the page at the last one written.)
+    await page.locator('#q-given').scrollIntoViewIfNeeded();
+    await expect(page.locator('[data-cf-tag]', { hasText: 'First name' })).toBeVisible();
 
-    // Undo, beside the pill: the name comes back, and that box is not filled again.
-    await page.locator('.cf-undo').click();
-    await expect.poll(async () => (await readProfile()).values.fullName).toBe('Ada Lovelace');
+    await answer(page.locator('#ref1-name'), 'Grace Hopper');
     const lesson = await lessonFor('Name');
     expect(lesson.target).toEqual({ ignore: true });
     // Only that box: the lesson remembers its section.
     expect(lesson.signature.section).toBe('reference 1');
+    expect((await readProfile()).values.fullName).toBe('Ada Lovelace');
     await expect(page.locator('#ref1-name')).toHaveValue('Grace Hopper');
+    await expect(page.locator('.cf-pill-text')).not.toHaveText(/^Saved/);
     await page.close();
 
     const again = await context.newPage();
@@ -416,6 +479,117 @@ test('Questions: a correction typed into a referee\'s "Name" is undone — the p
   } finally {
     if (!page.isClosed()) await page.close();
     await resetProfile();
+    await clearLearning();
+  }
+});
+
+test('Questions: an empty detail takes your first answer, with an Undo that empties it again', async () => {
+  await clearLearning();
+  const page = await context.newPage();
+  try {
+    await page.goto(urlFor('questions'));
+    await expect(page.locator('#q-email')).toHaveValue('ada@example.com', { timeout: 20_000 });
+    await expect(page.locator('#q-linkedin')).toHaveValue('');
+
+    await answer(page.locator('#q-linkedin'), 'linkedin.com/in/ada');
+    await expect.poll(async () => (await readProfile()).values.linkedin).toBe('linkedin.com/in/ada');
+    await expect(page.locator('.cf-pill-text')).toHaveText('Saved · LinkedIn');
+    await openCard(page);
+    await expect(row(page, 'LinkedIn profile').locator('.cf-tag')).toHaveText(ACTION_LABELS.saved);
+
+    // Undo: the detail is empty again, and that box is set aside.
+    await page.locator('.cf-undo').click();
+    await expect.poll(async () => (await readProfile()).values.linkedin ?? '').toBe('');
+    expect((await lessonFor('LinkedIn profile')).target).toEqual({ ignore: true });
+    await expect(page.locator('#q-linkedin')).toHaveValue('linkedin.com/in/ada');
+  } finally {
+    if (!page.isClosed()) await page.close();
+    await resetProfile();
+    await clearLearning();
+  }
+});
+
+test('Questions: the international number typed over the local one moves the box — the profile is untouched', async () => {
+  await clearLearning();
+  const page = await context.newPage();
+  try {
+    await page.goto(urlFor('questions'));
+    await expect(page.locator('#q-local-phone')).toHaveValue('020 7946 0958', { timeout: 20_000 });
+    // Written another way than the profile has it: still the same number.
+    await answer(page.locator('#q-local-phone'), '+1 (555) 123-4567');
+    expect((await lessonFor('Local phone')).target).toEqual({ field: 'phone' });
+    const { values } = await readProfile();
+    expect(values.phone).toBe('+1 555 123 4567');
+    expect(values.phoneLocal).toBe('020 7946 0958');
+  } finally {
+    if (!page.isClosed()) await page.close();
+    await resetProfile();
+    await clearLearning();
+  }
+});
+
+/* ---------------- The field chip ---------------- */
+
+test('Field chip: a question it did not know is bound to one of your details — and filled on the next form', async () => {
+  await clearLearning();
+  const page = await context.newPage();
+  try {
+    await page.goto(urlFor('questions'));
+    await expect(page.locator('#q-email')).toHaveValue('ada@example.com', { timeout: 20_000 });
+    await expect(fieldChip(page)).toHaveCount(0);
+
+    await page.locator('#q-more').click();
+    await expect(fieldChip(page).locator('.cf-bchip-text')).toHaveText(BIND_TEXT.setField);
+    await fieldChip(page).click();
+    await menuItem(page, 'Additional information').click();
+    await expect(page.locator('#q-more')).toHaveValue('Available from March.');
+    await expect(fieldChip(page)).toBeHidden();
+    expect((await lessonFor('Tell us more about yourself')).target).toEqual({ field: 'additionalInfo' });
+    await page.close();
+
+    const again = await context.newPage();
+    await again.goto(urlFor('questions'));
+    await expect(again.locator('#q-more')).toHaveValue('Available from March.', { timeout: 20_000 });
+    await again.close();
+  } finally {
+    if (!page.isClosed()) await page.close();
+    await clearLearning();
+  }
+});
+
+test('Field chip: moving the local phone box to the international number replaces our own fill', async () => {
+  await clearLearning();
+  const page = await context.newPage();
+  try {
+    await page.goto(urlFor('questions'));
+    await expect(page.locator('#q-local-phone')).toHaveValue('020 7946 0958', { timeout: 20_000 });
+    await page.locator('#q-local-phone').click();
+    await expect(fieldChip(page).locator('.cf-bchip-text')).toHaveText('Phone (local)');
+    await fieldChip(page).click();
+    await expect(menuItem(page, 'Phone (local)')).toHaveAttribute('aria-checked', 'true');
+    await menuItem(page, 'Phone (international)').click();
+    await expect(page.locator('#q-local-phone')).toHaveValue('+1 555 123 4567');
+    expect((await lessonFor('Local phone')).target).toEqual({ field: 'phone' });
+    expect((await readProfile()).values.phoneLocal).toBe('020 7946 0958');
+  } finally {
+    if (!page.isClosed()) await page.close();
+    await clearLearning();
+  }
+});
+
+test('Field chip: "Don\'t fill this box" empties our fill and stops filling it', async () => {
+  await clearLearning();
+  const page = await context.newPage();
+  try {
+    await page.goto(urlFor('questions'));
+    await expect(page.locator('#ref1-name')).toHaveValue('Ada Lovelace', { timeout: 20_000 });
+    await page.locator('#ref1-name').click();
+    await fieldChip(page).click();
+    await menuItem(page, BIND_TEXT.dontFill).click();
+    await expect(page.locator('#ref1-name')).toHaveValue('');
+    expect((await lessonFor('Name')).target).toEqual({ ignore: true });
+  } finally {
+    if (!page.isClosed()) await page.close();
     await clearLearning();
   }
 });
@@ -478,6 +652,10 @@ test('Login: a login form, a search box and a card number are never touched', as
   await answer(page.locator('#l-email'), 'ada@example.com');
   await page.waitForTimeout(500);
   expect(await readLessons()).toEqual([]);
+  // Nor does clicking into a box there offer the field chip: none of it is a form of ours.
+  await page.locator('#s-q').click();
+  await page.locator('#l-email').click();
+  await expect(fieldChip(page)).toHaveCount(0);
   await page.close();
 });
 
@@ -1311,7 +1489,7 @@ test('Sync: an unreadable backup is refused without touching the database', asyn
   expect((await readJobUrls()).map((e) => e.url)).toEqual(['https://keep.example/1']);
 });
 
-test('Options: one press adds the links from a mess, and the dialog counts what it already had', async () => {
+test('Options: one press adds the links from a mess, and says what it already had beside the button', async () => {
   await seedJobUrls([jobEntry('https://board.example/jobs/1')]);
 
   await onExtensionPage(async (page) => {
@@ -1323,15 +1501,21 @@ test('Options: one press adds the links from a mess, and the dialog counts what 
     ].join('\n'));
     await page.click('#add-urls');
 
-    // Deduped on the way in, and added on the one press. The one already in the
-    // queue is counted: "nothing happened" and "nothing needed to" read the same.
-    const dialog = page.locator('#add-dialog');
-    await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText('Added 1 link to the queue');
-    await expect(dialog).toContainText('1 was already in it.');
-    await page.click('#add-done');
-    await expect(dialog).toBeHidden();
+    // Deduped on the way in, and added on the one press — no dialog to close. The
+    // one already in the queue is counted: "nothing happened" and "nothing needed
+    // to" read the same.
+    const result = page.locator('#add-result');
+    await expect(result).toBeVisible();
+    await expect(result).toContainText('Added 1 link to the queue');
+    await expect(result).toContainText('1 was already in it.');
+    await expect(page.locator('#add-dialog')).toBeHidden();
     await expect(page.locator('#urls-paste')).toHaveValue('');
+
+    // The line outlives the status line's timeout, and goes once the box is typed in.
+    await page.waitForTimeout(3500);
+    await expect(result).toBeVisible();
+    await page.fill('#urls-paste', 'next');
+    await expect(result).toBeHidden();
   });
 
   expect((await readJobUrls()).map((e) => e.url).sort()).toEqual([
@@ -1339,7 +1523,7 @@ test('Options: one press adds the links from a mess, and the dialog counts what 
   ]);
 });
 
-test('Options: the add dialog\'s Undo takes the links back out, and the same paste adds them again', async () => {
+test('Options: the Undo beside the button takes the links back out, and the same paste adds them again', async () => {
   await seedJobUrls([]);
   const paste = 'https://undo.example/jobs/1 https://undo.example/jobs/2';
 
@@ -1347,22 +1531,51 @@ test('Options: the add dialog\'s Undo takes the links back out, and the same pas
     await page.click('#tab-queue');
     await page.fill('#urls-paste', paste);
     await page.click('#add-urls');
-    await expect(page.locator('#add-dialog')).toContainText('Added 2 links to the queue');
+    await expect(page.locator('#add-result')).toContainText('Added 2 links to the queue');
     await expect(page.locator('#urls-list li')).toHaveCount(2);
 
-    await page.click('#add-undo');
-    await expect(page.locator('#add-dialog')).toBeHidden();
+    await page.click('#add-undo-inline');
+    await expect(page.locator('#add-result')).toBeHidden();
     await expect(page.locator('#urls-list')).toContainText('No postings yet');
 
     // A removal is a tombstone (so it syncs); it must not ban the link.
     await page.fill('#urls-paste', paste);
     await page.click('#add-urls');
-    await expect(page.locator('#add-dialog')).toContainText('Added 2 links to the queue');
-    await page.click('#add-done');
+    await expect(page.locator('#add-result')).toContainText('Added 2 links to the queue');
     await expect(page.locator('#urls-list li')).toHaveCount(2);
   });
 
   expect((await readJobUrls()).filter((e) => e.status === 'new')).toHaveLength(2);
+});
+
+test('Options: with "Add links in one press" off, the add opens the dialog, whose Undo and Done still work', async () => {
+  await seedJobUrls([]);
+  await patchSettings({ addLinksInOnePress: false });
+  const paste = 'https://dialog.example/jobs/1 https://dialog.example/jobs/2';
+
+  try {
+    await onExtensionPage(async (page) => {
+      await page.click('#tab-queue');
+      await page.fill('#urls-paste', paste);
+      await page.click('#add-urls');
+      const dialog = page.locator('#add-dialog');
+      await expect(dialog).toContainText('Added 2 links to the queue');
+      await expect(page.locator('#add-result')).toBeHidden();
+
+      await page.click('#add-undo');
+      await expect(dialog).toBeHidden();
+      await expect(page.locator('#urls-list')).toContainText('No postings yet');
+
+      await page.fill('#urls-paste', paste);
+      await page.click('#add-urls');
+      await expect(dialog).toContainText('Added 2 links to the queue');
+      await page.click('#add-done');
+      await expect(dialog).toBeHidden();
+      await expect(page.locator('#urls-list li')).toHaveCount(2);
+    });
+  } finally {
+    await patchSettings({ addLinksInOnePress: true });
+  }
 });
 
 test('Options: nothing link-shaped in the box says so, rather than adding nothing', async () => {
@@ -1461,6 +1674,35 @@ test('Options: Clear all confirms, then tombstones rather than emptying the list
   const raw = await readJobUrls();
   expect(raw).toHaveLength(2);
   expect(raw.every((e) => e.status === 'deleted')).toBe(true);
+});
+
+test('Options: the phone numbers have their own heading in Your details, and save with the form', async () => {
+  await onExtensionPage(async (page) => {
+    await page.click('#tab-profile');
+    const group = page.locator('#phone-fields');
+    await expect(page.locator('#phone-heading')).toHaveText('Phone number');
+    await expect(group.locator('[data-field]')).toHaveCount(2);
+    await expect(group.locator('[data-field="phone"]')).toHaveValue('+1 555 123 4567');
+    await expect(group.locator('#phone-split')).toBeVisible();
+    await expect(page.locator('#profile-fields [data-field="phone"]')).toHaveCount(0);
+
+    // One Save for the whole form: a number and a detail from the grid above.
+    await group.locator('[data-field="phoneLocal"]').fill('020 7946 0000');
+    await page.fill('#profile-fields [data-field="city"]', 'Leeds');
+    await page.click('#save-profile');
+    await expect(page.locator('#profile-status')).toContainText('Saved');
+    const values = await page.evaluate(async () =>
+      ((await chrome.storage.local.get('profile')).profile as { values: Record<string, string> }).values);
+    expect(values.phoneLocal).toBe('020 7946 0000');
+    expect(values.city).toBe('Leeds');
+  });
+
+  await onExtensionPage((page) => page.evaluate(async () => {
+    const { profile } = await chrome.storage.local.get('profile');
+    profile.values.city = 'London';
+    profile.values.phoneLocal = '020 7946 0958';
+    await chrome.storage.local.set({ profile });
+  }));
 });
 
 test('Options: the profile saves, and only the fields it owns', async () => {

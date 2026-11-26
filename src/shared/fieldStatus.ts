@@ -22,6 +22,8 @@ export interface FieldOutcome {
   ignored?: boolean;
   /** The user answered it themselves — needs nothing either. */
   answered?: boolean;
+  /** An upload left empty because its document already went in on this page — done. */
+  attachedOnce?: boolean;
 }
 
 /**
@@ -30,7 +32,7 @@ export interface FieldOutcome {
  * value needs review.
  */
 export function matchStatus(m: FieldOutcome): MatchConfidence {
-  if (m.filled || m.kept || m.ignored || m.answered) return 'high';
+  if (m.filled || m.kept || m.ignored || m.answered || m.attachedOnce) return 'high';
   return m.confidence === 'high' ? 'low' : m.confidence;
 }
 

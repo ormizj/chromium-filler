@@ -17,22 +17,26 @@
  * does that, on the site, when they are ready.
  */
 
-import type { FieldId, FieldMatch, Lesson, LessonTarget, ModalLayout, Profile, Settings } from '../shared/types';
+import type { FieldId, FieldMatch, InputSignature, Lesson, LessonTarget, ModalLayout, Profile, Settings } from '../shared/types';
 import { DEFAULT_PROFILE, DEFAULT_SETTINGS } from '../shared/defaults';
 import { getState, mutateLessons, mutateProfile, mutateTypedAnswers, setFillingOn } from '../shared/storage';
 import { BUILD_ID } from '../shared/buildId';
 import { getDoc, cvFileToFile } from '../shared/cvStore';
-import { fieldLabel, fieldValue, setFieldValue } from '../shared/profileFields';
+import { fieldLabel, fieldValue, isDerivedField, setFieldValue } from '../shared/profileFields';
+import { isPhoneField } from '../shared/phoneParts';
 import { newLessonId, recordHits, teach } from '../shared/lessons';
 import { uniqueSignature } from '../shared/inputSignature';
 import { decideLearning, learningPolicy, normalizeAnswer } from '../shared/learning';
 import { recordAnswer } from '../shared/typedAnswers';
+import { bindChoices } from '../shared/binding';
+import { BIND_TEXT } from '../shared/labels';
 import { hostOf } from '../shared/url';
 import { MSG, type Message, type QueueTabState, type StatusResponse } from '../shared/messages';
-import { FillEngine, type UserAnswer } from './fillEngine';
+import { FillEngine, type FocusInfo, type UserAnswer } from './fillEngine';
 import type { Candidate } from './fieldDetect';
 import { fieldsAnswering } from './answer';
-import { clearHighlights } from './fill';
+import { clearHighlights, optionFor, radioFor } from './fill';
+import { BindChip, type BindMenu } from './bindChip';
 import { FillerModal, type ModalData } from './modal/modal';
 import { QueueChip } from './queueChip';
 
@@ -48,7 +52,7 @@ const QUEUE_RECHECK_MS = 1_500;
 
 /** How long the pill names a field it just learned. */
 const LEARNED_FLASH_MS = 2_500;
-/** How long a saved correction is named, with its Undo — long enough to reach for it. */
+/** How long a saved first answer is named, with its Undo — long enough to reach for it. */
 const UNDO_FLASH_MS = 6_000;
 /** How long the pill says "Paused" after the card's switch, before it goes. */
 const PAUSED_FLASH_MS = 4_000;
@@ -67,6 +71,8 @@ class Controller {
   private engine: FillEngine;
   private modal?: FillerModal;
   private chip?: QueueChip;
+  /** The field chip beside the box the user is in — drawn by the frame that holds it. */
+  private bindChip?: BindChip;
   private queue: QueueTabState = { inQueue: false };
   /** The job database has this URL down as done. Re-read on every storage change. */
   private alreadyDone = false;
@@ -97,10 +103,10 @@ class Controller {
   private frameTimer?: ReturnType<typeof setTimeout>;
   /** A field just learned in this frame, for the top frame's pill. */
   private learnedForTop?: string;
-  /** A correction just saved in this frame, for the top frame's pill and its Undo. */
+  /** A first answer just saved in this frame, for the top frame's pill and its Undo. */
   private savedForTop?: { label: string; token: string };
   /**
-   * The last correction this frame saved to the profile — what Undo puts back. Kept
+   * The last first answer this frame saved to the profile — what Undo empties. Kept
    * by the frame that saved it, because only that frame holds the input whose
    * lesson Undo writes.
    */
@@ -108,7 +114,7 @@ class Controller {
     token: string; rowId: string; cand: Candidate; lessonId?: string;
     field: FieldId; previous?: string; next: string;
   };
-  /** The top frame: the correction the pill's Undo is offered for, wherever it was saved. */
+  /** The top frame: the save the pill's Undo is offered for, wherever it was saved. */
   private undoToken?: string;
 
   constructor() {
@@ -119,6 +125,9 @@ class Controller {
       onReport: () => this.onReport(),
       onLessonHits: (ids) => this.countHits(ids),
       onAnswer: (a) => this.onAnswer(a),
+      onFocusInput: (info) => this.onFocusInput(info),
+      // The one reader of `splitPhoneNumbers`.
+      splitPhones: () => this.settings.splitPhoneNumbers,
     });
   }
 
@@ -200,6 +209,8 @@ class Controller {
   private pause(): void {
     this.running = false;
     this.engine.stop();
+    this.bindChip?.destroy();
+    this.bindChip = undefined;
     clearHighlights();
     this.wanted = false;
     if (!this.modal) return;
@@ -237,13 +248,18 @@ class Controller {
   /**
    * The user committed an answer. `decideLearning` says what it means: a lesson
    * linking the question to the profile field it equals, a "leave it alone" when
-   * they replaced our fill with something unrelated, a record of an answer no
-   * field holds — or nothing. The box is never written: it holds the user's answer.
+   * they replaced our fill with something unrelated, a first answer for a detail the
+   * profile has nothing for, a record of an answer no field holds — or nothing. The
+   * box is never written: it holds the user's answer. Nor is a saved detail.
    */
   private async learn(a: UserAnswer): Promise<void> {
     const matches = fieldsAnswering(this.profile, a.cand, { cv: this.cvFile, cover: this.coverFile });
+    // A part of a phone number is never "empty" for a first answer to fill: it is read
+    // off the numbers the user keeps, and is never written.
+    const fieldEmpty = !!a.before.field && !isDerivedField(a.before.field)
+      && fieldValue(this.profile, a.before.field) === undefined;
     const decision = decideLearning(
-      { kind: a.cand.kind, value: a.answer, matches, before: a.before },
+      { kind: a.cand.kind, value: a.answer, matches, fieldEmpty, before: a.before },
       learningPolicy(this.settings),
     );
 
@@ -253,7 +269,7 @@ class Controller {
       if (learned && 'field' in target) this.announceLearned(fieldLabel(this.profile, target.field));
     }
 
-    if (decision.update) await this.saveCorrection(a, decision.update.field);
+    if (decision.save) await this.saveFirstAnswer(a, decision.save.field);
 
     if (decision.record) {
       const key = normalizeAnswer(a.answer);
@@ -270,38 +286,120 @@ class Controller {
   }
 
   /**
-   * A lesson for this input. A row a lesson decided keeps that lesson's signature,
-   * so the new target replaces the old one — a fresh, less specific signature would
-   * sit beside it and the old, more specific lesson would keep winning.
+   * A lesson for this input, shown on its row. A row a lesson decided keeps that
+   * lesson's signature, so the new target replaces the old one — a fresh, less
+   * specific signature would sit beside it and the old, more specific lesson would
+   * keep winning.
    */
   private async teachAt(cand: Candidate, rowId: string, lessonId: string | undefined, target: LessonTarget): Promise<boolean> {
-    const host = hostOf(location.href);
-    const previous = lessonId ? this.lessons.find((l) => l.id === lessonId) : undefined;
-    let signature = previous?.signature;
-    if (!signature) {
-      const all = this.engine.allCandidates();
-      const index = all.findIndex((c) => c.el === cand.el);
-      if (index >= 0) signature = uniqueSignature(all.map((c) => c.parts), index, host);
-    }
+    const signature = this.signatureFor(cand, lessonId);
     if (!signature) return false;
     const id = newLessonId();
-    this.lessons = await mutateLessons((list) => teach(list, {
-      signature: signature!,
-      target,
-      label: cand.question || 'Unlabelled field',
-      taughtOn: host,
-    }, Date.now(), id));
+    await this.storeLesson(cand, signature, target, id);
     this.engine.learned(rowId, target, id);
     return true;
   }
 
+  /** The signature a lesson for this input goes under: the deciding lesson's, else one unique on this page. */
+  private signatureFor(cand: Candidate, lessonId: string | undefined): InputSignature | undefined {
+    const previous = lessonId ? this.lessons.find((l) => l.id === lessonId) : undefined;
+    if (previous) return previous.signature;
+    const all = this.engine.allCandidates();
+    const index = all.findIndex((c) => c.el === cand.el);
+    return index >= 0 ? uniqueSignature(all.map((c) => c.parts), index, hostOf(location.href)) : undefined;
+  }
+
+  private async storeLesson(cand: Candidate, signature: InputSignature, target: LessonTarget, id: string): Promise<void> {
+    const host = hostOf(location.href);
+    this.lessons = await mutateLessons((list) => teach(list, {
+      signature,
+      target,
+      label: cand.question || 'Unlabelled field',
+      taughtOn: host,
+    }, Date.now(), id));
+  }
+
+  /* ---------------- The field chip ---------------- */
+
   /**
-   * The user corrected what we filled: the field takes their answer, in the profile
-   * (stamped, so it syncs). The pill names it and offers Undo for a moment.
+   * The user moved into a box. The chip stands beside it when it may — the one
+   * place `offerFieldMenu` is read, and the gate: a box that was recognised, or any
+   * box on a page where something was. A chat box, or a lone comment field on some
+   * site, is not a form, and gets nothing.
    */
-  private async saveCorrection(a: UserAnswer, field: FieldId): Promise<void> {
+  private onFocusInput(info: FocusInfo | undefined): void {
+    const offered = !!info && this.running && this.settings.offerFieldMenu
+      && ((!!info.row?.field && !info.row.ignored) || info.recognisedOnPage);
+    if (!offered) {
+      this.bindChip?.hide();
+      return;
+    }
+    this.bindChip ??= new BindChip();
+    this.bindChip.show(info.anchor, this.chipLabel(info), {
+      menu: () => this.bindMenu(info),
+      pick: (target) => this.bindInput(info, target),
+      openOptions: () => {
+        chrome.runtime.sendMessage({ type: MSG.OPEN_OPTIONS, hash: 'profile' }).catch(() => {});
+      },
+    }, !info.ignored && !info.row?.field);
+  }
+
+  private chipLabel(info: FocusInfo): string {
+    if (info.ignored) return BIND_TEXT.notFilled;
+    const field = info.row?.field;
+    return field ? info.row?.fieldLabel ?? fieldLabel(this.profile, field) : BIND_TEXT.setField;
+  }
+
+  /** What may fill this box: the values the user keeps that its control can take. */
+  private bindMenu(info: FocusInfo): BindMenu {
+    const now = this.engine.inputInfo(info.el) ?? info;
+    const { cand } = now;
+    const country = fieldValue(this.profile, 'country');
+    const fits = (value: string, id: FieldId): boolean => {
+      if (cand.kind === 'select') return !!optionFor(cand.el as HTMLSelectElement, value, { field: id, country });
+      if (cand.kind === 'radio') return !!radioFor(cand.group ?? [cand.el as HTMLInputElement], value);
+      return true;
+    };
+    const docs = { cv: this.cvFile?.name, cover: this.coverFile?.name };
+    return {
+      choices: bindChoices(this.profile, cand.kind, docs, fits, { phoneBox: isPhoneField(now.row?.field) }),
+      current: now.ignored ? 'ignore' : now.row?.field,
+    };
+  }
+
+  /**
+   * A choice from the field chip: the box shows it at once — filled if it was empty
+   * or held our own fill, never over the user's answer (`engine.bind`) — and the
+   * lesson is stored behind it, through the same chain as everything learned.
+   */
+  private bindInput(info: FocusInfo, target: LessonTarget): void {
+    const now = this.engine.inputInfo(info.el) ?? info;
+    const signature = this.signatureFor(now.cand, now.lessonId);
+    if (!signature) return;
+    const id = newLessonId();
+    this.engine.bind(now.el, target, id);
+    if ('field' in target) this.announceLearned(fieldLabel(this.profile, target.field));
+    this.learning = this.learning
+      .then(() => this.storeLesson(now.cand, signature, target, id))
+      .catch((e) => console.warn(LOG, 'could not remember the field chosen', e));
+  }
+
+  /**
+   * A first answer: the box was recognised as a detail the profile has nothing for,
+   * and the detail takes what the user typed (stamped, so it syncs). The pill names it
+   * and offers Undo for a moment. A detail that holds a value is never written here —
+   * read again inside the mutation, because another tab may have saved it meanwhile.
+   */
+  private async saveFirstAnswer(a: UserAnswer, field: FieldId): Promise<void> {
     const previous = fieldValue(this.profile, field);
-    this.profile = await mutateProfile((p) => setFieldValue(p, field, a.answer));
+    if (previous !== undefined) return;
+    let wrote = false;
+    this.profile = await mutateProfile((p) => {
+      if (fieldValue(p, field) !== undefined) return p;
+      wrote = true;
+      return setFieldValue(p, field, a.answer);
+    });
+    if (!wrote) return;
     this.engine.saved(a.rowId, field, a.answer);
     const token = Math.random().toString(36).slice(2, 10);
     this.lastSave = { token, rowId: a.rowId, cand: a.cand, lessonId: a.lessonId, field, previous, next: a.answer };
@@ -318,7 +416,7 @@ class Controller {
     });
   }
 
-  /** The pill's Undo, in the top frame: the frame that saved the correction undoes it. */
+  /** The pill's Undo, in the top frame: the frame that saved the answer undoes it. */
   private undo(): void {
     const token = this.undoToken;
     if (!token) return;
@@ -332,9 +430,9 @@ class Controller {
   }
 
   /**
-   * Put the detail back — unless it has changed again since — and stop filling the
-   * box it was typed into: a correction undone says the box was not that field (a
-   * referee's name typed over yours), not that the profile was wrong.
+   * Empty the detail again — unless it has changed since — and stop filling the box
+   * it was typed into: a first answer undone says the box was not that detail (a
+   * referee's name saved as yours).
    */
   private undoSave(token: string): void {
     const save = this.lastSave;
@@ -628,6 +726,7 @@ class Controller {
    * the card, whose job is showing what was filled.
    */
   private reset(): void {
+    this.bindChip?.hide();
     this.engine.reset();
     this.wanted = false;
     this.autoOpened = false;

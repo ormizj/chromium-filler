@@ -35,7 +35,7 @@ export interface ModalCallbacks extends SheetCallbacks {
   /** The header switch — the same act as the popup's: on or off on this browser. */
   onToggle(on: boolean): void;
   onClose(): void;
-  /** Put back the detail a correction just saved, and stop filling that box. */
+  /** Empty the detail a first answer just saved, and stop filling that box. */
   onUndo?(): void;
 }
 
@@ -52,7 +52,7 @@ export interface ModalData extends SheetData {
   on: boolean;
   /**
    * Said for a moment on the pill instead of the counts. `saved` names a field a
-   * correction just updated in the profile; with `undo`, an Undo is offered beside it.
+   * first answer just saved to an empty detail; with `undo`, an Undo is offered beside it.
    */
   flash?: { learned?: string; paused?: boolean; saved?: string; undo?: boolean };
   /** Queue progress — present only on a tab the queue opened. */
@@ -387,6 +387,11 @@ function rowDetail(m: FieldMatch): string {
   }
   if (!m.field) return m.required ? 'Not recognised yet · required' : 'Not recognised yet';
   const label = m.fieldLabel ?? m.field;
+  if (m.attachedOnce) {
+    return fingerprint(m.question) === fingerprint(label)
+      ? 'Already attached once on this page'
+      : `${label} · already attached once on this page`;
+  }
   if (fingerprint(m.question) === fingerprint(label)) {
     if (m.kind === 'file') return m.filled ? (m.valueToFill ?? 'Attached') : m.valueToFill ? 'Not attached yet' : 'Nothing stored to attach';
     if (m.kept) return 'Kept the answer already there';

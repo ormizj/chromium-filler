@@ -16,14 +16,16 @@
  */
 
 import type {
-  FieldId, FieldKey, InputKind, Lesson, MatchConfidence, MatchSource, Profile,
+  FieldId, FieldKey, InputKind, Lesson, MatchConfidence, MatchSource, PhonePartKey, Profile,
 } from '../shared/types';
 import { FIELD_EXCLUDES, FIELD_KEYWORDS, FIELD_KINDS, AUTOCOMPLETE_MAP, TEXT_FIELDS, normalizeAttr } from '../shared/fieldKeys';
 import { fingerprint, inputKind, questionText, radioGroup } from '../shared/questionText';
 import { lessonFor, signatureParts, type SignatureParts } from '../shared/inputSignature';
-import { keywordMatch } from '../shared/profileFields';
+import { fieldValue, keywordMatch } from '../shared/profileFields';
+import { PHONE_PART_KEYS, dialCodeOf, isPhonePart } from '../shared/phoneParts';
 import { isRendered } from '../shared/visible';
 import { isExtensionUi } from './extensionUi';
+import { fits } from './fill';
 
 /** One input the engine may fill. A radio group is one candidate, keyed on its first radio. */
 export interface Candidate {
@@ -218,6 +220,178 @@ function confidenceFor(weight: number): MatchConfidence {
   return 'none';
 }
 
+/* ---------------- A phone number in parts ---------------- */
+
+/**
+ * What a box looks like as part of a phone number:
+ *   `code`   a list of dial codes ("Israel (+972)", "+1");
+ *   `prefix` a list of short prefixes ("050", "(02)", "555");
+ *   `short`  a box that takes four characters or fewer;
+ *   `number` any other text box — big enough for the rest of a number.
+ */
+type PhoneShape = 'code' | 'prefix' | 'short' | 'number';
+
+const PART_KINDS = new Set<InputKind>(['text', 'tel', 'number', 'select']);
+/** Share of a list's options that must look alike for the list to be read by its look. */
+const SHAPE_SHARE = 0.6;
+const PHONE_WHOLE: readonly FieldKey[] = ['phone', 'phoneLocal'];
+
+function listShape(el: HTMLSelectElement, phoneWords: boolean): PhoneShape | undefined {
+  const options = Array.from(el.options).filter((o) => o.value.trim() !== '');
+  if (options.length < 2) return undefined;
+  const share = (test: (o: HTMLOptionElement) => boolean) => options.filter(test).length / options.length;
+  if (share((o) => !!dialCodeOf(o.text) || !!dialCodeOf(o.value)) >= SHAPE_SHARE) return 'code';
+  // "050", "(02)", or three digits ("555"). Two bare digits ("54") only under phone
+  // words: on its own that is a list of ages or years of experience.
+  const prefix = (o: HTMLOptionElement) => {
+    const t = o.text.trim();
+    return /^\(?0\d{1,3}\)?$/.test(t) || /^\d{3}$/.test(t) || (phoneWords && /^\d{2}$/.test(t));
+  };
+  if (share(prefix) >= SHAPE_SHARE) return 'prefix';
+  return undefined;
+}
+
+interface PartMember {
+  cand: Candidate;
+  shape?: PhoneShape;
+  /** The part its own words or autocomplete name, and how strongly. */
+  explicit?: { field: PhonePartKey; weight: number };
+  /** The strongest evidence that this box is about a phone number at all. */
+  phoneWeight: number;
+  /** The strongest evidence that it is some other field. */
+  otherWeight: number;
+}
+
+function partMember(cand: Candidate): PartMember | undefined {
+  if (!PART_KINDS.has(cand.kind)) return undefined;
+  const ctx = contextFor(cand);
+  let explicit: PartMember['explicit'];
+  for (const field of PHONE_PART_KEYS) {
+    const weight = scoreField(ctx, field);
+    if (weight > (explicit?.weight ?? 0)) explicit = { field, weight };
+  }
+  const phoneWeight = Math.max(explicit?.weight ?? 0, ...PHONE_WHOLE.map((f) => scoreField(ctx, f)));
+  const otherWeight = Math.max(0, ...TEXT_FIELDS
+    .filter((f) => !isPhonePart(f) && !PHONE_WHOLE.includes(f))
+    .map((f) => scoreField(ctx, f)));
+  let shape: PhoneShape | undefined;
+  if (cand.el instanceof HTMLSelectElement) shape = listShape(cand.el, phoneWeight > 0);
+  else {
+    const max = (cand.el as HTMLInputElement).maxLength;
+    shape = max > 0 && max <= 4 ? 'short' : 'number';
+  }
+  return { cand, shape, explicit, phoneWeight, otherWeight };
+}
+
+const SHAPE_ROLE: Record<string, PhonePartKey> = { code: 'phoneCountryCode', prefix: 'phonePrefix' };
+
+/**
+ * The parts a run of boxes stands for, by their looks — or nothing, for a run that
+ * is no phone number this knows. Explicit words on a box win for that box.
+ */
+function partsFor(run: PartMember[]): PhonePartKey[] | undefined {
+  const s = run.map((m) => {
+    if (m.explicit) return m.explicit.field === 'phoneCountryCode' ? 'code' : m.explicit.field === 'phonePrefix' ? 'prefix' : m.shape;
+    return m.shape;
+  });
+  const lead = (x?: PhoneShape) => x === 'prefix' || x === 'short';
+  const rest = (x?: PhoneShape) => x === 'number' || x === 'short';
+  let roles: PhonePartKey[] | undefined;
+  const [a, b, c, d] = s;
+  if (run.length === 2 && a === 'code' && rest(b)) roles = ['phoneCountryCode', 'phoneAfterCode'];
+  else if (run.length === 2 && lead(a) && rest(b)) roles = ['phonePrefix', 'phoneAfterPrefix'];
+  else if (run.length === 3 && a === 'code' && lead(b) && rest(c)) roles = ['phoneCountryCode', 'phonePrefix', 'phoneAfterPrefix'];
+  else if (run.length === 3 && lead(a) && b === 'short' && rest(c)) roles = ['phonePrefix', 'phoneLocalPrefix', 'phoneLocalSuffix'];
+  else if (run.length === 4 && a === 'code' && lead(b) && c === 'short' && rest(d)) {
+    roles = ['phoneCountryCode', 'phonePrefix', 'phoneLocalPrefix', 'phoneLocalSuffix'];
+  }
+  if (!roles) return undefined;
+  // A box's own words name its part; the looks must agree, or it is not this shape.
+  for (let i = 0; i < run.length; i++) {
+    const e = run[i].explicit?.field;
+    if (e && e !== roles[i] && !(SHAPE_ROLE[s[i] ?? ''] === roles[i])) return undefined;
+  }
+  return roles;
+}
+
+function nearestCommonAncestor(els: HTMLElement[]): Element | null {
+  let a: Element | null = els[0].parentElement;
+  while (a && !els.every((e) => a!.contains(e))) a = a.parentElement;
+  return a;
+}
+
+export interface PhoneGroup {
+  members: Candidate[];
+  roles: PhonePartKey[];
+  confidence: MatchConfidence;
+  /** The group's question, for a member with none of its own. */
+  question: string;
+}
+
+/**
+ * Runs of 2–4 boxes that are one phone number in parts: a dial-code list and the
+ * rest, a prefix and the rest, a US area code, exchange and line.
+ *
+ * A run counts only when its boxes are alone in their container (the field's own
+ * wrapper — a flat form holding every input in one element is left alone, failing
+ * closed), when something in it speaks of a phone (its words, or a dial-code list,
+ * which can be nothing else), when no box in it is more plainly some other field
+ * ("Apt", "Zip"), and when its shape is one `partsFor` knows. Two whole-number boxes
+ * ("Phone", "Mobile") have no part shape at all, so they never group.
+ */
+export function phoneGroups(all: Candidate[]): PhoneGroup[] {
+  const members = all.map(partMember);
+  const groups: PhoneGroup[] = [];
+  for (let i = 0; i < all.length; i++) {
+    const first = members[i];
+    if (!first || !(first.shape === 'code' || first.shape === 'prefix' || first.shape === 'short' || first.explicit)) continue;
+    for (const n of [4, 3, 2]) {
+      const run = members.slice(i, i + n);
+      if (run.length < n || run.some((m) => !m)) continue;
+      const ms = run as PartMember[];
+      const anc = nearestCommonAncestor(ms.map((m) => m.cand.el));
+      if (!anc || all.filter((c) => anc.contains(c.el)).length !== n) {
+        // Boxes that name their parts need no wrapper of their own.
+        if (!ms.every((m) => m.explicit && m.explicit.weight >= STRONG_WEIGHT)) continue;
+      }
+      const roles = partsFor(ms);
+      if (!roles) continue;
+      const dialList = ms.some((m) => m.shape === 'code');
+      const phoneWeight = Math.max(...ms.map((m) => m.phoneWeight));
+      if (!dialList && phoneWeight === 0) continue;
+      // A box more plainly some other field is that field — but a dial-code list is
+      // a dial-code list even under the word "Country".
+      if (ms.some((m) => m.shape !== 'code' && !m.explicit && m.otherWeight > m.phoneWeight)) continue;
+      const strong = dialList || phoneWeight >= STRONG_WEIGHT;
+      groups.push({
+        members: ms.map((m) => m.cand),
+        roles,
+        confidence: strong ? 'high' : 'low',
+        question: ms.map((m) => m.cand.question).find((q) => q.trim()) ?? '',
+      });
+      i += n - 1;
+      break;
+    }
+  }
+  return groups;
+}
+
+/**
+ * Runs of boxes under phone words that look like a number in parts but are no shape
+ * `partsFor` knows — five two-digit boxes. Each is left unfilled: a whole number in a
+ * part-sized box is the one thing certain to be wrong.
+ */
+function unknownPartRuns(all: Candidate[], grouped: ReadonlySet<Candidate>): Set<Candidate> {
+  const out = new Set<Candidate>();
+  for (let i = 0; i < all.length; i++) {
+    const m = partMember(all[i]);
+    if (!m || grouped.has(all[i]) || m.shape !== 'short' || m.phoneWeight === 0) continue;
+    const next = all[i + 1] && !grouped.has(all[i + 1]) ? partMember(all[i + 1]) : undefined;
+    if (next?.shape === 'short') { out.add(all[i]); out.add(all[i + 1]); }
+  }
+  return out;
+}
+
 /* ---------------- Classifying ---------------- */
 
 export interface Classified {
@@ -230,6 +404,12 @@ export interface Classified {
   lessonId?: string;
   /** A lesson says to leave this input alone. Never reported, never filled. */
   ignored?: boolean;
+  /**
+   * The report's title for an input with no words of its own — the second box of a
+   * split phone number takes its group's "Phone". Display only: the signature is
+   * still the input's own.
+   */
+  question?: string;
 }
 
 export interface ClassifyContext {
@@ -239,6 +419,11 @@ export interface ClassifyContext {
   host: string;
   /** Fields already holding a live input from an earlier sweep of this page. */
   claimed?: ReadonlySet<FieldId>;
+  /**
+   * Read a phone number split across boxes as its parts (`phoneGroups`). Only `false`
+   * turns it off — `settings.splitPhoneNumbers`, read by the Controller alone.
+   */
+  splitPhones?: boolean;
 }
 
 /**
@@ -290,16 +475,49 @@ export function classify(all: Candidate[], fresh: Candidate[], ctx: ClassifyCont
     open.push(cand);
   }
 
+  // 1b. A phone number split across boxes: each box takes its part, before the
+  //     heuristics could give the first box the whole number.
+  const splitPhones = ctx.splitPhones !== false;
+  if (splitPhones) {
+    const fresh = new Set(open);
+    const grouped = new Set<Candidate>();
+    const country = fieldValue(ctx.profile, 'country');
+    for (const g of phoneGroups(all)) {
+      // Whole or not at all: half a number in an employer's form is a wrong number.
+      // When the user's number has parts, and one of them has no value or will not
+      // go in its box, the group is reported for the user and none of it is filled.
+      const values = g.roles.map((field) => fieldValue(ctx.profile, field));
+      const goesIn = g.members.map((cand, i) => values[i] !== undefined && fits(cand.el, values[i]!, { field: g.roles[i], country }));
+      const confidence = values.some((v) => v !== undefined) && goesIn.includes(false) ? 'low' : g.confidence;
+      g.members.forEach((cand, i) => {
+        grouped.add(cand);
+        if (!fresh.has(cand)) return;
+        const field = g.roles[i];
+        const question = cand.question.trim() ? undefined : g.question || undefined;
+        if (claimed.has(field)) {
+          result.set(cand, { cand, source: 'none', confidence: 'none', ...(question ? { question } : {}) });
+          return;
+        }
+        result.set(cand, { cand, field, source: 'heuristic', confidence, ...(question ? { question } : {}) });
+        claimed.add(field);
+      });
+    }
+    for (const cand of unknownPartRuns(all, grouped)) {
+      if (fresh.has(cand) && !result.has(cand)) result.set(cand, { cand, source: 'none', confidence: 'none' });
+    }
+  }
+
   // 2. Heuristics and keywords, scored together.
   interface Pair { field: FieldId; cand: Candidate; weight: number; source: MatchSource }
   const pairs: Pair[] = [];
   for (const cand of open) {
-    if (cand.kind === 'file') continue;
+    if (cand.kind === 'file' || result.has(cand)) continue;
     const kw = keywordMatch(ctx.profile, fingerprint(cand.question));
     if (kw) pairs.push({ field: kw, cand, weight: WEIGHT.keyword, source: 'keyword' });
     if (!HEURISTIC_KINDS.has(cand.kind)) continue;
     const c = contextFor(cand);
     for (const field of TEXT_FIELDS) {
+      if (!splitPhones && isPhonePart(field)) continue;
       const kinds = FIELD_KINDS[field];
       if (kinds && !kinds.includes(cand.kind)) continue;
       const weight = scoreField(c, field);

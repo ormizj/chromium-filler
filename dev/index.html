@@ -83,8 +83,10 @@
           <a href="./frame.html?page=options&amp;state=typed">answers you’ve typed</a>
           <a href="./frame.html?page=options&amp;state=sync">sync: what syncs</a>
           <a href="./frame.html?page=options&amp;state=sync-guide">help: setting up sync</a>
-          <!-- One press of "Add to queue": the dialog with its Undo. -->
+          <!-- One press of "Add to queue": the line beside the button with its
+               Undo, and the dialog it opens with "Add links in one press" off. -->
           <a href="./frame.html?page=options&amp;state=queue-added">queue: links just added (Undo)</a>
+          <a href="./frame.html?page=options&amp;state=queue-added-dialog">queue: links just added, dialog</a>
           <!-- The top bar's sync badge, in each state a connected account can be in. -->
           <a href="./frame.html?page=options&amp;sync=synced">sync badge: synced</a>
           <a href="./frame.html?page=options&amp;sync=running">sync badge: syncing</a>
@@ -104,7 +106,7 @@
           <a href="./frame.html?page=modal&amp;state=learned">learned, answered &amp; set-aside rows</a>
           <a href="./frame.html?page=modal&amp;state=watching">the pill on a page with nothing to fill</a>
           <a href="./frame.html?page=modal&amp;state=just-learned">the pill naming a field it just learned</a>
-          <a href="./frame.html?page=modal&amp;state=saved">the pill with Undo after a correction is saved</a>
+          <a href="./frame.html?page=modal&amp;state=saved">the pill with Undo after a first answer is saved</a>
           <a href="./frame.html?page=modal&amp;state=saved&amp;open=1">the open card’s Undo note</a>
           <a href="./frame.html?page=modal&amp;state=paused">the pill after the card’s switch</a>
           <a href="./frame.html?page=modal&amp;state=appeared-later">fields that appeared later</a>
@@ -131,6 +133,19 @@
         </div>
         <iframe src="./frame.html?page=chip" title="Queue chip harness, phone width"></iframe>
       </div>
+      <div class="panel phone">
+        <h2>Field chip · phone</h2>
+        <!-- The chip beside the box the user is in, and its menu — reachable on a
+             real page only by clicking into a box. -->
+        <div class="states">
+          <a href="./frame.html?page=bind">a recognised box (Phone (local))</a>
+          <a href="./frame.html?page=bind&amp;state=open">its menu, local → international</a>
+          <a href="./frame.html?page=bind&amp;state=new">a question it did not know (Set field)</a>
+          <a href="./frame.html?page=bind&amp;state=ignored">a box set aside (Not filled here)</a>
+          <a href="./frame.html?page=bind&amp;state=empty">nothing in the profile fits</a>
+        </div>
+        <iframe src="./frame.html?page=bind&amp;state=open" title="Field chip harness, phone width"></iframe>
+      </div>
       <div class="panel options">
         <h2>Options · desktop</h2>
         <!-- Deliberately a link and not a second iframe: `state=fresh` seeds the
@@ -144,6 +159,7 @@
                tab's button exactly as a user reaches it. -->
           <a href="./frame.html?page=options&amp;state=sync-guide">help: setting up sync</a>
           <a href="./frame.html?page=options&amp;state=queue-added">queue: links just added (Undo)</a>
+          <a href="./frame.html?page=options&amp;state=queue-added-dialog">queue: links just added, dialog</a>
           <a href="./frame.html?page=options&amp;sync=synced">sync badge: synced</a>
           <a href="./frame.html?page=options&amp;sync=failed">sync badge: failed</a>
         </div>

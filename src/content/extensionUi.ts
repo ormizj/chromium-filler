@@ -2,7 +2,8 @@
  * Is this element ours?
  *
  * Everything this extension draws sits on the host page — the review card and its
- * pill, the queue chip and the name chips beside each mark — and every one of them
+ * pill, the queue chip, the name chips beside each mark and the field chip beside
+ * the box the user is in — and every one of them
  * has to be invisible to the machinery that reads the page. The engine must never
  * offer one of our own controls as an input to fill — the card's on/off switch is
  * a checkbox — nor learn from the user pressing it.
@@ -21,11 +22,14 @@ export const TAG_ATTR = 'data-cf-tag';
 
 export const MODAL_HOST_ID = 'chromium-filler-modal-host';
 export const QUEUE_CHIP_HOST_ID = 'chromium-filler-queue-chip';
+/** The field chip beside the box the user is in, and its menu (`bindChip.ts`). */
+export const BIND_HOST_ID = 'chromium-filler-bind-host';
 
 export const OWN_SELECTOR = [
   `[${TAG_ATTR}]`,
   `#${MODAL_HOST_ID}`,
   `#${QUEUE_CHIP_HOST_ID}`,
+  `#${BIND_HOST_ID}`,
 ].join(', ');
 
 export function isExtensionUi(el: Element | null | undefined): boolean {

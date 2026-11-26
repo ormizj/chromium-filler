@@ -9,7 +9,11 @@
 import type { FieldKey, InputKind } from './types';
 
 export const TEXT_FIELDS: FieldKey[] = [
-  'firstName', 'lastName', 'fullName', 'email', 'phone', 'linkedin',
+  'firstName', 'lastName', 'fullName', 'email',
+  // The parts of a number come before the whole: a box saying "Phone country code"
+  // scores for both at the same weight, and this order is the tie-break.
+  'phoneCountryCode', 'phonePrefix',
+  'phone', 'linkedin',
   'github', 'website', 'portfolio', 'address', 'city', 'state', 'zip',
   'country', 'coverLetter', 'additionalInfo',
   // Last on purpose: this order is the tie-break between two fields scoring alike on
@@ -35,6 +39,9 @@ export const FIELD_KINDS: Partial<Record<FieldKey, readonly InputKind[]>> = {};
  */
 export const FIELD_EXCLUDES: Partial<Record<FieldKey, RegExp[]>> = {
   phone: [/\blocal\b/, /\bnational\b/],
+  // "Phone number (include area code)" asks for the whole number, area code and all.
+  phoneCountryCode: [/\b(with|include|including|incl|plus)\b/],
+  phonePrefix: [/\b(with|include|including|incl|plus)\b/],
 };
 
 /**
@@ -62,6 +69,20 @@ export const FIELD_KEYWORDS: Record<FieldKey, RegExp[]> = {
     /\blocal ?(phone|mobile|tel|telephone|number)\b/, /\bnational ?(phone|mobile|number)\b/,
     /\b(phone|mobile|tel|telephone|cell)\b.*\b(local|national)\b/,
   ],
+  // The parts of a number (`shared/phoneParts.ts`). Only words that say *phone*:
+  // "Name prefix" is Mr/Ms, and a bare "Country code" is as often an ISO "IL". A
+  // dial-code list or a short box beside the number is found by its shape instead
+  // (`phoneGroups` in `content/fieldDetect.ts`), and the parts after a code or a
+  // prefix have no words of their own at all.
+  phoneCountryCode: [
+    /\b(phone|tel|telephone|mobile|cell|dial(ing)?|calling) ?(country ?)?code\b/,
+    /\bcountry ?(phone|calling|dial(ing)?) ?code\b/,
+  ],
+  phoneAfterCode: [],
+  phonePrefix: [/\barea ?code\b/, /\b(phone|mobile|tel|telephone|cell) ?prefix\b/],
+  phoneAfterPrefix: [],
+  phoneLocalPrefix: [],
+  phoneLocalSuffix: [],
   linkedin: [/\blinked ?in\b/],
   github: [/\bgit ?hub\b/],
   website: [/\bwebsite\b/, /\bweb site\b/, /\bpersonal site\b/, /\bhomepage\b/],
@@ -98,6 +119,8 @@ export const FIELD_KEYWORDS: Record<FieldKey, RegExp[]> = {
 export const FIELD_ORDER: FieldKey[] = [
   'resume', 'coverLetter',
   'email', 'phone', 'phoneLocal',
+  'phoneCountryCode', 'phoneAfterCode', 'phonePrefix', 'phoneAfterPrefix',
+  'phoneLocalPrefix', 'phoneLocalSuffix',
   'fullName', 'firstName', 'lastName',
   'linkedin', 'github', 'website', 'portfolio',
   'address', 'city', 'state', 'zip', 'country',
@@ -150,7 +173,13 @@ export const AUTOCOMPLETE_MAP: Partial<Record<FieldKey, string[]>> = {
   fullName: ['name'],
   email: ['email'],
   phone: ['tel'],
-  phoneLocal: ['tel-national', 'tel-local'],
+  phoneLocal: ['tel-national'],
+  phoneCountryCode: ['tel-country-code'],
+  phonePrefix: ['tel-area-code'],
+  // `tel-local` is the number without its country *and* area code.
+  phoneAfterPrefix: ['tel-local'],
+  phoneLocalPrefix: ['tel-local-prefix'],
+  phoneLocalSuffix: ['tel-local-suffix'],
   address: ['street-address', 'address-line1'],
   city: ['address-level2'],
   state: ['address-level1'],
@@ -166,6 +195,12 @@ export const FIELD_LABELS: Record<FieldKey, string> = {
   email: 'Email',
   phone: 'Phone (international)',
   phoneLocal: 'Phone (local)',
+  phoneCountryCode: 'Phone country code',
+  phoneAfterCode: 'Phone without country code',
+  phonePrefix: 'Phone prefix',
+  phoneAfterPrefix: 'Phone without prefix',
+  phoneLocalPrefix: 'Phone middle digits',
+  phoneLocalSuffix: 'Phone last digits',
   linkedin: 'LinkedIn',
   github: 'GitHub',
   website: 'Website',

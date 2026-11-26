@@ -45,10 +45,16 @@ store.
 - **`page=chip`** is the queue chip beside the card's folded pill — the two marks
   the extension leaves on a queue tab. `&open=1` expands the card (on a phone the
   chip then hides).
+- **`page=bind`** is the field chip beside a box on a fake posting, and its menu:
+  `&state=closed` (a recognised box), `open` (its menu, local → international),
+  `new` ("Set field", dashed), `ignored` ("Not filled here") and `empty` (nothing
+  in the profile fits). Reachable on a real page only by clicking into a box.
 - **`page=options`** takes `&state=profile|custom-fields|wordings|learned|typed` (the
   Profile tab's sections, via the same `#tab&at=` deep links the extension uses),
   `sync` (the Sync tab at its "What syncs" lists), `sync-guide`, `queue-added`
-  (one press of "Add to queue" — the dialog with its Undo), and `fresh` (an
+  (one press of "Add to queue" — the result line with its Undo),
+  `queue-added-dialog` (the same press with "Add links in one press" off — the
+  dialog), and `fresh` (an
   empty store — the getting-started checklist).
 - **`&sync=synced|running|failed|confirm|never`** (on `page=options` or
   `page=popup`) makes the mock's account connected in that state — the Options
@@ -77,7 +83,10 @@ or per-site configs. (The Archive export and the posting capture behind it went
 too, the same month: nothing else read the captured text.) In November 2026 the
 Teach button, its chooser, Confirm and the click-to-pick picker went as well: the
 extension learns from the answers the user types (see Learning), and has no
-controls on a row. Do not reintroduce a Teach flow or the picker.
+controls on a row. Do not reintroduce a Teach flow or the picker. Later that month
+one explicit control came back, deliberately, **on the page and not on the card**:
+the field chip beside the box the user is in (see The field chip). The card's rows
+still have no controls.
 
 ### How a page is filled
 
@@ -144,6 +153,18 @@ none of its business — the E2E `login.html` fixture holds it.
 3. **Uploads**: every *named* file input is claimed first; only then may `resume`
    fall back to an unlabelled one (at `low`). The cover letter never falls back.
 
+**Each document goes into an upload at most once per page** (`attached` in the
+engine, cleared only by `reset()` — "Reset this page"). Upload widgets re-draw a
+*new* `<input type=file>` after taking the file, and again on their own Remove; the
+new element is fresh to the engine, and `liveClaims` frees `resume` the moment the
+old one disconnects (a lesson ignores `claimed` altogether), so each re-draw used to
+be filled again: the CV sent over and over, and the user's Remove never sticking. A
+fresh upload classified to an attached document whose old row's element is gone is
+that row re-drawn (`redrawnUpload`: the entry follows the new element, nothing is
+written, no row is added); any other upload for it is left empty, `attachedOnce`
+(done, "already attached once on this page"). Only a choice from the field chip
+attaches past it. The E2E `upload-widget.html` fixture holds it.
+
 Weight ≥ 5 is `high` and is filled; below is `low` — reported, never filled. The
 "text written above the box" source is weight 4 on purpose: it is loose ("Tell us
 about your first project" says "first").
@@ -204,33 +225,38 @@ blurs every box it fills, and those focus events are *trusted*.
 
 `fieldsAnswering` asks which fields would have produced that answer, by the
 fill's own rules (`optionFor`/`radioFor` for a select or radio group, normalized
-equality for text, the file name for an upload). `decideLearning`
+equality for text — or the same digits for two phone-shaped values, `samePhone`,
+so "+1 (555) 123-4567" is the stored "+1 555 123 4567" but the local number never
+equals the international one — the file name for an upload). `decideLearning`
 (`shared/learning.ts`, pure; `learningPolicy` is the one place the three learning
 settings are read) decides:
 
-- **typed over our fill** (`updateProfileFromEdits`, on by default) — another
-  field's value, if exactly one holds it and it is distinctive → a lesson to that
-  field; the filled field's own value or several fields → nothing; anything else →
-  a **correction**: the filled field's profile value becomes the answer ("Joe" →
-  "John"), whatever the shape of the edit. `Controller.saveCorrection` writes it
-  through `mutateProfile` (stamped, so it syncs) and the pill says
-  "Saved · <field>" with an **Undo** beside it for `UNDO_FLASH_MS` (a sibling of
-  the pill's button, `.cf-pill-pair`; the open card shows the same note in its
-  footer). Undo restores the old value (only if the field still holds the new
-  one) and writes an `ignore` lesson for that input — an undone correction says
-  the box was not that field (a referee's name typed over yours). The frame that
-  saved it keeps `lastSave`; a subframe's Undo is reached by `MSG.UNDO_TAB` →
-  background → `MSG.UNDO_SAVE` to every frame, and the one holding the token acts.
-  A box we did *not* fill never changes the profile — an empty field typed into is
-  a record, not a value.
+- **A saved detail is never overwritten from a page.** Only the mapping moves —
+  which field a box is. Typed over our fill: another field's value, if exactly one
+  holds it and it is distinctive → a lesson to that field (the international phone
+  over our local one moves the box to `phone`); the filled field's own value or
+  several fields → nothing; anything else → a record, and an `ignore` lesson unless
+  it is an edit of ours (`looksLikeEdit`: one contains the other, or a phone's last
+  7 digits) — we filled the wrong thing there. The profile is never touched.
+- **a first answer** (`fillEmptyDetails`, on by default) — the box was recognised
+  (`high`) as a detail the profile has **nothing** for, we did not fill it, and no
+  field holds the answer → the detail takes it (`Decision.save`,
+  `Controller.saveFirstAnswer`, which re-reads the field inside `mutateProfile` and
+  writes only if it is still empty; stamped, so it syncs). Not a checkbox, not an
+  upload. The pill says "Saved · <field>" with an **Undo** beside it for
+  `UNDO_FLASH_MS` (a sibling of the pill's button, `.cf-pill-pair`; the open card
+  shows the same note in its footer). Undo empties the detail again (only if it
+  still holds the saved value) and writes an `ignore` lesson for that input — a
+  first answer undone says the box was not that detail (a referee's name saved as
+  yours). The frame that saved it keeps `lastSave`; a subframe's Undo is reached by
+  `MSG.UNDO_TAB` → background → `MSG.UNDO_SAVE` to every frame, and the one holding
+  the token acts.
 - **exactly one field holds it** (and the row was not already a confident match
   to it) → a lesson to that field. A low guess the user answered becomes a lesson
   — what Confirm used to do.
 - **several fields hold it** → nothing; it fails closed.
 - **no field holds it** → a typed-answer *record*, never a lesson
-  (`rememberTypedAnswers`); with corrections off, if **we had filled it** and the
-  new value is not an edit of ours (`looksLikeEdit`: one contains the other, or a
-  phone's last 7 digits) → also an `ignore` lesson: we filled the wrong thing there.
+  (`rememberTypedAnswers`) — plus the `ignore` lesson above when it replaced our fill.
 - **emptied after we filled it** → an `ignore` lesson. Emptying never empties the
   profile.
 - **a checkbox** → nothing (one "Yes" field would learn to tick every consent
@@ -239,8 +265,9 @@ settings are read) decides:
 
 **A lesson only ever links a question to a value the user keeps in their
 profile.** Text the user typed into a box we did not fill is never filled anywhere
-on the strength of having been typed; typing over our fill is a correction of the
-profile, which the user sees and can undo. A row a lesson decided keeps that lesson's signature when relearned
+on the strength of having been typed, and typing over our fill never changes the
+profile; the one write a page can cause is a first answer into an empty detail,
+which the user sees and can undo. A row a lesson decided keeps that lesson's signature when relearned
 (otherwise a fresh, less specific signature would sit beside it and the old one
 keep winning). `Controller.learn` serializes through a promise chain, stores the
 lesson (`teach` in `lessons.ts` — one per signature, replacing), and
@@ -263,6 +290,80 @@ Options → Profile lists them: "Your own fields" (cards: name, kind, answer,
 "Answers questions like" chips), "Other ways sites ask for these" (extra wordings
 for the built-ins, behind a disclosure), "What it has learned" (lessons by field,
 with Forget; `index`/`host` lessons are flagged), and "Answers you've typed".
+
+### Phone numbers in parts
+Forms ask for a number in pieces: a dial-code list and the rest, a prefix and the
+rest, a US area code · exchange · line. `shared/phoneParts.ts` (pure) **derives** six
+fields from `phone` and `phoneLocal`, never stored (`PhonePartKey`, excluded from
+`TextFieldKey`, so typecheck keeps them out of `profile.values`; `normalizeProfile`
+drops any that appear): `phoneCountryCode`, `phoneAfterCode`, `phonePrefix`,
+`phoneAfterPrefix`, `phoneLocalPrefix`, `phoneLocalSuffix` (the last four named
+after the `tel-area-code`/`tel-local`/`tel-local-prefix`/`tel-local-suffix`
+autocomplete tokens). The split follows the user's own spaces and dashes; a run of
+digits is split only by a fixed plan (`+1` 3-3-4, `+972` 05x/07x/0x) — anything
+else is undefined, and an undefined part is never filled. `fieldValue` computes them
+and `setFieldValue` refuses them, so fill, learning, lessons and the field chip all
+work unchanged; a page can never "save a first answer" into one.
+
+`phoneGroups` (`content/fieldDetect.ts`, step 1b of `classify`, gated by
+`settings.splitPhoneNumbers`, read only by the Controller) finds 2–4 consecutive
+candidates **alone in their container**, with phone words or a dial-code list, none
+more plainly another field, in a shape `partsFor` knows (code/prefix/short/number by
+options and `maxlength ≤ 4`). Two whole-number boxes never group; a flat form holding
+every input in one element is left alone (fails closed). **A group is filled whole or
+not at all**: if any member's part is missing or will not go in (`fits` in `fill.ts`),
+every member is `low`. Part words always need phone context ("Name prefix" is Mr/Ms;
+a bare "Country code" may be ISO), and "include area code" says a whole number.
+
+`fill.ts`: **a value longer than a box's `maxlength` is never written** (a phone
+value falls back to digits only — the native setter ignores the limit, which once put
+a whole number in a 3-character box). `optionFor(el, value, hint)` matches a dial
+code as a whole token ("+1" is never "+1242"; US/Canada broken by the profile's
+`country`, else fail closed) and a prefix with or without its trunk 0. `answer.ts`
+reads choices back by the same hint, and a kept field beats a derived part with the
+same digits (a US number after its +1 *is* the local number). The chip's menu offers
+parts only on a phone box or a list that shows one. Options → Profile gives the two numbers
+their own "Phone number" heading inside Your details (`#phone-fields`, in the same
+`#profile-form` and under the same Save as the grid above it), with the live "Your
+number in parts" line under them (`phoneSplitLines` in `labels.ts`).
+
+### The field chip
+`content/bindChip.ts` — the explicit way to say what fills a box, and the one
+control the extension puts on someone else's page. When the user **moves into** a
+box (`onFocusInput`: a trusted `focusin` within `MOVE_IN_MS` of a press on that box
+or its label, or a Tab/Enter — a focus is trusted whoever caused it, the site's
+`focus()` on step two and our own fill's focus included, and never while the engine
+is writing), a chip stands where its name chip sits (`positionAbove`; the name chip
+is hidden meanwhile, `suppressTag`): the field's name, "Set field" (dashed) for a
+question nothing recognised, "Not filled here" for one an `ignore` lesson set
+aside. It is drawn as a control — a paper pill outlined in the accent — never like
+the ink name chips, which cannot be pressed.
+
+- **Gate** (`Controller.onFocusInput`, the one reader of `offerFieldMenu`): a
+  recognised box, or any box in a frame where something was recognised. A chat box
+  or a lone comment field elsewhere gets nothing.
+- **The menu** (`shared/binding.ts` `bindChoices`, pure): only values the user
+  keeps that this control can take — the stored documents for an upload, yes/no
+  fields for a tick box, values with a matching option (`optionFor`/`radioFor`) for
+  a select or radio group, every detail with a value otherwise — then "Don't fill
+  this box". Nothing fits → a pointer at Options.
+- **A pick** (`Controller.bindInput`): a lesson for that input, through
+  `signatureFor` (the deciding lesson's signature, else `uniqueSignature`) and the
+  learning chain; `engine.bind` shows it in place and writes **only into a box that
+  is empty or still holds exactly our untouched fill** — local → international
+  replaces our own value; the user's answer is never written over. "Don't fill this
+  box" empties our untouched fill. An input with no row (ignored, or prefilled and
+  unrecognised) gets one, appended. The profile is never changed from the menu.
+- **Out of the page's way**: a shadow host (`BIND_HOST_ID`, in `OWN_SELECTOR`)
+  holding `type="button"` buttons and no form control; appended inside the box's
+  `dialog`/`[role=dialog]`/`[aria-modal]` when it has one (click-outside handlers,
+  focus traps and the top layer then count it as inside); pointer and key events
+  stopped at the host; position corrected when a transformed ancestor re-bases
+  `position: fixed`; `RELEASE_MS` of grace after blur, because on a phone the tap
+  that reaches the chip blurs the box first. Its hint is hidden text, not an
+  `aria-label`, so the button never shares the box's label name.
+- Drawn by the frame that holds the box, like the name chips. An upload hidden
+  behind a site's own button cannot be focused, so it has no chip.
 
 ### The card
 `FillerModal` extends `Sheet`. It is the report and nothing else — the Job view
@@ -317,8 +418,12 @@ count a posting finished in another tab without a reload.
   `tab-`/`panel-` id convention (deep-linking comes free: `#tab&at=<section>&focus=<selector>`).
   At ≤640px the five tabs stay one row at a tighter padding. The Queue tab is, in
   order: Job queue (stats + session panel) → **Add to the queue** (`#import-section`:
-  paste, one press of `#add-urls`, then the `#add-dialog` modal — "Added 10 links",
-  with **Undo**, which tombstones exactly those) → Postings, newest first
+  paste, **one press** of `#add-urls`, and `#add-result` beside the button says
+  "Added 10 links to the queue" with an **Undo**, which tombstones exactly those —
+  the line stays until the next add or the box is typed in, never on a timer, so the
+  Undo cannot vanish from under the user. With `settings.addLinksInOnePress` off
+  (read only in `addFromPaste`) the `#add-dialog` modal says it instead and has to
+  be closed) → Postings, newest first
   (`lastAddedAt`), ten at a time (`PAGE_SIZE`).
 - **The sync badge** — a `.chip` in the Options top bar (every tab; a link to the
   Sync tab) and a line in the popup footer: "Synced · 2 min ago", "Syncing…",
@@ -485,7 +590,7 @@ disclosure wraps into a second column and hangs off the card.
   `siteConfigs`, and the `RETIRED_SETTINGS` inside the settings (`exportOptions`,
   `openCardOnQueueTabs`, `modalFullscreen`, …).
 
-`FieldKey` is the built-in eighteen (`resume` = the CV file; `additionalInfo` is
+`FieldKey` is the built-in eighteen plus the six derived phone parts (above) (`resume` = the CV file; `additionalInfo` is
 the box most forms end on — Lever's `name="comments"`, "Additional information" —
 a `LONG_TEXT_FIELDS` member, a text area in Options, matched in a text area or a
 one-line box alike, but never on the singular "comment" (a blog's box); `phone` is
@@ -824,13 +929,23 @@ deep-links there rather than carrying a copy, and `CONCEPT_HELP.syncClient` says
   blank one.
 - **Never write over an answer.** The engine fills only empty inputs, and never
   again one the user typed in (detected by `isTrusted`). Nothing writes over a
-  value — learning least of all: the box holds the answer it learned from. (A
-  correction writes the *profile*, never the box.)
+  value — learning least of all: the box holds the answer it learned from. The
+  field chip writes only into an empty box or over our own untouched fill.
+- **A saved profile value is never overwritten from a page.** Only the mapping
+  (which field a box is) moves. The one profile write a page may cause is a first
+  answer into an *empty* detail, from a box confidently recognised as it, always
+  with an Undo. Do not bring back corrections of a saved value.
 - **Learn on a committed answer, never on a plain blur**, and only ever link a
-  question to a value the user keeps in their profile. A value typed over our
-  fill corrects that field in the profile, always with an Undo. Our own fills focus and
+  question to a value the user keeps in their profile. Our own fills focus and
   blur every box with *trusted* focus events; `change` is the signal (see
   Learning). Typed text that no field holds is a record, never filled.
+- **A document goes into an upload at most once per page.** A site re-drawing its
+  upload box is not a new question; filling each re-draw sent the CV over and over
+  and undid the site's Remove. Only "Reset this page" or the field chip passes it.
+- **The field chip appears only when the user moves into a box** — a press on it
+  or its label, or Tab — never on a trusted `focus()` from the site or our fill,
+  and only on a form (something recognised in the frame). It is the one control on
+  the page; never a ring of buttons over every input.
 - **Only the top frame draws.** Every frame fills and learns; a subframe reports
   upward (`MSG.FRAME_REPORT`) and never answers the popup.
 - **Leave other forms alone.** Password-bearing forms, search, card fields,
@@ -890,8 +1005,8 @@ deep-links there rather than carrying a copy, and `CONCEPT_HELP.syncClient` says
   pill (`FillerModal.minimize`); destroying it left "Reset & Re-run" as the only
   way back, which wipes every field just filled.
 - **Every mark the extension draws on the host page carries an `OWN_SELECTOR`
-  attribute and contains no form control.** `fieldTags.ts`'s chips and the queue
-  chip are in the page's DOM; without `TAG_ATTR`/`QUEUE_CHIP_HOST_ID` in
+  attribute and contains no form control.** `fieldTags.ts`'s chips, the queue
+  chip and the field chip are in the page's DOM; without `TAG_ATTR`/`QUEUE_CHIP_HOST_ID`/`BIND_HOST_ID` in
   `extensionUi.ts` they would be — if one ever wrapped an `<input>` — a candidate
   for the engine to fill. `pointer-events: none` is the
   belt, not the braces.

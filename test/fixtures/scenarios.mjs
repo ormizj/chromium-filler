@@ -83,6 +83,34 @@ export const SCENARIOS = [
     expect: 'each upload takes its own document: the CV to "Résumé", the cover letter to "Cover letter"',
   },
   {
+    id: 'upload-widget',
+    flow: 'fill',
+    title: 'UploadKit — an upload box the site re-draws after taking the file',
+    url: site(HOSTS.board, 'upload-widget'),
+    expect: 'the CV is uploaded once, not once per re-draw; pressing Remove leaves the box empty',
+  },
+  {
+    id: 'phone-code',
+    flow: 'fill',
+    title: 'DialCode — the phone number as a dial-code list and the rest',
+    url: site(HOSTS.board, 'phone-code'),
+    expect: 'the list shows United States (+1); the box holds 555 123 4567, without the code',
+  },
+  {
+    id: 'phone-prefix',
+    flow: 'fill',
+    title: 'PrefixHR — the phone number as a prefix list and the rest',
+    url: site(HOSTS.board, 'phone-prefix'),
+    expect: 'the list shows 020; the box holds 79460958',
+  },
+  {
+    id: 'phone-us',
+    flow: 'fill',
+    title: 'ThreeBox — a US number in three boxes',
+    url: site(HOSTS.board, 'phone-us'),
+    expect: 'with a US number: 555 · 123 · 4567; with numbers that do not split that way, all three are left empty',
+  },
+  {
     id: 'ats-form',
     flow: 'fill',
     title: 'AcmeATS — an employer form on another origin',
@@ -103,7 +131,7 @@ export const SCENARIOS = [
     flow: 'teach',
     title: 'QuestionBoard — questions outside the built-in fields',
     url: site(HOSTS.board, 'questions'),
-    expect: 'your own fields answer the years and the visa radio; typing your first name into "Preferred name" learns it for every site; replacing "Name" under Reference 1 stops filling it there only',
+    expect: 'your own fields answer the years and the visa radio; typing your first name into "Preferred name" learns it for every site; replacing "Name" under Reference 1 stops filling it there only, and never changes your profile; your first LinkedIn answer is saved to the empty detail; click into "Tell us more about yourself" and press "Set field" to bind it',
   },
 
   /* ---------------- Left alone ---------------- */

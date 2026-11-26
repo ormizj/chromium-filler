@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PrefixHR — Support Lead</title>
+    <style>
+      body { font: 15px/1.6 system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; }
+      label { display: block; margin: 12px 0 4px; font-weight: 600; }
+      .phone { display: flex; gap: 8px; }
+      input, select { padding: 8px; font: inherit; }
+    </style>
+  </head>
+  <body>
+    <!--
+      A prefix list and the rest of the number, as local forms ask for it (Israeli
+      050/052/054 lists; UK area codes here). The rest is a box of eight characters:
+      the digits after the prefix, without the space.
+    -->
+    <h1>Support Lead — PrefixHR</h1>
+    <form>
+      <label for="email">Email</label>
+      <input id="email" type="email" />
+      <div class="field">
+        <label for="prefix">Phone</label>
+        <div class="phone">
+          <select id="prefix" name="prefix">
+            <option value="">—</option>
+            <option>020</option>
+            <option>0121</option>
+            <option>0161</option>
+          </select>
+          <input id="rest" name="number" maxlength="8" />
+        </div>
+      </div>
+      <button type="submit">Submit application</button>
+    </form>
+  </body>
+</html>

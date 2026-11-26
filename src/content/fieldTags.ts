@@ -49,6 +49,12 @@ interface Mark {
 /** Each live chip and the element it names, so one pass can re-place them all. */
 const tags = new Map<HTMLElement, Mark>();
 
+/**
+ * The one element whose name chip is hidden for now: the box the user is in, where
+ * the field chip (`bindChip.ts`) takes its place. Two chips in one spot would stack.
+ */
+let suppressed: HTMLElement | undefined;
+
 /** Registered lazily with the first chip, and removed with the last. */
 let detach: (() => void) | undefined;
 let frame = 0;
@@ -129,6 +135,22 @@ export function retintTag(el: HTMLElement, confidence: MatchConfidence): void {
   if (mark) mark.tag.style.borderLeftColor = statusColor(currentPalette(), confidence);
 }
 
+/**
+ * Hide one element's name chip while the field chip stands in its place — and show
+ * the previous one again. `undefined` hides none.
+ */
+export function suppressTag(el?: HTMLElement): void {
+  if (suppressed === el) return;
+  const previous = suppressed;
+  suppressed = el;
+  for (const e of [previous, el]) {
+    const mark = e && tags.get(e);
+    if (!mark) continue;
+    mark.top = NaN;
+    place(e!, mark);
+  }
+}
+
 /** Take one element's chip away, leaving the rest. */
 export function untagElement(el: HTMLElement): void {
   const mark = tags.get(el);
@@ -189,26 +211,38 @@ function place(el: HTMLElement, mark: Mark): boolean {
   mark.width = r.width;
   mark.height = r.height;
   if (!moved) return false;
+  if (el === suppressed) {
+    mark.tag.style.display = 'none';
+    return true;
+  }
+  positionAbove(r, mark.tag);
+  return true;
+}
 
-  const { tag } = mark;
+/**
+ * Put a `position: fixed` node where a name chip goes for this rectangle — the rule
+ * above. Shared with the field chip, which stands exactly where the name chip did.
+ * Returns whether it is shown: a rectangle with no area, or off screen, hides it.
+ */
+export function positionAbove(r: DOMRect, node: HTMLElement): boolean {
   const offScreen = r.bottom < 0 || r.top > window.innerHeight
     || r.right < 0 || r.left > window.innerWidth;
   if (!r.width || !r.height || offScreen) {
-    tag.style.display = 'none';
-    return true;
+    node.style.display = 'none';
+    return false;
   }
   // Measured, not assumed: both depend on the page's own font metrics, which is
   // exactly what this chip is drawn on top of.
-  tag.style.display = 'block';
-  const { offsetHeight: h, offsetWidth: w } = tag;
+  node.style.display = 'block';
+  const { offsetHeight: h, offsetWidth: w } = node;
 
   const above = r.top - h - GAP;
-  tag.style.top = `${above >= 0 ? above : r.top + GAP}px`;
+  node.style.top = `${above >= 0 ? above : r.top + GAP}px`;
 
   // Right-aligned to the control, then clamped so a control at either edge of the
   // viewport cannot push its own name off screen.
   const right = r.right - w;
-  tag.style.left = `${Math.min(Math.max(right, GAP), window.innerWidth - w - GAP)}px`;
+  node.style.left = `${Math.min(Math.max(right, GAP), window.innerWidth - w - GAP)}px`;
   return true;
 }
 

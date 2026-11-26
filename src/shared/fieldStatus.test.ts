@@ -13,4 +13,8 @@ describe('matchStatus', () => {
     expect(matchStatus({ confidence: 'high', filled: false, kept: true })).toBe('high');
     expect(matchStatus({ confidence: 'none', filled: false, ignored: true })).toBe('high');
   });
+
+  it('an upload left empty because its document was already attached on the page needs nothing', () => {
+    expect(matchStatus({ confidence: 'high', filled: false, attachedOnce: true })).toBe('high');
+  });
 });

@@ -28,10 +28,11 @@ export const MSG = {
   FILL_TAB: 'CF_FILL_TAB',
   /**
    * content (the card's Undo) -> background: send UNDO_SAVE to every frame of this
-   * tab. A correction is undone by the frame that saved it — it holds the input.
+   * tab. A first answer saved to the profile is undone by the frame that saved it —
+   * it holds the input.
    */
   UNDO_TAB: 'CF_UNDO_TAB',
-  /** background -> every frame: the frame whose correction carries `token` undoes it. */
+  /** background -> every frame: the frame whose saved answer carries `token` undoes it. */
   UNDO_SAVE: 'CF_UNDO_SAVE',
   /** options -> background: open a batch of URLs in new tabs. */
   OPEN_URLS: 'CF_OPEN_URLS',
@@ -151,7 +152,7 @@ export type Message =
       rows: FieldMatch[];
       frameId?: number;
       learned?: string;
-      /** A correction this frame just saved to the profile — the top frame offers its Undo. */
+      /** A first answer this frame just saved to the profile — the top frame offers its Undo. */
       saved?: { label: string; token: string };
     }
   | { type: typeof MSG.FILL_TAB }

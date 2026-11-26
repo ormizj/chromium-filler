@@ -1,6 +1,6 @@
 /**
- * The fields a value can come from — the seventeen built in, and whatever the user
- * added — as one catalog. Every surface that names a field, offers a list of them,
+ * The fields a value can come from — the ones built in (six of them the derived parts
+ * of a phone number), and whatever the user added — as one catalog. Every surface that names a field, offers a list of them,
  * or looks a value up goes through here, so a custom field is a field everywhere
  * and not a special case at each call site.
  */
@@ -8,6 +8,7 @@
 import type { CustomField, CustomFieldKind, FieldId, FieldKey, Profile, TextFieldKey } from './types';
 import { FIELD_LABELS, FIELD_ORDER } from './fieldKeys';
 import { fingerprint, phraseIn } from './questionText';
+import { derivePhoneParts, isPhonePart } from './phoneParts';
 
 export const CUSTOM_PREFIX = 'c_';
 
@@ -38,8 +39,17 @@ export function fieldLabel(profile: Profile, id: FieldId): string {
   return FIELD_LABELS[id as FieldKey] ?? id;
 }
 
+/**
+ * A field whose value is read off others rather than kept: the parts of a phone
+ * number. It is never written — not from the Options form, and never from a page.
+ */
+export function isDerivedField(id: FieldId): boolean {
+  return isPhonePart(id);
+}
+
 /** The text a field fills with. `undefined` for the two documents and for nothing set. */
 export function fieldValue(profile: Profile, id: FieldId): string | undefined {
+  if (isPhonePart(id)) return derivePhoneParts(profile.values.phone, profile.values.phoneLocal)[id];
   const v = isCustomId(id) ? custom(profile, id)?.value : profile.values[id as TextFieldKey];
   return v != null && v !== '' ? v : undefined;
 }
@@ -49,6 +59,7 @@ export function fieldValue(profile: Profile, id: FieldId): string | undefined {
  * A custom field that has been deleted stays deleted.
  */
 export function setFieldValue(profile: Profile, id: FieldId, value: string): Profile {
+  if (isDerivedField(id)) return profile;
   if (!isCustomId(id)) return { ...profile, values: { ...profile.values, [id]: value } };
   if (!custom(profile, id)) return profile;
   return {

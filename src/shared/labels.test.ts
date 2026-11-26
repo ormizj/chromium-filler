@@ -9,7 +9,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   ACTION_LABELS, FLOW_TEXT, JOB_STATUS_LABELS, STATUS_TEXT,
-  addedText, pillText, queueChipText, type ActionKey,
+  addedText, phoneSplitLines, pillText, queueChipText, type ActionKey,
 } from './labels';
 import { STATUS_LABELS } from './fieldStatus';
 import { DOT_LEGEND } from './help';
@@ -94,5 +94,28 @@ describe('addedText — what one press of "Add to queue" did', () => {
   it('says so when every link was already queued', () => {
     expect(addedText(0, 4).title).toBe('All 4 links are already in the queue');
     expect(addedText(0, 1).title).toBe('That link is already in the queue');
+  });
+});
+
+describe('phoneSplitLines — how the numbers in the profile split', () => {
+  it('shows each split, a dot between the parts', () => {
+    expect(phoneSplitLines('+972 54-123-4567', '054-123-4567')).toEqual([
+      { label: 'With a dial code', text: '+972 · 54-123-4567', ok: true },
+      { label: 'With a prefix', text: '054 · 123 · 4567', ok: true },
+    ]);
+    expect(phoneSplitLines('+972 54-1234567', '054-1234567')[1].text).toBe('054 · 1234567');
+  });
+
+  it('says how to fix a number it cannot split', () => {
+    const [intl, local] = phoneSplitLines('+972541234567', '');
+    expect(intl).toMatchObject({ ok: false });
+    expect(intl.text).toMatch(/space after the country code/);
+    expect(local).toMatchObject({ ok: false });
+    expect(local.text).toMatch(/space or dash after the prefix/);
+  });
+
+  it('says nothing for numbers that are not there', () => {
+    expect(phoneSplitLines('', '')).toEqual([]);
+    expect(phoneSplitLines('', '054-1234567').map((l) => l.label)).toEqual(['With a prefix']);
   });
 });

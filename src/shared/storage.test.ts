@@ -32,6 +32,15 @@ describe('settings', () => {
     expect(settings.openCardWhenFilled).toBe(false);
   });
 
+  it('adds pasted links in one press unless told otherwise', async () => {
+    // An install from before the setting existed gets the one-press add, not the
+    // dialog that has to be closed each time.
+    await chrome.storage.local.set({ settings: { keepInBrowser: true } });
+    expect((await getSettings()).addLinksInOnePress).toBe(true);
+    await chrome.storage.local.set({ settings: { addLinksInOnePress: false } });
+    expect((await getSettings()).addLinksInOnePress).toBe(false);
+  });
+
   it('keeps a stored batch size over the default', async () => {
     const current = await getSettings();
     await saveSettings({ ...current, sessionBatchSize: 4 });
@@ -103,6 +112,11 @@ describe('profile', () => {
     expect(normalizeProfile(undefined)).toEqual({ values: {}, keywords: {}, customFields: [] });
   });
 
+  it('normalizeProfile drops a stored part of a phone number: the parts are derived', () => {
+    const p = normalizeProfile({ values: { phone: '+1 555 123 4567', phonePrefix: '555' } });
+    expect(p.values).toEqual({ phone: '+1 555 123 4567' });
+  });
+
   it('mutateProfile read-modify-writes', async () => {
     await mutateProfile((p) => ({
       ...p, customFields: [{ id: 'c_a', label: 'A', kind: 'text', value: '1', keywords: [] }],
@@ -155,6 +169,7 @@ describe('dropRetiredKeys', () => {
         closeTabDelayMs: 200,
         openCardOnQueueTabs: true,
         modalFullscreen: true,
+        updateProfileFromEdits: true,
       },
       profile: { values: { email: 'a@x' } },
     });

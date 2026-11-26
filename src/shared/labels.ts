@@ -15,6 +15,7 @@
  */
 
 import type { JobUrlStatus, MatchConfidence } from './types';
+import { derivePhoneParts } from './phoneParts';
 import type { SyncBadgeState } from './syncBadge';
 
 export interface StatusText {
@@ -169,7 +170,7 @@ export interface PillInput {
   learned?: string;
   /** Just switched off from the card — said for a moment before the pill goes. */
   paused?: boolean;
-  /** Just saved a correction to this field, by name — shown beside an Undo. */
+  /** Just saved a first answer into this empty detail, by name — shown beside an Undo. */
   saved?: string;
 }
 
@@ -187,9 +188,58 @@ export function pillText(p: PillInput): string {
   return p.fresh ? `${p.filled} filled · ${p.fresh} new` : `${p.filled} filled`;
 }
 
-/** A correction just saved to the profile — the pill's words and the open card's. */
+/** A first answer just saved to the profile — the pill's words and the open card's. */
 export function savedText(field: string): string {
   return `Saved · ${field}`;
+}
+
+/* ---------------- The field chip ---------------- */
+
+/**
+ * The field chip beside the box the user is in, and its menu (`content/bindChip.ts`).
+ * A recognised box's chip carries its field's name instead of `setField`.
+ */
+export const BIND_TEXT = {
+  setField: 'Set field',
+  notFilled: 'Not filled here',
+  menuTitle: 'Fill this box with',
+  dontFill: 'Don’t fill this box',
+  nothingFits: 'Nothing in your profile fits this box yet.',
+  openOptions: 'Add it in Options',
+  /** Heard after the chip's own words, never seen: what pressing it does. */
+  chipHint: ', choose what fills this box',
+} as const;
+
+
+/* ---------------- A phone number in parts ---------------- */
+
+export interface PhoneSplitLine {
+  label: string;
+  /** The parts with a dot between them — or, when it cannot split, how to make it. */
+  text: string;
+  ok: boolean;
+}
+
+/**
+ * How the two numbers in the profile split, for Options → Profile: what a form that
+ * asks for a dial code, or a prefix, in a box of its own will get. A line only for a
+ * number that is there.
+ */
+export function phoneSplitLines(phone: string, local: string): PhoneSplitLine[] {
+  const p = derivePhoneParts(phone.trim() || undefined, local.trim() || undefined);
+  const out: PhoneSplitLine[] = [];
+  if (phone.trim()) {
+    out.push(p.phoneCountryCode
+      ? { label: 'With a dial code', text: `${p.phoneCountryCode} · ${p.phoneAfterCode}`, ok: true }
+      : { label: 'With a dial code', text: 'Can’t split — put a space after the country code', ok: false });
+  }
+  if (phone.trim() || local.trim()) {
+    const rest = p.phoneLocalPrefix ? [p.phoneLocalPrefix, p.phoneLocalSuffix] : [p.phoneAfterPrefix];
+    out.push(p.phonePrefix
+      ? { label: 'With a prefix', text: [p.phonePrefix, ...rest].join(' · '), ok: true }
+      : { label: 'With a prefix', text: 'Can’t split — put a space or dash after the prefix', ok: false });
+  }
+  return out;
 }
 
 /** The pill's accessible name: what it is, and what pressing it does. */

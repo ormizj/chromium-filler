@@ -3,7 +3,8 @@
  * attaches the CV file to a file input. Also provides on-page highlighting.
  */
 
-import type { MatchConfidence } from '../shared/types';
+import type { FieldId, MatchConfidence } from '../shared/types';
+import { dialCodeOf, isPhoneField, isPhonePart, samePhonePart } from '../shared/phoneParts';
 import { currentPalette } from '../ui/palette';
 import { tagElement, retintTag, clearTags, untagElement } from './fieldTags';
 
@@ -49,29 +50,95 @@ function findOption(options: HTMLOptionElement[], wanted: string): HTMLOptionEle
 }
 
 /**
+ * What a value is for, when that changes how it goes in. Only the parts of a phone
+ * number read an option differently, and only a phone number may be shortened to its
+ * digits to fit a box.
+ */
+export interface FillHint {
+  field?: FieldId;
+  /** The profile's country — the tie-break between two lists entries sharing a dial code. */
+  country?: string;
+}
+
+const lower = (s: string) => s.trim().toLowerCase();
+
+/**
+ * The option carrying a dial code: as the whole code in its words ("Israel (+972)" —
+ * never "+1" read as the start of "+1242") or as its bare value ("972"). Two options
+ * with one code — the US and Canada are both +1 — are told apart by the profile's
+ * country, or not at all.
+ */
+function dialCodeOption(options: HTMLOptionElement[], value: string, country?: string): HTMLOptionElement | undefined {
+  const code = value.replace(/\D+/g, '');
+  if (!code) return undefined;
+  const carries = (o: HTMLOptionElement) =>
+    dialCodeOf(o.text) === code || dialCodeOf(o.value) === code || o.value.trim() === code;
+  const matches = options.filter(carries);
+  if (matches.length === 1) return matches[0];
+  if (matches.length > 1 && country) {
+    const c = lower(country);
+    const mine = matches.filter((o) => lower(o.text).includes(c));
+    if (mine.length === 1) return mine[0];
+  }
+  return undefined;
+}
+
+/**
  * The option filling `value` would select. Exported for the other direction too:
  * learning asks which profile value would have produced the option the user chose,
  * and must answer with exactly the rule the fill uses.
  */
-export function optionFor(el: HTMLSelectElement, value: string): HTMLOptionElement | undefined {
-  return findOption(Array.from(el.options), value.trim().toLowerCase());
+export function optionFor(el: HTMLSelectElement, value: string, hint: FillHint = {}): HTMLOptionElement | undefined {
+  const options = Array.from(el.options);
+  if (hint.field === 'phoneCountryCode') return dialCodeOption(options, value, hint.country);
+  const plain = findOption(options, lower(value));
+  if (plain || !hint.field || !isPhonePart(hint.field)) return plain;
+  // A prefix list may write "54" for the user's "054": the same digits, one exactly.
+  const same = options.filter((o) => samePhonePart(o.value, value) || samePhonePart(o.text, value));
+  return same.length === 1 ? same[0] : undefined;
 }
 
-function fillSelect(el: HTMLSelectElement, value: string): boolean {
-  const match = optionFor(el, value);
+function fillSelect(el: HTMLSelectElement, value: string, hint: FillHint): boolean {
+  const match = optionFor(el, value, hint);
   if (!match) return false;
   el.value = match.value;
   dispatch(el, 'input', 'change');
   return true;
 }
 
+/**
+ * The value as it fits a box's `maxlength` — or nothing. The native setter ignores the
+ * limit, so without this a whole phone number went into a three-character area-code
+ * box. A phone number may lose its punctuation to fit; nothing else is cut.
+ */
+function fitting(el: HTMLInputElement | HTMLTextAreaElement, value: string, hint: FillHint): string | undefined {
+  const max = el.maxLength;
+  if (!(max > 0) || value.length <= max) return value;
+  if (!isPhoneField(hint.field)) return undefined;
+  const digits = value.replace(/\D+/g, '');
+  return digits && digits.length <= max ? digits : undefined;
+}
+
+/**
+ * Whether `value` would go into `el` — the option it would select, or the value as it
+ * fits the box's limit — without writing anything. The same rules `fillTextField`
+ * writes by, for a caller deciding whether to write at all.
+ */
+export function fits(el: HTMLElement, value: string, hint: FillHint = {}): boolean {
+  if (el instanceof HTMLSelectElement) return !!optionFor(el, value, hint);
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return fitting(el, value, hint) !== undefined;
+  return true;
+}
+
 /** Fill a text input / textarea / select / contenteditable. Returns success. */
-export function fillTextField(el: HTMLElement, value: string): boolean {
-  if (el instanceof HTMLSelectElement) return fillSelect(el, value);
+export function fillTextField(el: HTMLElement, value: string, hint: FillHint = {}): boolean {
+  if (el instanceof HTMLSelectElement) return fillSelect(el, value, hint);
 
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+    const v = fitting(el, value, hint);
+    if (v === undefined) return false;
     el.focus();
-    setNativeValue(el, value);
+    setNativeValue(el, v);
     dispatch(el, 'input', 'change');
     el.blur();
     return true;

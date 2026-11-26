@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ThreeBox — Field Technician</title>
+    <style>
+      body { font: 15px/1.6 system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; }
+      label { display: block; margin: 12px 0 4px; font-weight: 600; }
+      .phone { display: flex; gap: 8px; align-items: center; }
+      input { padding: 8px; font: inherit; }
+      .phone input { width: 4em; }
+    </style>
+  </head>
+  <body>
+    <!--
+      A US number in three boxes: area code, exchange, line. Each box is too short for
+      the whole number, and is filled with its part or not at all — a group whose
+      parts do not all go in is left for the user, never half filled.
+    -->
+    <h1>Field Technician — ThreeBox</h1>
+    <form>
+      <label for="email">Email</label>
+      <input id="email" type="email" />
+      <div class="field">
+        <label for="area">Phone</label>
+        <div class="phone">
+          (<input id="area" maxlength="3" inputmode="numeric" />)
+          <input id="exchange" maxlength="3" inputmode="numeric" /> –
+          <input id="line" maxlength="4" inputmode="numeric" />
+        </div>
+      </div>
+      <button type="submit">Submit application</button>
+    </form>
+  </body>
+</html>

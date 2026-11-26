@@ -11,6 +11,7 @@
 import type { JobUrlEntry, Lesson, Profile, Settings, StoredState, TypedAnswer } from './types';
 import { DEFAULT_PROFILE, DEFAULT_SETTINGS } from './defaults';
 import { normalizeEntry } from './jobUrls';
+import { isPhonePart } from './phoneParts';
 import {
   diffStamps, lessonUnits, profileUnits, settingsUnits, type Stamps,
 } from './syncUnits';
@@ -86,7 +87,8 @@ export async function stampedSet(
 export function normalizeProfile(raw: unknown): Profile {
   const p = (raw ?? {}) as Partial<Profile> & { custom?: unknown };
   return {
-    values: { ...(p.values ?? {}) },
+    // A part of a phone number is read off the numbers, never kept (`phoneParts.ts`).
+    values: Object.fromEntries(Object.entries(p.values ?? {}).filter(([k]) => !isPhonePart(k))),
     keywords: { ...(p.keywords ?? {}) },
     customFields: Array.isArray(p.customFields) ? p.customFields.map((f) => ({ ...f, keywords: [...(f.keywords ?? [])] })) : [],
   };
@@ -215,7 +217,7 @@ export async function mutateJobUrls(
 export const RETIRED_SETTINGS = [
   'autoRunOnLoad', 'closeTabOnSubmit', 'finishSetupOnApply', 'redirectTarget', 'helpSeen',
   'syncSiteConfigs', 'exportOptions', 'markDoneOnClose', 'closeTabOnSkip', 'closeTabDelayMs',
-  'openCardOnQueueTabs', 'modalFullscreen',
+  'openCardOnQueueTabs', 'modalFullscreen', 'updateProfileFromEdits',
 ] as const;
 
 /**

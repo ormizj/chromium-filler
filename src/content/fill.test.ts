@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { fillCheckbox, fillRadioGroup, fillTextField, hasValue } from './fill';
+import { fillCheckbox, fillRadioGroup, fillTextField, hasValue, optionFor } from './fill';
 
 function mount(html: string): HTMLElement {
   const root = document.createElement('div');
@@ -157,5 +157,79 @@ describe('hasValue — what the engine must leave alone', () => {
   it('a select whose first option is a prompt counts as empty', () => {
     document.body.innerHTML = '<select id="s"><option>Please select</option><option>Spain</option></select>';
     expect(hasValue(document.getElementById('s') as HTMLElement)).toBe(false);
+  });
+});
+
+describe('a box too short for the value', () => {
+  it('is left empty rather than given a clipped value', () => {
+    const el = mount(`<input maxlength="3" />`).querySelector('input')!;
+    expect(fillTextField(el, 'Amsterdam')).toBe(false);
+    expect(el.value).toBe('');
+  });
+
+  it('takes a phone number as digits only when that is what fits', () => {
+    const el = mount(`<input maxlength="7" />`).querySelector('input')!;
+    expect(fillTextField(el, '123-4567', { field: 'phoneAfterPrefix' })).toBe(true);
+    expect(el.value).toBe('1234567');
+    const code = mount(`<input maxlength="3" />`).querySelector('input')!;
+    expect(fillTextField(code, '+972', { field: 'phoneCountryCode' })).toBe(true);
+    expect(code.value).toBe('972');
+  });
+
+  it('never squeezes a whole number into a part-sized box', () => {
+    const el = mount(`<input maxlength="3" />`).querySelector('input')!;
+    expect(fillTextField(el, '+1 (555) 123-4567', { field: 'phone' })).toBe(false);
+    expect(el.value).toBe('');
+  });
+
+  it('leaves a box with no limit alone', () => {
+    const el = mount(`<input />`).querySelector('input')!;
+    expect(fillTextField(el, '+972 54-123-4567', { field: 'phone' })).toBe(true);
+    expect(el.value).toBe('+972 54-123-4567');
+  });
+});
+
+describe('optionFor — the parts of a phone number', () => {
+  const select = (html: string) => mount(`<select>${html}</select>`).querySelector('select')!;
+
+  it('finds a dial code as a whole token in the option text', () => {
+    const el = select(`
+      <option value="">Code</option>
+      <option value="IL">Israel (+972)</option>
+      <option value="GB">United Kingdom (+44)</option>
+      <option value="JE">Jersey (+44 1534)</option>`);
+    expect(optionFor(el, '+972', { field: 'phoneCountryCode' })?.value).toBe('IL');
+    // "+44" is the UK and the start of Jersey's: two options carry the token.
+    expect(optionFor(el, '+44', { field: 'phoneCountryCode' })?.value).toBe('GB');
+  });
+
+  it('finds a dial code written as the bare option value', () => {
+    const el = select(`<option value="972">Israel</option><option value="1">USA</option>`);
+    expect(optionFor(el, '+972', { field: 'phoneCountryCode' })?.value).toBe('972');
+    expect(optionFor(el, '+1', { field: 'phoneCountryCode' })?.value).toBe('1');
+  });
+
+  it('breaks a shared code by the profile country, and otherwise fails closed', () => {
+    const el = select(`
+      <option value="US">United States (+1)</option>
+      <option value="CA">Canada (+1)</option>
+      <option value="IL">Israel (+972)</option>`);
+    expect(optionFor(el, '+1', { field: 'phoneCountryCode' })).toBeUndefined();
+    expect(optionFor(el, '+1', { field: 'phoneCountryCode', country: 'Canada' })?.value).toBe('CA');
+    // "+1" must not be read as the start of "+1242".
+    const caribbean = select(`<option value="BS">Bahamas (+1242)</option><option value="US">USA (+1)</option>`);
+    expect(optionFor(caribbean, '+1', { field: 'phoneCountryCode' })?.value).toBe('US');
+  });
+
+  it('matches a prefix with or without its trunk 0', () => {
+    const zeros = select(`<option>050</option><option>052</option><option>054</option>`);
+    expect(optionFor(zeros, '054', { field: 'phonePrefix' })?.text).toBe('054');
+    const bare = select(`<option value="50">50</option><option value="54">54</option>`);
+    expect(optionFor(bare, '054', { field: 'phonePrefix' })?.value).toBe('54');
+  });
+
+  it('keeps the plain rules for every other field', () => {
+    const el = select(`<option value="972">Israel</option>`);
+    expect(optionFor(el, '+972')).toBeUndefined();
   });
 });

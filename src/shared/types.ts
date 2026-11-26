@@ -12,6 +12,7 @@ export type FieldKey =
   | 'email'
   | 'phone'
   | 'phoneLocal'
+  | PhonePartKey
   | 'linkedin'
   | 'github'
   | 'website'
@@ -25,8 +26,21 @@ export type FieldKey =
   | 'additionalInfo'
   | 'resume';
 
-/** Text-valued field keys (everything except the CV file). */
-export type TextFieldKey = Exclude<FieldKey, 'resume'>;
+/**
+ * The parts of a phone number some forms ask for in separate boxes. **Derived, never
+ * stored**: each is read off `phone` and `phoneLocal` (`shared/phoneParts.ts`), so
+ * none of them is a key of `Profile.values`.
+ */
+export type PhonePartKey =
+  | 'phoneCountryCode'
+  | 'phoneAfterCode'
+  | 'phonePrefix'
+  | 'phoneAfterPrefix'
+  | 'phoneLocalPrefix'
+  | 'phoneLocalSuffix';
+
+/** Text-valued field keys the user keeps (everything except the CV file and the derived parts). */
+export type TextFieldKey = Exclude<FieldKey, 'resume' | PhonePartKey>;
 
 export interface Profile {
   /** Value for each built-in text field the user has provided. */
@@ -227,10 +241,16 @@ export interface FieldMatch {
    */
   answered?: boolean;
   /**
-   * The user corrected what we filled here, and the profile field took their answer
-   * — tagged "Saved".
+   * The profile had nothing for this detail, and took the first answer the user typed
+   * here — tagged "Saved". Never a detail that held a value.
    */
   saved?: boolean;
+  /**
+   * An upload for a document already attached once on this page — left empty, because
+   * a site that re-draws its upload box after taking the file would otherwise be sent
+   * the same file again, and again. Counts as done.
+   */
+  attachedOnce?: boolean;
   /** A lesson says to leave this question alone. Stays in place, needs nothing. */
   ignored?: boolean;
 }
@@ -323,11 +343,25 @@ export interface Settings {
    */
   rememberTypedAnswers: boolean;
   /**
-   * When the user changes a value the extension filled, the profile field takes the
-   * new value — "Joe" corrected to "John" is the profile being wrong. The card
-   * offers Undo for a moment. See `learning.ts`.
+   * A detail the profile has nothing for takes the first answer the user types into a
+   * box confidently recognised as it. Never a detail that holds a value: a saved
+   * detail is never overwritten from a page. The card offers Undo for a moment. See
+   * `learning.ts`.
    */
-  updateProfileFromEdits: boolean;
+  fillEmptyDetails: boolean;
+  /**
+   * Clicking into a box offers a small field chip beside it — "Phone (local) ▾",
+   * "Set field ▾" — whose menu says what fills that box: one of the values the user
+   * keeps, or nothing. See `content/bindChip.ts`.
+   */
+  offerFieldMenu: boolean;
+  /**
+   * Read a phone number a form asks for in parts — a dial-code list and the rest, a
+   * prefix and the rest, a US area code, exchange and line — and fill each box with
+   * its part of the user's number (`shared/phoneParts.ts`). Off, those boxes are read
+   * as before. Read in one place: the Controller's `splitPhones`.
+   */
+  splitPhoneNumbers: boolean;
   /**
    * Keep the pill on every page while the extension is on, so the user can always
    * see that it is filling and learning — not only once something was filled.
@@ -363,6 +397,13 @@ export interface Settings {
    * `background/session.ts`.
    */
   queueTurnsOn: boolean;
+  /**
+   * "Add to queue" queues the pasted links on the one press and says what it added
+   * on a line beside the button, with an Undo that stays until the next add. Off,
+   * the old dialog opens instead and has to be closed. Read in one place:
+   * `addFromPaste` in `options/options.ts`.
+   */
+  addLinksInOnePress: boolean;
   /**
    * Where the review card sits, and how big it is, on desktop.
    *

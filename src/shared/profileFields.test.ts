@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { Profile } from './types';
 import {
-  fieldChoices, fieldLabel, fieldValue, isCustomId, keywordMatch, newCustomField, setFieldValue,
+  fieldChoices, fieldLabel, fieldValue, isCustomId, isDerivedField, keywordMatch, newCustomField, setFieldValue,
 } from './profileFields';
 
 const profile = (over: Partial<Profile> = {}): Profile => ({
@@ -93,5 +93,33 @@ describe('fieldChoices', () => {
     const choices = fieldChoices(profile());
     expect(choices.find((c) => c.id === 'email')?.group).toBe('builtIn');
     expect(choices.find((c) => c.id === 'c_exp')?.group).toBe('custom');
+  });
+});
+
+describe('the parts of a phone number', () => {
+  const withPhone = profile({ values: { phone: '+972 54-123-4567', phoneLocal: '054-123-4567' } });
+
+  it('are read off the two numbers the user keeps', () => {
+    expect(fieldValue(withPhone, 'phoneCountryCode')).toBe('+972');
+    expect(fieldValue(withPhone, 'phoneAfterCode')).toBe('54-123-4567');
+    expect(fieldValue(withPhone, 'phonePrefix')).toBe('054');
+    expect(fieldValue(withPhone, 'phoneAfterPrefix')).toBe('1234567');
+    expect(fieldLabel(withPhone, 'phonePrefix')).toBe('Phone prefix');
+  });
+
+  it('are undefined when the number cannot be split', () => {
+    expect(fieldValue(profile(), 'phonePrefix')).toBeUndefined();
+  });
+
+  it('are never written: a part is not a value the user keeps', () => {
+    const p = profile();
+    expect(isDerivedField('phonePrefix')).toBe(true);
+    expect(isDerivedField('phone')).toBe(false);
+    expect(setFieldValue(p, 'phonePrefix', '052')).toBe(p);
+  });
+
+  it('are offered as fields, after the two numbers', () => {
+    const ids = fieldChoices(profile()).map((c) => c.id);
+    expect(ids.indexOf('phoneCountryCode')).toBeGreaterThan(ids.indexOf('phoneLocal'));
   });
 });

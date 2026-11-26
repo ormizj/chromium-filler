@@ -7,6 +7,8 @@
  *                      posting, with representative data.
  *   chip             — the REAL queue chip over a fake posting, beside the card's
  *                      folded pill — the two things in the page's corners.
+ *   bind             — the REAL field chip beside a box on a fake posting, and its
+ *                      menu (`&state=closed|open|new|ignored|empty`).
  *
  * The shadow surfaces are here because they are otherwise only reachable by
  * loading the built extension into a browser and driving a real site — which
@@ -19,15 +21,19 @@
  */
 
 import './mock-chrome';
-import type { FieldMatch } from '../src/shared/types';
+import type { FieldMatch, Profile } from '../src/shared/types';
 import type { SessionState } from '../src/shared/messages';
 import { DEFAULT_MODAL_LAYOUT } from '../src/shared/modalLayout';
 import {
   FillerModal, type ModalCallbacks, type ModalData,
 } from '../src/content/modal/modal';
 import { QueueChip } from '../src/content/queueChip';
+import { BindChip } from '../src/content/bindChip';
+import { highlight } from '../src/content/fill';
+import { bindChoices } from '../src/shared/binding';
+import { BIND_TEXT } from '../src/shared/labels';
 
-type Page = 'popup' | 'options' | 'modal' | 'chip';
+type Page = 'popup' | 'options' | 'modal' | 'chip' | 'bind';
 /** Which flow the surface is rendering — see `MODAL_STATES`. */
 type State = string;
 
@@ -71,23 +77,29 @@ async function bootPage(name: 'popup' | 'options'): Promise<void> {
 
   await import(/* @vite-ignore */ `${base}/${name}.ts`);
 
-  // The Queue tab right after one press of "Add to queue": the dialog with its
-  // Undo, over the list the links just joined.
-  if (state === 'queue-added') {
-    const add = () => {
+  // The Queue tab right after one press of "Add to queue", over the list the links
+  // just joined: the line beside the button with its Undo (`queue-added`), or —
+  // with "Add links in one press" off — the dialog (`queue-added-dialog`). The
+  // setting is written each time, because the mock's store outlives the visit.
+  if (state === 'queue-added' || state === 'queue-added-dialog') {
+    const add = async () => {
       const paste = document.getElementById('urls-paste') as HTMLTextAreaElement | null;
       if (!paste) return;
+      const { settings } = await chrome.storage.local.get('settings');
+      await chrome.storage.local.set({
+        settings: { ...(settings as object), addLinksInOnePress: state === 'queue-added' },
+      });
       paste.value = [
         'Saw these today: https://jobs.acme.test/postings/2001 and',
         'https://careers.widget.dev/postings/2002, plus https://boards.example/postings/1000 again.',
       ].join('\n');
       document.getElementById('add-urls')?.click();
     };
-    if (document.body.dataset.ready) add();
+    if (document.body.dataset.ready) void add();
     else new MutationObserver((_, obs) => {
       if (!document.body.dataset.ready) return;
       obs.disconnect();
-      add();
+      void add();
     }).observe(document.body, { attributes: true, attributeFilter: ['data-ready'] });
   }
 
@@ -245,7 +257,7 @@ const MODAL_STATES: Record<string, Partial<ModalData>> = {
       match('How did you hear about us?', undefined, 'none', false, { answered: true }),
       match('Where are you based?', 'city', 'high', false, { source: 'lesson', learned: true, answered: true, valueToFill: 'London' }),
       match('Last employer', undefined, 'none', false, { learned: true, ignored: true, answered: true }),
-      match('First name', 'firstName', 'high', false, { answered: true, saved: true, valueToFill: 'John' }),
+      match('LinkedIn profile', 'linkedin', 'high', false, { kind: 'url', answered: true, saved: true, valueToFill: 'linkedin.com/in/ada' }),
       ...REPORT.slice(2),
     ],
   },
@@ -254,9 +266,9 @@ const MODAL_STATES: Record<string, Partial<ModalData>> = {
   watching: { matches: [] },
   // The pill naming a field it just learned, for the moment it does.
   'just-learned': { flash: { learned: 'City' } },
-  // A correction just saved to the profile: the pill names it, with Undo beside it.
-  // `&open=1` shows the same note in the open card's footer.
-  saved: { flash: { saved: 'First name', undo: true } },
+  // A first answer just saved into an empty detail: the pill names it, with Undo
+  // beside it. `&open=1` shows the same note in the open card's footer.
+  saved: { flash: { saved: 'LinkedIn', undo: true } },
   // The card's switch just turned the extension off: the pill says so, then goes.
   paused: { on: false, flash: { paused: true } },
   // Fields that arrived after the first sweep — the form behind "Apply now".
@@ -338,11 +350,70 @@ function bootChip(): void {
   chip.setCardOpen(open);
 }
 
+/**
+ * The field chip beside the box the user is in — the one control the extension puts
+ * on someone else's page, reachable on a real one only by clicking into a box. The
+ * other recognised boxes keep their name chips, so the stand-in is seen in context.
+ */
+const BIND_PROFILE: Profile = {
+  values: {
+    fullName: 'Ada Lovelace', email: 'ada@example.com', phone: '+1 555 123 4567', phoneLocal: '020 7946 0958',
+    city: 'London', additionalInfo: 'Available from March. Happy to relocate within the EU.',
+  },
+  customFields: [{ id: 'c_notice', label: 'Notice period', kind: 'text', value: '1 month', keywords: [] }],
+};
+
+const BIND_STATES: Record<string, { box: 'local_phone' | 'more'; label: string; open?: boolean; ignored?: boolean; nothing?: boolean }> = {
+  closed: { box: 'local_phone', label: 'Phone (local)' },
+  open: { box: 'local_phone', label: 'Phone (local)', open: true },
+  new: { box: 'more', label: BIND_TEXT.setField, open: true },
+  ignored: { box: 'more', label: BIND_TEXT.notFilled, open: true, ignored: true },
+  empty: { box: 'more', label: BIND_TEXT.setField, open: true, nothing: true },
+};
+
+function bootBind(): void {
+  fakePosting();
+  const field = 'width:100%;padding:8px;border:1px solid #d1d5db;border-radius:6px;box-sizing:border-box';
+  const lbl = 'display:block;margin:16px 0 4px;font-weight:600';
+  // One phone box, the local one, so the menu's local → international move is the subject.
+  document.querySelector('label[for="phone"]')?.remove();
+  document.getElementById('phone')?.remove();
+  document.getElementById('cover_letter')!.insertAdjacentHTML('afterend', `
+    <label for="local_phone" style="${lbl}">Local phone</label>
+    <input id="local_phone" name="local_phone" type="tel" style="${field}" value="020 7946 0958" />
+    <label for="more" style="${lbl}">Tell us more about yourself</label>
+    <textarea id="more" name="more" rows="3" style="${field}"></textarea>
+  `);
+  for (const [id, label] of [['full_name', 'Full name'], ['email', 'Email'], ['cover_letter', 'Cover letter'], ['local_phone', 'Phone (local)']]) {
+    highlight(document.getElementById(id)!, 'high', label);
+  }
+
+  const view = BIND_STATES[state] ?? BIND_STATES.closed;
+  const box = document.getElementById(view.box)!;
+  box.focus();
+  const chip = new BindChip();
+  chip.show(box, view.label, {
+    menu: () => ({
+      choices: view.nothing ? [] : bindChoices(BIND_PROFILE, view.box === 'more' ? 'textarea' : 'tel', {}),
+      current: view.ignored ? 'ignore' : view.box === 'local_phone' ? 'phoneLocal' : undefined,
+    }),
+    pick: (target) => console.log('[harness] field chosen', target),
+    openOptions: () => console.log('[harness] open options'),
+  }, view.label === BIND_TEXT.setField);
+  if (view.open) {
+    requestAnimationFrame(() => {
+      const host = document.getElementById('chromium-filler-bind-host')!;
+      host.shadowRoot!.querySelector<HTMLButtonElement>('.cf-bchip')!.click();
+    });
+  }
+}
+
 const BOOT: Record<Page, () => void | Promise<void>> = {
   popup: () => bootPage('popup'),
   options: () => bootPage('options'),
   modal: bootModal,
   chip: bootChip,
+  bind: bootBind,
 };
 
 // Resolve the booter BEFORE calling it: `BOOT[page]?.() ?? bootPage('popup')`

@@ -60,6 +60,32 @@ describe('fieldsAnswering', () => {
     expect(fieldsAnswering(PROFILE, c, NO_DOCS).sort()).toEqual(['city', 'state']);
   });
 
+  it('a phone number written another way answers for the number it is — local or international', () => {
+    const phones: Profile = { values: { phone: '+972 54 123 4567', phoneLocal: '054-1234567' } };
+    expect(fieldsAnswering(phones, cand('<label>Phone <input type="tel" value="+972-54-123-4567"></label>'), NO_DOCS)).toEqual(['phone']);
+    expect(fieldsAnswering(phones, cand('<label>Phone <input type="tel" value="054 123 4567"></label>'), NO_DOCS)).toEqual(['phoneLocal']);
+  });
+
+  it('a part of a phone number answers for that part — in a list or typed', () => {
+    const phones: Profile = { values: { phone: '+972 54-123-4567', phoneLocal: '054-123-4567' } };
+    const code = cand('<label>Code <select><option value="">Code</option><option value="IL" selected>Israel (+972)</option><option value="US">USA (+1)</option></select></label>');
+    expect(fieldsAnswering(phones, code, NO_DOCS)).toEqual(['phoneCountryCode']);
+    // With the country kept too, the list answers for the country — a kept field wins,
+    // and filling the country would choose that same option.
+    const withCountry: Profile = { values: { ...phones.values, country: 'Israel' } };
+    expect(fieldsAnswering(withCountry, code, NO_DOCS)).toEqual(['country']);
+    const prefix = cand('<label>Prefix <select><option>050</option><option selected>054</option></select></label>');
+    expect(fieldsAnswering(phones, prefix, NO_DOCS)).toEqual(['phonePrefix']);
+    expect(fieldsAnswering(phones, cand('<label>Q <input value="123-4567"></label>'), NO_DOCS)).toEqual(['phoneAfterPrefix']);
+    expect(fieldsAnswering(phones, cand('<label>Q <input value="972"></label>'), NO_DOCS)).toEqual(['phoneCountryCode']);
+  });
+
+  it('a number the user keeps wins over a part with the same digits', () => {
+    // After its +1, a US number is the local number: typing it is the local number.
+    const us: Profile = { values: { phone: '+1 555 123 4567', phoneLocal: '(555) 123-4567' } };
+    expect(fieldsAnswering(us, cand('<label>Phone <input type="tel" value="555-123-4567"></label>'), NO_DOCS)).toEqual(['phoneLocal']);
+  });
+
   it('an empty box answers for nothing', () => {
     expect(fieldsAnswering(PROFILE, cand('<label>Q <input value=""></label>'), NO_DOCS)).toEqual([]);
   });

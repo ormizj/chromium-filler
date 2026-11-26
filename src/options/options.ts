@@ -12,7 +12,7 @@
  */
 
 import type {
-  CustomField, CustomFieldKind, DocKind, FieldId, JobUrlEntry, JobUrlStatus, Lesson, ModalLayout,
+  CustomField, CustomFieldKind, DocKind, FieldId, FieldKey, JobUrlEntry, JobUrlStatus, Lesson, ModalLayout,
   Profile, Settings, TextFieldKey, TypedAnswer,
 } from '../shared/types';
 import type { SessionState, SyncState } from '../shared/messages';
@@ -26,7 +26,7 @@ import {
 // about the thing being configured.
 import { FillerModal, type ModalCallbacks, type ModalData } from '../content/modal/modal';
 import { FIELD_ORDER, FIELD_LABELS, LONG_TEXT_FIELDS } from '../shared/fieldKeys';
-import { fieldChoices, fieldLabel, fieldValue, isCustomId, newCustomField } from '../shared/profileFields';
+import { fieldChoices, fieldLabel, fieldValue, isCustomId, isDerivedField, newCustomField } from '../shared/profileFields';
 import { dismissAnswer, sortedAnswers } from '../shared/typedAnswers';
 import { dropField, forget, lessonsFor, targetField } from '../shared/lessons';
 import { isFragile } from '../shared/inputSignature';
@@ -40,7 +40,7 @@ import {
   getLessons, mutateLessons, getTypedAnswers, mutateTypedAnswers,
   getJobUrls, mutateJobUrls,
 } from '../shared/storage';
-import { JOB_STATUS_LABELS, addedText } from '../shared/labels';
+import { JOB_STATUS_LABELS, addedText, phoneSplitLines } from '../shared/labels';
 import { formatDay, formatDayTime } from '../shared/timeText';
 import { syncBadge } from '../shared/syncBadge';
 import {
@@ -239,16 +239,24 @@ function bindSavebar(form: HTMLElement, savebar: HTMLElement, save: () => Promis
   });
 }
 
+/** The two numbers a form asks for, under their own heading in Your details. */
+const PHONE_FIELDS: ReadonlySet<FieldKey> = new Set(['phone', 'phoneLocal']);
+
 async function initProfile(): Promise<void> {
+  const form = $('profile-form');
   const container = $('profile-fields');
+  const phoneGrid = $('phone-fields');
   const savebar = $('profile-savebar');
   const profile = await getProfile();
 
   // `FIELD_ORDER`, so the form you type into is in the same order as the report
   // you read afterwards. The two documents are excluded — each has its own
   // section below, because each is a file as well as (or instead of) a value.
+  // The parts of a phone number are not kept — they are read off the two numbers,
+  // and shown under them as they split (`phoneSplitBlock`). The two numbers have a
+  // heading of their own, but share the form's one Save.
   for (const field of FIELD_ORDER) {
-    if (field === 'resume' || field === 'coverLetter') continue;
+    if (field === 'resume' || field === 'coverLetter' || isDerivedField(field)) continue;
     const key = field as TextFieldKey;
     const label = document.createElement('label');
     label.className = LONG_TEXT_FIELDS.has(field) ? 'fld wide' : 'fld';
@@ -260,13 +268,56 @@ async function initProfile(): Promise<void> {
     input.dataset.field = key;
     input.value = profile.values[key] ?? '';
     label.appendChild(input);
-    container.appendChild(label);
+    (PHONE_FIELDS.has(field) ? phoneGrid : container).appendChild(label);
+    if (field === 'phoneLocal') phoneGrid.appendChild(phoneSplitBlock(phoneGrid));
   }
 
-  bindSavebar(container, savebar, async () => {
-    await saveValues(container.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('[data-field]'));
+  bindSavebar(form, savebar, async () => {
+    await saveValues(form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('[data-field]'));
     setStatus($('profile-status'), 'Saved', 'ok');
   });
+}
+
+/**
+ * How the two numbers above split, for a form that asks for a dial code or a prefix
+ * in a box of its own — redrawn as either number is typed, so moving a space shows
+ * its effect before anything is saved. A caption over a row of text, so not a label.
+ */
+function phoneSplitBlock(form: HTMLElement): HTMLElement {
+  const block = document.createElement('div');
+  block.className = 'fld wide phone-split';
+  block.id = 'phone-split';
+  const title = document.createElement('span');
+  title.className = 'phone-split-title';
+  title.textContent = CONCEPT_HELP.phoneParts.title;
+  const lines = document.createElement('ul');
+  lines.className = 'phone-split-lines';
+  block.append(title, lines);
+  attachHelp(title, CONCEPT_HELP.phoneParts);
+
+  const value = (key: string) => form.querySelector<HTMLInputElement>(`[data-field="${key}"]`)?.value ?? '';
+  const draw = () => {
+    const split = phoneSplitLines(value('phone'), value('phoneLocal'));
+    block.hidden = split.length === 0;
+    lines.replaceChildren(...split.map((line) => {
+      const li = document.createElement('li');
+      const name = document.createElement('span');
+      name.className = 'phone-split-label';
+      name.textContent = line.label;
+      const text = document.createElement('span');
+      text.className = line.ok ? 'phone-split-parts' : 'phone-split-parts phone-split-none';
+      text.textContent = line.text;
+      li.append(name, text);
+      return li;
+    }));
+  };
+  form.addEventListener('input', (e) => {
+    const key = (e.target as HTMLElement).dataset?.field;
+    if (key === 'phone' || key === 'phoneLocal') draw();
+  });
+  // Drawn once the two boxes exist: this block is appended after the local one.
+  queueMicrotask(draw);
+  return block;
 }
 
 /* ---------------- Wordings ---------------- */
@@ -686,7 +737,7 @@ async function saveTypedAnswer(a: TypedAnswer, id: FieldId | typeof NEW_FIELD): 
   }
   await mutateProfile((p) => ({ ...p, values: { ...p.values, [id]: a.value } }));
   // The Your details form above was read once at load; keep its box in step.
-  const box = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(`#profile-fields [data-field="${id}"]`);
+  const box = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(`#profile-form [data-field="${id}"]`);
   if (box) box.value = a.value;
 }
 
@@ -840,8 +891,8 @@ function initHelp(): void {
   }));
 
   const concepts: Array<keyof typeof CONCEPT_HELP> = [
-    'howItWorks', 'neverSubmits', 'learning', 'typedAnswers', 'customFields', 'dots', 'leftAlone',
-    'sessions', 'queueChip', 'done', 'syncClient',
+    'howItWorks', 'neverSubmits', 'learning', 'fieldMenu', 'typedAnswers', 'customFields', 'phoneParts', 'dots',
+    'leftAlone', 'sessions', 'queueChip', 'done', 'syncClient',
   ];
   $('help-concepts').replaceChildren(...concepts.map((key) => helpPanel(CONCEPT_HELP[key])));
 
@@ -975,22 +1026,28 @@ function guideStep(step: GuideStep, i: number): HTMLLIElement {
 async function initSettings(): Promise<void> {
   const fillAuto = $<HTMLInputElement>('fill-auto');
   const learnTyping = $<HTMLInputElement>('learn-typing');
-  const updateFromEdits = $<HTMLInputElement>('update-from-edits');
+  const fillEmpty = $<HTMLInputElement>('fill-empty-details');
+  const fieldMenu = $<HTMLInputElement>('offer-field-menu');
+  const splitPhones = $<HTMLInputElement>('split-phones');
   const rememberTyped = $<HTMLInputElement>('remember-typed');
   const showPill = $<HTMLInputElement>('show-pill');
   const openCard = $<HTMLInputElement>('open-card-filled');
   const keepInBrowser = $<HTMLInputElement>('keep-in-browser');
   const queueTurnsOn = $<HTMLInputElement>('queue-turns-on');
+  const addOnePress = $<HTMLInputElement>('add-one-press');
 
   const settings = await getSettings();
   fillAuto.checked = settings.fillAutomatically;
   learnTyping.checked = settings.learnFromTyping;
-  updateFromEdits.checked = settings.updateProfileFromEdits;
+  fillEmpty.checked = settings.fillEmptyDetails;
+  fieldMenu.checked = settings.offerFieldMenu;
+  splitPhones.checked = settings.splitPhoneNumbers;
   rememberTyped.checked = settings.rememberTypedAnswers;
   showPill.checked = settings.showActivePill;
   openCard.checked = settings.openCardWhenFilled;
   keepInBrowser.checked = settings.keepInBrowser;
   queueTurnsOn.checked = settings.queueTurnsOn;
+  addOnePress.checked = settings.addLinksInOnePress;
 
   const persist = async () => {
     const s = await getSettings();
@@ -998,18 +1055,22 @@ async function initSettings(): Promise<void> {
       ...s,
       fillAutomatically: fillAuto.checked,
       learnFromTyping: learnTyping.checked,
-      updateProfileFromEdits: updateFromEdits.checked,
+      fillEmptyDetails: fillEmpty.checked,
+      offerFieldMenu: fieldMenu.checked,
+      splitPhoneNumbers: splitPhones.checked,
       rememberTypedAnswers: rememberTyped.checked,
       showActivePill: showPill.checked,
       openCardWhenFilled: openCard.checked,
       keepInBrowser: keepInBrowser.checked,
       queueTurnsOn: queueTurnsOn.checked,
+      addLinksInOnePress: addOnePress.checked,
     });
     setStatus($('settings-status'), 'Saved', 'ok');
   };
 
   for (const control of [
-    fillAuto, learnTyping, updateFromEdits, rememberTyped, showPill, openCard, keepInBrowser, queueTurnsOn,
+    fillAuto, learnTyping, fillEmpty, fieldMenu, splitPhones, rememberTyped, showPill, openCard, keepInBrowser, queueTurnsOn,
+    addOnePress,
   ]) {
     control.addEventListener('change', persist);
   }
@@ -1021,12 +1082,15 @@ async function initSettings(): Promise<void> {
 
   attachRowHelp(fillAuto, SETTINGS_HELP.fillAutomatically);
   attachRowHelp(learnTyping, SETTINGS_HELP.learnFromTyping);
-  attachRowHelp(updateFromEdits, SETTINGS_HELP.updateProfileFromEdits);
+  attachRowHelp(fillEmpty, SETTINGS_HELP.fillEmptyDetails);
+  attachRowHelp(fieldMenu, SETTINGS_HELP.offerFieldMenu);
+  attachRowHelp(splitPhones, SETTINGS_HELP.splitPhoneNumbers);
   attachRowHelp(rememberTyped, SETTINGS_HELP.rememberTypedAnswers);
   attachRowHelp(showPill, SETTINGS_HELP.showActivePill);
   attachRowHelp(openCard, SETTINGS_HELP.openCardWhenFilled);
   attachRowHelp(keepInBrowser, SETTINGS_HELP.keepInBrowser);
   attachRowHelp(queueTurnsOn, SETTINGS_HELP.queueTurnsOn);
+  attachRowHelp(addOnePress, SETTINGS_HELP.addLinksInOnePress);
   attachHelp($('queue-settings-heading'), CONCEPT_HELP.sessions);
 
   // What the stored rectangle *is* — that a drag on a page does not write it, that
@@ -1366,6 +1430,7 @@ async function addFromPaste(): Promise<void> {
   });
   const text = addedText(added.length, found.length - added.length);
   textarea.value = '';
+  hideAddResult();
   shownCount = PAGE_SIZE;
   await renderQueue();
   if (added.length === 0) {
@@ -1373,6 +1438,13 @@ async function addFromPaste(): Promise<void> {
     return;
   }
   lastAdded = added;
+  // The one reader of `addLinksInOnePress`: the line beside the button, or the
+  // dialog that has to be closed.
+  if ((await getSettings()).addLinksInOnePress) {
+    $('add-result-text').textContent = text.detail ? `${text.title}. ${text.detail}` : text.title;
+    $('add-result').hidden = false;
+    return;
+  }
   $('add-dialog-title').textContent = text.title;
   const detail = $('add-dialog-detail');
   detail.textContent = text.detail;
@@ -1389,12 +1461,20 @@ async function addFromPaste(): Promise<void> {
 async function undoAdd(): Promise<void> {
   const urls = lastAdded;
   lastAdded = [];
-  $<HTMLDialogElement>('add-dialog').close();
+  hideAddResult();
+  const dialog = $<HTMLDialogElement>('add-dialog');
+  if (dialog.open) dialog.close();
   if (urls.length === 0) return;
   const now = Date.now();
   await mutateJobUrls((list) => urls.reduce((acc, url) => deleteUrl(acc, url, now), list));
   await renderQueue();
   setStatus($('extract-status'), `Took ${urls.length === 1 ? 'that link' : `those ${urls.length} links`} back out`, 'ok');
+}
+
+/** Take down the one-press result line; its Undo goes with it. */
+function hideAddResult(): void {
+  $('add-result').hidden = true;
+  $('add-result-text').textContent = '';
 }
 
 /* ---------------- Queue ---------------- */
@@ -1752,6 +1832,14 @@ async function initUrls(): Promise<void> {
 
   $('add-urls').addEventListener('click', () => void addFromPaste());
   $('add-undo').addEventListener('click', () => void undoAdd());
+  $('add-undo-inline').addEventListener('click', () => void undoAdd());
+  // Typing the next paste retires the last add's Undo: the line describes a press
+  // that is no longer the latest thing on this box.
+  $('urls-paste').addEventListener('input', () => {
+    if ($('add-result').hidden) return;
+    hideAddResult();
+    lastAdded = [];
+  });
   $('add-done').addEventListener('click', () => $<HTMLDialogElement>('add-dialog').close());
   // Escape or Done: the add stands.
   $('add-dialog').addEventListener('close', () => { lastAdded = []; });
@@ -2219,7 +2307,7 @@ async function renderGettingStarted(): Promise<void> {
       done: Object.values(profile.values).some((v) => v?.trim()),
       tab: 'profile',
       at: 'profile-section',
-      focus: '#profile-fields [data-field]',
+      focus: '#profile-form [data-field]',
     },
     { label: 'Upload your CV', done: !!cv, tab: 'profile', at: 'cv-section', focus: '#cv-input' },
     {

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DialCode — Data Engineer</title>
+    <style>
+      body { font: 15px/1.6 system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; }
+      label { display: block; margin: 12px 0 4px; font-weight: 600; }
+      .phone { display: flex; gap: 8px; }
+      input, select { padding: 8px; font: inherit; }
+    </style>
+  </head>
+  <body>
+    <!--
+      The phone number in two parts, the way Workday-style forms ask for it: a list of
+      dial codes, then the number without its country code. A whole international
+      number in the second box would carry the code twice.
+    -->
+    <h1>Data Engineer — DialCode</h1>
+    <form>
+      <label for="name">Full name</label>
+      <input id="name" name="name" />
+      <div class="field">
+        <label for="code">Phone</label>
+        <div class="phone">
+          <select id="code" name="phone_code">
+            <option value="">Code</option>
+            <option value="GB">United Kingdom (+44)</option>
+            <option value="US">United States (+1)</option>
+            <option value="IL">Israel (+972)</option>
+          </select>
+          <input id="number" name="phone" type="tel" />
+        </div>
+      </div>
+      <button type="submit">Submit application</button>
+    </form>
+  </body>
+</html>

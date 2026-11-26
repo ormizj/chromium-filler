@@ -18,6 +18,12 @@
  *   listen     when the user commits an answer — a trusted `change`, which the
  *              browser fires on blur after an edit — the engine reads it back and
  *              hands it to `onAnswer`, which decides what to learn (`learning.ts`).
+ *   bind       the field menu beside the box the user is in (`bindChip.ts`) says what
+ *              fills it: `bind` fills it if it is empty or still holds our own fill,
+ *              and never writes over the user's answer.
+ *   once       each document goes into an upload at most once per page: a site that
+ *              re-draws its upload box after taking the file would otherwise be sent
+ *              it again, and again, and its Remove would never stick.
  *
  * The report holds still. Rows are ordered once, at the first sweep (unrecognised,
  * then to check, then filled — what needs the user first), and every later input
@@ -31,6 +37,7 @@ import { matchStatus } from '../shared/fieldStatus';
 import { hostOf } from '../shared/url';
 import { classify, collectCandidates, type Candidate, type Classified } from './fieldDetect';
 import { readAnswer } from './answer';
+import { isExtensionUi } from './extensionUi';
 import { normalizeAnswer } from '../shared/learning';
 import {
   clearHighlights, fillCheckbox, fillFileInput, fillRadioGroup, fillTextField, hasValue, highlight,
@@ -48,6 +55,16 @@ export const IDLE_STOP_MS = 10 * 60_000;
  * still to come, and a watch that stood down meanwhile would never see it.
  */
 export const WAKE_THROTTLE_MS = 30_000;
+/**
+ * A focus this soon after the user pressed that box (or its label), or pressed Tab,
+ * is the user moving into it. A focus is *trusted* whoever caused it — the site's
+ * own `focus()` on step two of a wizard, our fill focusing each box it writes — so
+ * `isTrusted` alone cannot say the user is in a box.
+ */
+export const MOVE_IN_MS = 1_500;
+
+/** Keys that move the focus to the next box: Tab, and a phone keyboard's Next/Go. */
+const MOVE_KEYS = new Set(['Tab', 'Enter', 'Unidentified']);
 
 /** An answer the user committed — what `onAnswer` learns from. */
 export interface UserAnswer {
@@ -69,6 +86,28 @@ export interface UserAnswer {
   lessonId?: string;
 }
 
+/** The box the user just moved into — what the field chip is drawn beside. */
+export interface FocusInfo {
+  /** The candidate's element: the first radio of a group. */
+  el: HTMLElement;
+  /** What its mark is drawn on — a radio group's fieldset, else the element. */
+  anchor: HTMLElement;
+  cand: Candidate;
+  /** Its row in the report, when it has one. */
+  row?: FieldMatch;
+  /** A lesson says to leave it alone. */
+  ignored: boolean;
+  /** The lesson that decided it, if one did — a choice from the menu replaces it. */
+  lessonId?: string;
+  /** Something on this page (this frame) was recognised: it is a form. */
+  recognisedOnPage: boolean;
+}
+
+/** Where a candidate's mark goes: a radio group is marked on its fieldset. */
+export function markTarget(cand: Candidate): HTMLElement {
+  return cand.group?.[0]?.closest('fieldset') as HTMLElement | null ?? cand.el;
+}
+
 export interface EngineDeps {
   profile(): Profile;
   lessons(): readonly Lesson[];
@@ -80,12 +119,19 @@ export interface EngineDeps {
   onLessonHits?(ids: string[]): void;
   /** The user committed an answer to one input. */
   onAnswer?(answer: UserAnswer): void;
+  /**
+   * The user moved into a box — `undefined` when it is not one the extension would
+   * fill (a password, a search, the page itself). Never called for our own UI.
+   */
+  onFocusInput?(info: FocusInfo | undefined): void;
   /** Injectable for jsdom, which has no layout. */
   visible?: (el: HTMLElement) => boolean;
   /** Injectable for tests; the real one is `watchPageChange`. */
   watch?: (cb: () => void) => () => void;
   /** The page's host, for site-pinned lessons. */
   host?: string;
+  /** Read a phone number split across boxes as its parts. Absent: on. */
+  splitPhones?(): boolean;
   /**
    * Whether an event came from the user. `isTrusted` — our own fills dispatch
    * untrusted events — and injectable only because no test can forge it.
@@ -125,6 +171,15 @@ export class FillEngine {
   private lastArm = 0;
   /** A contenteditable's text when focus arrived — it has no `change` to say it was edited. */
   private editStart = new WeakMap<Element, string>();
+  /** Documents put into an upload on this page. Each goes in once — see `tryFill`. */
+  private attached = new Set<FieldId>();
+  /** Inputs an `ignore` lesson set aside — no row, but the menu can still bind them. */
+  private ignoredBy = new WeakMap<Element, string>();
+  /** The user's last press, and their last Tab — what makes a focus theirs. */
+  private lastPress?: { at: number; target: EventTarget | undefined };
+  private lastMoveKey = 0;
+  /** We are writing into a box — its focus and blur are ours, never the user's. */
+  private writing = false;
 
   constructor(private deps: EngineDeps) {}
 
@@ -207,6 +262,8 @@ export class FillEngine {
    */
   private onActivity = (e: Event): void => {
     if (!this.isUser(e)) return;
+    if (e.type === 'pointerdown') this.lastPress = { at: Date.now(), target: e.composedPath?.()[0] ?? e.target ?? undefined };
+    else if (MOVE_KEYS.has((e as KeyboardEvent).key)) this.lastMoveKey = Date.now();
     if (!this.stopWatch) {
       this.watchAgain();
       this.onPageChanged();
@@ -226,11 +283,48 @@ export class FillEngine {
     if (el && !isEditable(el)) this.commit(el);
   };
 
-  /** A contenteditable has no `change`: remember its text as focus arrives… */
+  /**
+   * A contenteditable has no `change`: remember its text as focus arrives… And say
+   * which box the user is in, for the field chip — the user's own focus only, and
+   * never our own UI (the chip's own button is focused when it is pressed).
+   */
   private onFocusIn = (e: Event): void => {
     const el = e.target as HTMLElement | null;
     if (el && isEditable(el)) this.editStart.set(el, el.textContent ?? '');
+    if (!el || !this.deps.onFocusInput || !this.isUser(e) || isExtensionUi(el)) return;
+    if (this.writing || !this.movedInto(el)) return;
+    this.deps.onFocusInput(this.inputInfo(el));
   };
+
+  /** The user put the focus here: they pressed this box or its label, or tabbed. */
+  private movedInto(el: HTMLElement): boolean {
+    const now = Date.now();
+    if (now - this.lastMoveKey < MOVE_IN_MS) return true;
+    const press = this.lastPress;
+    if (!press || now - press.at >= MOVE_IN_MS || !(press.target instanceof Node)) return false;
+    const pressed = press.target;
+    if (el === pressed || el.contains(pressed)) return true;
+    const labels = (el as HTMLInputElement).labels;
+    return !!labels && Array.from(labels).some((l) => l.contains(pressed));
+  }
+
+  /** What the engine knows of one input — for the field chip, at focus and at a pick. */
+  inputInfo(el: HTMLElement): FocusInfo | undefined {
+    const cand = this.candidates.get(el);
+    if (!cand || !cand.el.isConnected) return undefined;
+    const known = this.seen.get(cand.el);
+    const entry = known && known !== 'skip' ? known : undefined;
+    const ignoredLesson = entry ? undefined : this.ignoredBy.get(cand.el);
+    return {
+      el: cand.el,
+      anchor: markTarget(cand),
+      cand,
+      row: entry?.row,
+      ignored: entry ? !!entry.row.ignored : ignoredLesson !== undefined,
+      lessonId: entry?.lessonId ?? ignoredLesson,
+      recognisedOnPage: this.entries.some((x) => x.row.field && !x.row.ignored && x.cand.el.isConnected),
+    };
+  }
 
   /** …and commit as it leaves, if the user changed it in between. */
   private onFocusOut = (e: Event): void => {
@@ -261,7 +355,7 @@ export class FillEngine {
   /** One pass over the page. Returns how many inputs it had not seen before. */
   sweep(): number {
     const all = collectCandidates(document, { visible: this.deps.visible, known: this.candidates });
-    for (const c of all) this.candidates.set(c.el, c);
+    for (const c of all) this.remember(c);
     const fresh = all.filter((c) => !this.seen.has(c.el));
     const first = !this.swept;
     this.swept = true;
@@ -275,12 +369,18 @@ export class FillEngine {
       lessons: this.deps.lessons(),
       host: this.host,
       claimed: this.liveClaims(),
+      splitPhones: this.deps.splitPhones?.() !== false,
     });
 
     const added: Entry[] = [];
     const hits: string[] = [];
     for (const res of results) {
-      if (res.ignored) { this.seen.set(res.cand.el, 'skip'); continue; }
+      if (res.ignored) {
+        this.seen.set(res.cand.el, 'skip');
+        if (res.lessonId) this.ignoredBy.set(res.cand.el, res.lessonId);
+        continue;
+      }
+      if (this.redrawnUpload(res)) continue;
       const prefilled = hasValue(res.cand.el, res.cand.group);
       // An input nothing recognises that already has an answer needs nothing from
       // anyone — reporting it would be a row of noise on every prefilled form.
@@ -304,6 +404,28 @@ export class FillEngine {
     return fresh.length;
   }
 
+  /** A candidate, under its element and — for a radio group — every radio in it. */
+  private remember(c: Candidate): void {
+    this.candidates.set(c.el, c);
+    for (const r of c.group ?? []) this.candidates.set(r, c);
+  }
+
+  /**
+   * An upload box the site drew again after taking the file — or after the user
+   * pressed its Remove. It is the row we already have, for the document already
+   * attached: the row follows the new element, and nothing is written. Attaching
+   * again here is what sent the same CV to the site over and over.
+   */
+  private redrawnUpload(res: Classified): boolean {
+    if (res.cand.kind !== 'file' || !res.field || !this.attached.has(res.field)) return false;
+    const old = this.entries.find((e) => e.cand.kind === 'file' && e.row.field === res.field && !e.cand.el.isConnected);
+    if (!old) return false;
+    old.cand = res.cand;
+    this.seen.set(res.cand.el, old);
+    this.paint(old);
+    return true;
+  }
+
   /** Fields that already hold a live input — a later sweep may not claim them again. */
   private liveClaims(): Set<FieldId> {
     const out = new Set<FieldId>();
@@ -318,7 +440,7 @@ export class FillEngine {
     const el = res.cand.el;
     const row: FieldMatch = {
       id: `r${this.nextId++}`,
-      question: res.cand.question,
+      question: res.question ?? res.cand.question,
       kind: res.cand.kind,
       source: res.source,
       confidence: res.confidence,
@@ -343,18 +465,26 @@ export class FillEngine {
 
   /**
    * Fill one entry if it may be filled: confident, empty, untouched, and with
-   * something to fill it with. The outline is painted either way.
+   * something to fill it with — and, for an upload, a document not already attached
+   * on this page. The outline is painted either way.
    */
   private tryFill(entry: Entry): void {
     const { row, cand } = entry;
     if (row.field && row.confidence === 'high' && !this.isTouched(cand)) {
       if (hasValue(cand.el, cand.group)) row.kept = true;
-      else {
-        row.filled = this.write(row.field, cand);
-        if (row.filled) entry.wrote = row.valueToFill ?? fieldValue(this.deps.profile(), row.field);
-      }
+      else if (cand.kind === 'file' && this.attached.has(row.field)) row.attachedOnce = true;
+      else this.fillWith(entry, row.field);
     }
     this.paint(entry);
+  }
+
+  /** Write a field's value into an entry, and remember what went in. */
+  private fillWith(entry: Entry, field: FieldId): boolean {
+    const { row, cand } = entry;
+    row.filled = this.write(field, cand);
+    entry.wrote = row.filled ? (row.valueToFill ?? fieldValue(this.deps.profile(), field)) : undefined;
+    if (row.filled && cand.kind === 'file') this.attached.add(field);
+    return row.filled;
   }
 
   /**
@@ -365,7 +495,7 @@ export class FillEngine {
    */
   private paint(entry: Entry): void {
     const { row, cand } = entry;
-    const target = cand.group?.[0]?.closest('fieldset') as HTMLElement | null ?? cand.el;
+    const target = markTarget(cand);
     if (!row.field || row.ignored) {
       unhighlight(target);
       return;
@@ -375,17 +505,27 @@ export class FillEngine {
 
   /** Put a field's value into a candidate. Returns whether it went in. */
   private write(field: FieldId, cand: Candidate): boolean {
+    this.writing = true;
+    try {
+      return this.writeValue(field, cand);
+    } finally {
+      this.writing = false;
+    }
+  }
+
+  private writeValue(field: FieldId, cand: Candidate): boolean {
     const { cv, cover } = this.deps.docs();
     const el = cand.el;
     if (cand.kind === 'file') {
       const file = field === 'resume' ? cv : field === 'coverLetter' ? cover : null;
       return !!file && fillFileInput(el as HTMLInputElement, file);
     }
-    const value = fieldValue(this.deps.profile(), field);
+    const profile = this.deps.profile();
+    const value = fieldValue(profile, field);
     if (value == null) return false;
     if (cand.kind === 'radio') return fillRadioGroup(cand.group ?? [el as HTMLInputElement], value);
     if (cand.kind === 'checkbox') return fillCheckbox(el as HTMLInputElement, value);
-    return fillTextField(el, value);
+    return fillTextField(el, value, { field, country: fieldValue(profile, 'country') });
   }
 
   private entry(id: string): Entry | undefined {
@@ -407,7 +547,7 @@ export class FillEngine {
     const all = collectCandidates(document, { visible: () => true, known: this.candidates });
     const cand = all.find((c) => c.el === el || c.group?.includes(el as HTMLInputElement));
     if (!cand) return undefined;
-    this.candidates.set(cand.el, cand);
+    this.remember(cand);
     const entry = this.makeEntry({ cand, source: 'none', confidence: 'none' }, true);
     this.seen.set(cand.el, entry);
     for (const r of cand.group ?? []) this.seen.set(r, entry);
@@ -470,8 +610,60 @@ export class FillEngine {
   }
 
   /**
-   * The user corrected what we filled, and the profile took their answer: say so,
-   * without writing anything — the box already holds it. The row stays where it is.
+   * The user chose, from the field menu, what this input is: one of their details, or
+   * "don't fill this box". The lesson is stored by the caller; this shows it, in place,
+   * and puts the value in — **only** into a box that is empty or still holds exactly
+   * what we wrote. The user's own answer is never written over, and an explicit choice
+   * of a document attaches it even past the once-per-page rule: it is the user's word.
+   * Returns the row's id.
+   */
+  bind(el: HTMLElement, target: LessonTarget, lessonId?: string): string | undefined {
+    const entry = this.ensureEntry(el);
+    if (!entry) return undefined;
+    const { row, cand } = entry;
+    const empty = !hasValue(cand.el, cand.group);
+    const ours = row.filled && !this.isTouched(cand);
+    entry.lessonId = lessonId;
+    this.ignoredBy.delete(cand.el);
+    row.learned = true;
+    row.attachedOnce = false;
+
+    if ('ignore' in target) {
+      if (ours) this.empty(entry);
+      Object.assign(row, {
+        ignored: true, filled: false, kept: false, field: undefined, fieldLabel: undefined,
+        valueToFill: undefined, source: 'lesson', confidence: 'none',
+      });
+      entry.wrote = undefined;
+    } else {
+      const field = target.field;
+      Object.assign(row, {
+        ignored: false, field, fieldLabel: fieldLabel(this.deps.profile(), field),
+        valueToFill: this.displayValue(field), source: 'lesson', confidence: 'high',
+      });
+      if (empty || ours) {
+        if (this.fillWith(entry, field)) {
+          row.kept = false;
+          // The box holds our fill again, by the user's word.
+          this.touched.delete(cand.el);
+          cand.group?.forEach((r) => this.touched.delete(r));
+        } else if (ours) {
+          this.empty(entry);
+        }
+      } else {
+        // An answer is already there — the user's, or the site's — and stays.
+        row.filled = false;
+        entry.wrote = undefined;
+      }
+    }
+    this.paint(entry);
+    this.deps.onReport();
+    return row.id;
+  }
+
+  /**
+   * The profile took the user's first answer for an empty detail: say so, without
+   * writing anything — the box already holds it. The row stays where it is.
    */
   saved(id: string, field: FieldId, value: string): void {
     const entry = this.entry(id);
@@ -496,6 +688,7 @@ export class FillEngine {
       lessons: this.deps.lessons(),
       host: this.host,
       claimed: new Set(this.entries.filter((e) => e.row.filled && e.row.field).map((e) => e.row.field!)),
+      splitPhones: this.deps.splitPhones?.() !== false,
     });
     for (const res of results) {
       const entry = live.find((e) => e.cand.el === res.cand.el)!;
@@ -529,22 +722,27 @@ export class FillEngine {
     }
   }
 
+  /** Take what we wrote out of one input. */
+  private empty(entry: Entry): void {
+    const { cand } = entry;
+    const el = cand.el;
+    if (cand.kind === 'radio') cand.group?.forEach((r) => { r.checked = false; });
+    else if (cand.kind === 'checkbox') (el as HTMLInputElement).checked = false;
+    else if (cand.kind === 'file') (el as HTMLInputElement).value = '';
+    else if (el instanceof HTMLSelectElement) {
+      el.selectedIndex = 0;
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    } else if (cand.kind !== 'editable') fillTextField(el, '');
+  }
+
   /** Everything we filled goes back to empty, and the report starts over. */
   reset(): void {
-    for (const e of this.entries) {
-      if (!e.row.filled) continue;
-      const el = e.cand.el;
-      if (e.cand.kind === 'radio') e.cand.group?.forEach((r) => { r.checked = false; });
-      else if (e.cand.kind === 'checkbox') (el as HTMLInputElement).checked = false;
-      else if (e.cand.kind === 'file') (el as HTMLInputElement).value = '';
-      else if (el instanceof HTMLSelectElement) {
-        el.selectedIndex = 0;
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-      } else if (e.cand.kind !== 'editable') fillTextField(el, '');
-    }
+    for (const e of this.entries) if (e.row.filled) this.empty(e);
     clearHighlights();
     this.entries = [];
     this.seen = new WeakMap();
+    this.ignoredBy = new WeakMap();
+    this.attached.clear();
     this.swept = false;
   }
 }

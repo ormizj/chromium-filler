@@ -7,7 +7,7 @@
     <style>
       body { font: 15px/1.6 system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; }
       label, .q { display: block; margin: 12px 0 4px; font-weight: 600; }
-      input[type=text], input:not([type]), select { width: 100%; padding: 8px; box-sizing: border-box; font: inherit; }
+      input[type=text], input[type=tel], input:not([type]), select, textarea { width: 100%; padding: 8px; box-sizing: border-box; font: inherit; }
       fieldset { margin: 16px 0; border: 1px solid #d1d5db; border-radius: 8px; }
       fieldset label { display: inline; font-weight: 400; margin-right: 12px; }
     </style>
@@ -22,6 +22,12 @@
       - A yes/no radio group whose question is its legend.
       - Two boxes both labelled "Name", one per referee section: teaching one must
         never fill the other.
+      - "LinkedIn profile", a detail the seeded profile leaves empty: the first answer
+        typed there is saved to it.
+      - "Local phone" takes the local number; the field menu (or typing the
+        international one over it) moves the box to the international number.
+      - "Tell us more about yourself", which nothing recognises: the field menu binds
+        it to Additional information.
     -->
     <h1>Platform Engineer — QuestionBoard</h1>
     <form id="q-form">
@@ -44,6 +50,15 @@
         <label><input type="radio" name="visa" value="y" id="visa-yes" /> Yes</label>
         <label><input type="radio" name="visa" value="n" id="visa-no" /> No</label>
       </fieldset>
+
+      <label for="q-linkedin">LinkedIn profile</label>
+      <input id="q-linkedin" />
+
+      <label for="q-local-phone">Local phone</label>
+      <input id="q-local-phone" type="tel" />
+
+      <label for="q-more">Tell us more about yourself</label>
+      <textarea id="q-more" rows="3"></textarea>
 
       <fieldset>
         <legend>Reference 1</legend>

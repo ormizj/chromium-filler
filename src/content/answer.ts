@@ -2,6 +2,10 @@
  * Reading an answer back out of an input, and asking which profile fields hold it —
  * the other direction from `fill.ts`, for learning from what the user typed.
  *
+ * Text is compared normalized — and a phone number by its digits (`samePhone`), so
+ * "+1 (555) 123-4567" is the stored "+1 555 123 4567"; a part of one by its digits
+ * leading zeros aside (`samePhonePart`), so "972" is the derived "+972".
+ *
  * A select and a radio group are compared by the rule the fill itself uses
  * (`optionFor`, `radioFor`): "Israel" is the country field's answer to a list
  * because filling the country field would have chosen that same option, not
@@ -10,7 +14,8 @@
 
 import type { FieldId, Profile } from '../shared/types';
 import { fieldChoices, fieldValue } from '../shared/profileFields';
-import { normalizeAnswer } from '../shared/learning';
+import { normalizeAnswer, samePhone } from '../shared/learning';
+import { isPhonePart, samePhonePart } from '../shared/phoneParts';
 import type { Candidate } from './fieldDetect';
 import { hasValue, optionFor, radioFor } from './fill';
 
@@ -59,23 +64,31 @@ export function fieldsAnswering(profile: Profile, cand: Candidate, docs: Docs): 
   }
   if (cand.kind === 'checkbox') return [];
 
-  const current = normalizeAnswer(readAnswer(cand));
+  const raw = readAnswer(cand);
+  const current = normalizeAnswer(raw);
+  const country = fieldValue(profile, 'country');
   const out: FieldId[] = [];
   for (const { id } of fieldChoices(profile)) {
     const value = fieldValue(profile, id);
     if (!value) continue;
+    const part = isPhonePart(id);
     let same: boolean;
     if (cand.kind === 'radio') {
       const group = cand.group ?? [el as HTMLInputElement];
       const pick = radioFor(group, value);
       same = !!pick && pick.checked;
     } else if (el instanceof HTMLSelectElement) {
-      const pick = optionFor(el, value);
+      const pick = optionFor(el, value, { field: id, country });
       same = !!pick && pick === el.selectedOptions[0];
     } else {
-      same = normalizeAnswer(value) === current;
+      // A phone number is one answer however it is punctuated: the international
+      // number typed over the local one is the user moving the box to that field.
+      same = normalizeAnswer(value) === current || samePhone(value, raw) || (part && samePhonePart(value, raw));
     }
     if (same) out.push(id);
   }
-  return out;
+  // A part read off a number the user keeps is not a second answer beside it: a US
+  // number after its +1 is the local number, and the local number is what was typed.
+  const kept = out.filter((id) => !isPhonePart(id));
+  return kept.length ? kept : out;
 }

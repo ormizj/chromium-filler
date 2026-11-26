@@ -11,7 +11,12 @@ export const DEFAULT_SETTINGS: Settings = {
   fillAutomatically: true,
   learnFromTyping: true,
   rememberTypedAnswers: true,
-  updateProfileFromEdits: true,
+  // On: an empty detail has nothing to lose, and Undo is beside the save.
+  fillEmptyDetails: true,
+  // On: the chip appears only in the box the user is in, and only on a form.
+  offerFieldMenu: true,
+  // On: a part of the number in its own box is the one thing a whole number cannot fill.
+  splitPhoneNumbers: true,
   // On: the extension reads every page while it is on, so it should say so.
   showActivePill: true,
   // Off: a pill in the corner says the page was filled without covering it.
@@ -24,6 +29,8 @@ export const DEFAULT_SETTINGS: Settings = {
   sessionBatchSize: 2,
   // On: a queue started with the switch off would open tabs that fill nothing.
   queueTurnsOn: true,
+  // On: a dialog to close after every paste is a second press for nothing.
+  addLinksInOnePress: true,
   modalLayout: DEFAULT_MODAL_LAYOUT,
   // On: it does nothing at all until a client is entered and an account
   // connected, so the first request is still one the user asked for.

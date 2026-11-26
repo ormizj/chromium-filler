@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>UploadKit — Backend Engineer</title>
+    <style>
+      body { font: 15px/1.6 system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; }
+      label { display: block; margin: 12px 0 4px; font-weight: 600; }
+      input[type=email] { width: 100%; padding: 8px; box-sizing: border-box; font: inherit; }
+      .uploaded { display: flex; gap: 8px; align-items: center; }
+    </style>
+  </head>
+  <body>
+    <!--
+      An upload widget the way a React ATS draws one. When it takes a file it
+      "uploads" it (counted in window.__uploads), then re-draws: the file's name,
+      a Remove button, and a brand-new hidden <input type=file> for a replacement.
+      Remove re-draws it again, empty.
+
+      Each re-draw is a new element. An extension that fills every new upload box
+      it sees sends the CV again on every re-draw — for ever — and the user's
+      Remove never sticks. It must upload once.
+    -->
+    <h1>Backend Engineer — UploadKit</h1>
+    <form id="f">
+      <label for="email">Email</label>
+      <input id="email" type="email" />
+      <div id="upload"></div>
+      <button type="submit">Submit application</button>
+    </form>
+    <script>
+      window.__uploads = 0;
+      const box = document.getElementById('upload');
+
+      function listen() {
+        box.querySelector('input[type=file]').addEventListener('change', (e) => {
+          const file = e.target.files && e.target.files[0];
+          if (!file) return;
+          window.__uploads += 1;
+          uploaded(file.name);
+        });
+      }
+
+      function empty() {
+        box.innerHTML = '<label for="resume">Résumé</label><input id="resume" name="resume" type="file" />';
+        listen();
+      }
+
+      function uploaded(name) {
+        box.innerHTML = '<label for="resume">Résumé</label>'
+          + '<div class="uploaded"><span id="uploaded"></span><button type="button" id="remove">Remove</button></div>'
+          + '<input id="resume" name="resume" type="file" hidden />';
+        box.querySelector('#uploaded').textContent = name;
+        box.querySelector('#remove').addEventListener('click', empty);
+        listen();
+      }
+
+      empty();
+      document.getElementById('f').addEventListener('submit', (e) => e.preventDefault());
+    </script>
+  </body>
+</html>

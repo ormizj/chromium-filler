@@ -61,23 +61,50 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
     body: 'When you type one of your own details into a question it did not know — your '
       + 'email into “Preferred contact”, say — it remembers that question and fills it '
       + 'next time, on any site. When you replace something it filled with another of '
-      + 'your details, it moves the question to that one; when you empty it, it stops '
-      + 'filling that question. It only ever links a '
+      + 'your details — the international phone number over the local one — it moves the '
+      + 'question to that one; when you replace it with something else, or empty it, it '
+      + 'stops filling that box. It only ever links a '
       + 'question to a value you keep in your profile: text you type is never filled '
       + 'anywhere just because you typed it. Everything it learned is under Profile → '
       + 'What it has learned, where you can forget any of it.',
     when: 'Turn it off to keep it from learning anything new.',
   },
-  updateProfileFromEdits: {
-    title: 'Update your details when you correct them',
-    short: 'Change something it filled, and your profile changes with it',
-    body: 'When you change a value it filled — “Joe” to “John”, a phone number written '
-      + 'another way — the detail it filled from takes your new value, so every form '
-      + 'after this one gets it right. The pill says what was saved, with an Undo for a '
-      + 'few seconds: Undo puts the old value back and stops filling that box, for the '
-      + 'times it filled the wrong detail there — your name in a referee\'s box. Emptying '
-      + 'a box it filled never empties your profile.',
+  fillEmptyDetails: {
+    title: 'Save your first answer to an empty detail',
+    short: 'A detail you have not filled in takes the first answer you type for it',
+    body: 'When it recognises a box — “LinkedIn profile”, say — but your profile has '
+      + 'nothing for that detail, the answer you type there is saved as it, so every '
+      + 'form after this one gets it. The pill says what was saved, with an Undo for a '
+      + 'few seconds: Undo empties the detail again and stops filling that box, for the '
+      + 'times it took the box for the wrong detail. A detail that already holds a value '
+      + 'is never changed from a page — typing over something it filled only teaches it '
+      + 'that the box is not that detail. Change a saved value in Options.',
     when: 'Turn it off to keep your profile exactly as you typed it in Options.',
+  },
+  offerFieldMenu: {
+    title: 'Offer a field menu in the box you are in',
+    short: 'Click into a box to choose what fills it',
+    body: 'When you click into a box on a form, a small chip appears beside it saying what '
+      + 'fills it — “Phone (local) ▾”, or “Set field ▾” for a question it did not know. '
+      + 'Press it to choose one of your details for that box, or “Don’t fill this box”. '
+      + 'It remembers the choice on every site that asks the same question, and fills the '
+      + 'box straight away if it is empty — it never writes over something you typed. '
+      + 'The chip only appears on pages where it recognised something, so a chat or a '
+      + 'search box elsewhere is left alone.',
+    when: 'Turn it off if you would rather it only learned from what you type.',
+  },
+  splitPhoneNumbers: {
+    title: 'Fill phone numbers split across boxes',
+    short: 'A dial code, a prefix or an area code in its own box gets just that part',
+    body: 'Some forms ask for your number in pieces: a list of dial codes and then the '
+      + 'number, a prefix like 054 and then the rest, or three boxes for 555 · 123 · 4567. '
+      + 'Each box gets its part, read off the two numbers in your profile — nothing extra '
+      + 'is saved. A number is split where you put spaces or dashes in it; one written as '
+      + 'a single run of digits is split only where the numbering plan leaves no doubt '
+      + '(US and Israeli numbers). A box too short for what would go in is left empty, '
+      + 'never cut short.',
+    when: 'Turn it off if a form’s number boxes are read wrongly; the field menu can still '
+      + 'set any one of them.',
   },
   rememberTypedAnswers: {
     title: 'Remember answers you type',
@@ -124,6 +151,14 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
       + 'stopped it and closed its last tab — the switch goes back off. If it was already on, '
       + 'it is left on.',
     when: 'Turn it off if a paused extension should stay paused, queue or not.',
+  },
+  addLinksInOnePress: {
+    title: 'Add links in one press',
+    short: 'Pasted links go straight into the queue, with an Undo beside the button',
+    body: 'Pressing Add to queue adds every new link in the paste at once and says how many '
+      + 'on the line beside the button, with an Undo that takes exactly those links back '
+      + 'out. The line stays until you add more or start typing again.',
+    when: 'Turn it off to have each add shown in a dialog you close instead.',
   },
   sessionBatchSize: {
     title: 'Tabs at once',
@@ -227,9 +262,9 @@ export const DEVICE_ONLY_TEXT: ScopeLine[] = [
 /* ---------------- Concepts ---------------- */
 
 export type ConceptKey =
-  | 'howItWorks' | 'neverSubmits' | 'learning' | 'typedAnswers' | 'customFields' | 'dots'
+  | 'howItWorks' | 'neverSubmits' | 'learning' | 'fieldMenu' | 'typedAnswers' | 'customFields' | 'dots'
   | 'coverLetter' | 'leftAlone' | 'sessions' | 'queueChip' | 'done'
-  | 'alreadyDone' | 'syncClient';
+  | 'alreadyDone' | 'syncClient' | 'phoneParts';
 
 /**
  * One numbered step of a guide the user follows with another site open beside it.
@@ -406,17 +441,31 @@ export const CONCEPT_HELP: Record<ConceptKey, HelpEntry> = {
     body: 'There is nothing to teach. When you type one of your own details into a question '
       + 'it did not know — your email into “Preferred contact”, your city into “Where are '
       + 'you based?” — it remembers that question, by its wording, and fills it next time on '
-      + 'any site. When you correct something it filled — “Joe” to “John” — your profile '
-      + 'takes the new value, with an Undo on the pill for a few seconds; when you replace '
-      + 'it with another of your details, it learns that one instead; when you empty it, '
-      + 'it stops filling that question. It learns as you leave the box, never while '
-      + 'you are still typing, and it never rewrites what you typed.',
+      + 'any site. When you replace something it filled with another of your details, it '
+      + 'learns that one instead; when you replace it with anything else, or empty it, it '
+      + 'stops filling that box. A detail you have saved is never changed from a page — '
+      + 'only one you left empty takes the first answer you type for it, with an Undo on '
+      + 'the pill. It learns as you leave the box, never while you are still typing, and '
+      + 'it never rewrites what you typed. To say what a box is yourself, click into it '
+      + 'and press the chip beside it.',
     when: 'It only ever links a question to a value you keep in your profile — an answer '
       + 'like “Yes” fits too many questions to learn from, and a tick box is never learned. '
       + 'A lesson names exactly one box: where a form asks the same thing twice — your '
       + 'name, and a referee\'s — it also remembers which part of the form it was in. '
       + 'Everything learned is under Options → Profile → What it has learned, where any of '
       + 'it can be forgotten.',
+  },
+  fieldMenu: {
+    title: 'Choosing what fills a box',
+    short: 'Click into a box, press the chip beside it, and pick one of your details.',
+    body: 'When you click into a box on a form, a chip beside it says what fills it — '
+      + '“Phone (local) ▾”, or “Set field ▾” for a question it does not know yet. Press it '
+      + 'for a menu of the details you keep that this box can take, and pick one: the box '
+      + 'is filled with it if it is empty, or still holds what the extension put there, and '
+      + 'the question is remembered on every site that asks it. “Don’t fill this box” '
+      + 'stops it filling that box. Your profile is never changed from the menu.',
+    when: 'An upload hidden behind a site\'s own “Upload CV” button cannot be clicked into, '
+      + 'so it has no chip. The chip only appears on pages where something was recognised.',
   },
   typedAnswers: {
     title: 'Answers you’ve typed',
@@ -516,6 +565,18 @@ export const CONCEPT_HELP: Record<ConceptKey, HelpEntry> = {
       + 'assumes anyone with the extension can read it; the redirect URI and PKCE are '
       + 'what actually protect it.',
     when: 'You want two browsers to stay the same without moving a backup file by hand.',
+  },
+  phoneParts: {
+    title: 'Your number in parts',
+    short: 'How a form that asks for your number in pieces gets each piece.',
+    body: 'Some forms ask for a dial code, a prefix or an area code in a box of its own. '
+      + 'Those parts are read off the two numbers above — nothing extra is saved. The '
+      + 'country code is what comes before the first space of the international number; '
+      + 'the prefix is the first group of the local one, and the rest follows. To split '
+      + 'it differently, move the space or dash.',
+    when: 'A number written as one run of digits is split only for US and Israeli '
+      + 'numbers, whose lengths are fixed. Any other is left unsplit, and those boxes '
+      + 'are left empty rather than filled with a guess.',
   },
   coverLetter: {
     title: 'A cover letter as text or as a file',
