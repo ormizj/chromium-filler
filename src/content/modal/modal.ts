@@ -14,11 +14,11 @@
  * the user can tell (`showActivePill`).
  */
 
-import type { FieldMatch, MatchConfidence } from '../../shared/types';
+import type { FieldMatch, LearnNote, MatchConfidence } from '../../shared/types';
 import type { SessionState } from '../../shared/messages';
 import { progressDots } from '../../shared/queue';
 import { STATUS_LABELS, matchStatus } from '../../shared/fieldStatus';
-import { ACTION_LABELS, PILL_ARIA, STATUS_TEXT, SWITCH_ARIA, pillText, savedText } from '../../shared/labels';
+import { ACTION_LABELS, PILL_ARIA, STATUS_TEXT, SWITCH_ARIA, learnText, pillText } from '../../shared/labels';
 import { flowBanner } from '../../shared/flowState';
 import { fingerprint } from '../../shared/questionText';
 import { CONCEPT_HELP } from '../../shared/help';
@@ -35,7 +35,7 @@ export interface ModalCallbacks extends SheetCallbacks {
   /** The header switch — the same act as the popup's: on or off on this browser. */
   onToggle(on: boolean): void;
   onClose(): void;
-  /** Empty the detail a first answer just saved, and stop filling that box. */
+  /** Take back what was just learned, and leave that question to the user. */
   onUndo?(): void;
 }
 
@@ -51,10 +51,11 @@ export interface ModalData extends SheetData {
   /** Filling and learning are on for this browser — the header switch's state. */
   on: boolean;
   /**
-   * Said for a moment on the pill instead of the counts. `saved` names a field a
-   * first answer just saved to an empty detail; with `undo`, an Undo is offered beside it.
+   * Said for a moment on the pill instead of the counts. `learn` names what was just
+   * learned from an answer ("Remembered · Notice period"); with `undo`, an Undo is
+   * offered beside it.
    */
-  flash?: { learned?: string; paused?: boolean; saved?: string; undo?: boolean };
+  flash?: { learn?: LearnNote; paused?: boolean; undo?: boolean };
   /** Queue progress — present only on a tab the queue opened. */
   queue?: SessionState;
 }
@@ -165,7 +166,7 @@ export class FillerModal extends Sheet<ModalData> {
    */
   private footer(data: ModalData): HTMLElement {
     const footer = el('div', 'cf-footer');
-    if (data.flash?.saved && data.flash.undo) footer.append(this.savedNote(data.flash.saved));
+    if (data.flash?.learn && data.flash.undo) footer.append(this.learnNote(data.flash.learn));
     const banner = this.flowBanner(data);
     if (banner.classList.contains('quiet')) footer.append(banner);
 
@@ -190,12 +191,12 @@ export class FillerModal extends Sheet<ModalData> {
     return footer;
   }
 
-  /** "Saved · First name — Undo", in the open card: the pill's flash, for a card that hides it. */
-  private savedNote(field: string): HTMLElement {
+  /** "Remembered · Notice period — Undo", in the open card: the pill's flash, for a card that hides it. */
+  private learnNote(learn: LearnNote): HTMLElement {
     const note = el('div', 'cf-saved-note');
     note.setAttribute('aria-live', 'polite');
     const text = el('span');
-    text.textContent = savedText(field);
+    text.textContent = learnText(learn);
     note.append(text, this.undoButton());
     return note;
   }
@@ -279,7 +280,7 @@ export class FillerModal extends Sheet<ModalData> {
   /**
    * The folded card — and, while the extension is on, the mark on every page that
    * says so. With nothing in the report it carries a live mark instead of a status
-   * dot ("On · learning"); a lesson just learned is named on it for a moment.
+   * dot ("On · learning"); what was just learned is named on it for a moment.
    */
   private pill(data: ModalData): HTMLElement {
     const pill = el('button', 'cf-pill');
@@ -298,9 +299,8 @@ export class FillerModal extends Sheet<ModalData> {
       fresh: counts.none,
       rows,
       alreadyDone: data.alreadyDone,
-      learned: data.flash?.learned,
+      learn: data.flash?.learn,
       paused: data.flash?.paused,
-      saved: data.flash?.saved,
     });
     pill.append(mark, label);
     pill.onclick = () => this.restore();
@@ -360,8 +360,7 @@ export class FillerModal extends Sheet<ModalData> {
 /** The row's tag: what the user's typing made of it, else its status word. */
 function rowTag(m: FieldMatch, status: MatchConfidence): string {
   if (m.ignored) return ACTION_LABELS.ignored;
-  if (m.saved) return ACTION_LABELS.saved;
-  if (m.learned) return ACTION_LABELS.learned;
+  if (m.learned || m.saved) return ACTION_LABELS.learned;
   if (m.answered && !m.filled) return ACTION_LABELS.answered;
   return STATUS_TEXT[status].word;
 }
@@ -380,13 +379,24 @@ const KIND_NAMES: Partial<Record<FieldMatch['kind'], string>> = {
  */
 function rowDetail(m: FieldMatch): string {
   if (m.ignored) return 'Not filled from now on';
-  if (m.saved && m.field) return `${m.fieldLabel ?? m.field} · saved to your profile`;
+  if (m.saved && m.field) return `${m.fieldLabel ?? m.field} · saved to your details`;
   if (m.answered && !m.filled) {
     if (!m.field) return 'Your answer';
-    return m.learned ? `${m.fieldLabel ?? m.field} · learned from your answer` : `${m.fieldLabel ?? m.field} · your answer`;
+    const label = m.fieldLabel ?? m.field;
+    // A remembered answer is named after its question: "Notice period / Notice period
+    // · remembered…" would say it twice.
+    if (m.learned) {
+      return fingerprint(m.question) === fingerprint(label) ? 'Remembered from your answer' : `${label} · remembered from your answer`;
+    }
+    return `${label} · your answer`;
   }
   if (!m.field) return m.required ? 'Not recognised yet · required' : 'Not recognised yet';
   const label = m.fieldLabel ?? m.field;
+  if (m.attachedOnce && m.shownOnForm) {
+    // The site had it before us: name the file, so the user can find it on the page.
+    const what = `${m.valueToFill ?? 'The file'} is already on this page`;
+    return fingerprint(m.question) === fingerprint(label) ? what : `${label} · ${what}`;
+  }
   if (m.attachedOnce) {
     return fingerprint(m.question) === fingerprint(label)
       ? 'Already attached once on this page'

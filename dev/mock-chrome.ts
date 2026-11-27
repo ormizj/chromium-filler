@@ -19,7 +19,7 @@ import {
 } from '../src/shared/messages';
 import { clientProblem, normalizeClient, type SyncClient } from '../src/shared/syncConfig';
 import { DEFAULT_SETTINGS } from '../src/shared/defaults';
-import type { JobUrlEntry, Lesson, TypedAnswer } from '../src/shared/types';
+import type { JobUrlEntry, Lesson } from '../src/shared/types';
 import { applyStatus, makeEntry } from '../src/shared/jobUrls';
 import { nextBatch, queueProgress } from '../src/shared/queue';
 
@@ -49,7 +49,7 @@ function seedIfEmpty(): void {
   const all = readAll();
   // Versioned: bump it whenever the seed's shape changes, or a browser that ran the
   // harness before keeps the old store and shows none of the new data.
-  const mode = FRESH ? 'fresh' : 'full-v6';
+  const mode = FRESH ? 'fresh' : 'full-v8';
   // Keyed on the mode, not on a bare flag: the two share one localStorage, so
   // `?state=fresh` would otherwise inherit whatever the last page seeded — and
   // the page after it would inherit the empty store.
@@ -70,10 +70,14 @@ function seedIfEmpty(): void {
         additionalInfo: 'Available from March; happy to relocate within Europe.',
       },
       keywords: { firstName: ['christian name'] },
+      // Two the user made, and three remembered from answers on forms — newest first
+      // in Options, the learned ones marked and filling the questions they came from.
       customFields: [
         { id: 'c_exp', label: 'Years of experience', kind: 'text', value: '7', keywords: ['experience in years'] },
         { id: 'c_visa', label: 'Need sponsorship', kind: 'yesNo', value: 'No', keywords: ['visa sponsorship', 'right to work'] },
-        { id: 'c_notice', label: 'Notice period', kind: 'text', value: '1 month', keywords: [] },
+        { id: 'c_notice', label: 'Notice period', kind: 'text', value: '1 month', keywords: [], learned: true, createdAt: Date.now() - 3 * 86_400_000 },
+        { id: 'c_ref', label: 'Name', kind: 'text', value: 'Grace Hopper', keywords: [], learned: true, createdAt: Date.now() - 2 * 86_400_000 },
+        { id: 'c_adult', label: 'Are you over 18?', kind: 'yesNo', value: 'Yes', keywords: [], learned: true, createdAt: Date.now() - 3_600_000 },
       ],
     },
     lessons: seedLessons(),
@@ -81,22 +85,18 @@ function seedIfEmpty(): void {
     // which is the part of the UI most worth iterating on.
     jobUrls: seedJobUrls(),
     settings: DEFAULT_SETTINGS,
-    // What Options → Answers you've typed lists — one typed over a fill, so its
-    // Save as starts on that field.
-    typedAnswers: seedTypedAnswers(),
+    // A cover-letter file and no CV: Options then shows a held document (with
+    // Preview · Download) and an empty one, and the checklist keeps its open step.
+    coverLetterFile: {
+      name: 'cover-letter.pdf', type: 'application/pdf', uploadedAt: Date.now() - 5 * 86_400_000,
+      dataBase64: SEED_PDF,
+    },
   });
 }
 
-function seedTypedAnswers(): TypedAnswer[] {
-  const now = Date.now();
-  const day = 86_400_000;
-  return [
-    { key: 'software developer', value: 'Software developer', kind: 'text', count: 20, questions: ['Current title', 'Job title', 'Position', 'Current role'], firstAt: now - 30 * day, lastAt: now - day },
-    { key: 'immediately', value: 'Immediately', kind: 'select', count: 6, questions: ['When can you start?'], firstAt: now - 12 * day, lastAt: now - 2 * day },
-    { key: '020 7946 0958', value: '020 7946 0958', kind: 'tel', count: 2, questions: ['Phone number'], field: 'phone', firstAt: now - 5 * day, lastAt: now - 3 * day },
-    { key: 'acme corp', value: 'Acme Corp', kind: 'text', count: 1, questions: ['Current employer'], firstAt: now - day, lastAt: now - day },
-  ];
-}
+/** A one-page PDF ("Ada Lovelace - Cover letter"), so Preview has something real to open. */
+const SEED_PDF =
+  'JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA1OTUgODQyXSAvQ29udGVudHMgNCAwIFIgL1Jlc291cmNlcyA8PCAvRm9udCA8PCAvRjEgNSAwIFIgPj4gPj4gPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCA1OCA+PgpzdHJlYW0KQlQgL0YxIDE4IFRmIDcyIDc2MCBUZCAoQWRhIExvdmVsYWNlIC0gQ292ZXIgbGV0dGVyKSBUaiBFVAplbmRzdHJlYW0KZW5kb2JqCjUgMCBvYmoKPDwgL1R5cGUgL0ZvbnQgL1N1YnR5cGUgL1R5cGUxIC9CYXNlRm9udCAvSGVsdmV0aWNhID4+CmVuZG9iagp4cmVmCjAgNgowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwMDkgMDAwMDAgbiAKMDAwMDAwMDA1OCAwMDAwMCBuIAowMDAwMDAwMTE1IDAwMDAwIG4gCjAwMDAwMDAyNDEgMDAwMDAgbiAKMDAwMDAwMDM0OSAwMDAwMCBuIAp0cmFpbGVyCjw8IC9TaXplIDYgL1Jvb3QgMSAwIFIgPj4Kc3RhcnR4cmVmCjQxOQolJUVPRgo=';
 
 function seedLessons(): Lesson[] {
   const at = Date.now() - 86_400_000;
@@ -107,6 +107,11 @@ function seedLessons(): Lesson[] {
     { id: 'l4', signature: { question: 'how many years have you worked with kubernetes', kind: 'number' }, target: { field: 'c_exp' }, label: 'How many years have you worked with Kubernetes?', taughtOn: 'jobs.acme.test', createdAt: at, hits: 1 },
     { id: 'l5', signature: { question: 'how did you hear about us', kind: 'select' }, target: { ignore: true }, label: 'How did you hear about us?', taughtOn: 'jobs.acme.test', createdAt: at, hits: 6 },
     { id: 'l6', signature: { question: '', kind: 'text', host: 'boards.example' }, target: { field: 'phone' }, label: 'Unlabelled field', taughtOn: 'boards.example', createdAt: at, hits: 1 },
+    { id: 'l7', signature: { question: 'notice period', kind: 'text' }, target: { field: 'c_notice' }, label: 'Notice period', taughtOn: 'jobs.acme.test', createdAt: at, hits: 3 },
+    { id: 'l8', signature: { question: 'when could you start', kind: 'text' }, target: { field: 'c_notice' }, label: 'When could you start?', taughtOn: 'careers.widget.dev', createdAt: at, hits: 1 },
+    { id: 'l9', signature: { question: 'are you over 18', kind: 'radio', options: 'yes|no' }, target: { field: 'c_adult' }, label: 'Are you over 18?', taughtOn: 'boards.example', createdAt: at, hits: 0 },
+    { id: 'l10', signature: { question: 'preferred contact', kind: 'text' }, target: { field: 'email' }, label: 'Preferred contact', taughtOn: 'jobs.acme.test', createdAt: at, hits: 2 },
+    { id: 'l11', signature: { question: 'expected salary', kind: 'text', host: 'jobs.acme.test' }, target: { ignore: true }, label: 'Expected salary', taughtOn: 'jobs.acme.test', createdAt: at + 1, hits: 0 },
   ];
 }
 

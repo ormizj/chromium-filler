@@ -18,11 +18,14 @@
 import type {
   FieldId, FieldKey, InputKind, Lesson, MatchConfidence, MatchSource, PhonePartKey, Profile,
 } from '../shared/types';
-import { FIELD_EXCLUDES, FIELD_KEYWORDS, FIELD_KINDS, AUTOCOMPLETE_MAP, TEXT_FIELDS, normalizeAttr } from '../shared/fieldKeys';
+import {
+  FIELD_EXCLUDES, FIELD_KEYWORDS, FIELD_KINDS, FIELD_REQUIRES, AUTOCOMPLETE_MAP, TEXT_FIELDS, normalizeAttr,
+} from '../shared/fieldKeys';
 import { fingerprint, inputKind, questionText, radioGroup } from '../shared/questionText';
 import { lessonFor, signatureParts, type SignatureParts } from '../shared/inputSignature';
 import { fieldValue, keywordMatch } from '../shared/profileFields';
 import { PHONE_PART_KEYS, dialCodeOf, isPhonePart } from '../shared/phoneParts';
+import { LATIN_NAME, hasLetters, isLatinScript, isNameKey } from '../shared/nameScript';
 import { isRendered } from '../shared/visible';
 import { isExtensionUi } from './extensionUi';
 import { fits } from './fill';
@@ -191,6 +194,11 @@ function contextFor(c: Candidate): Context {
 /** Best (highest-weight) built-in source that matches this field for this input; 0 if none. */
 function scoreField(ctx: Context, field: FieldKey): number {
   let best = 0;
+  const texts = [ctx.idN, ctx.nameN, ctx.labelN, ctx.ariaN, ctx.questionN, ctx.placeholderN];
+  // A field that needs a word ("English" for a Latin name) is out of the running
+  // without it — autocomplete included: `given-name` alone is the name as written.
+  const requires = FIELD_REQUIRES[field];
+  if (requires && !texts.some((text) => text && requires.some((re) => re.test(text)))) return 0;
   const acTokens = AUTOCOMPLETE_MAP[field];
   if (acTokens && acTokens.some((t) => ctx.autocompleteTokens.includes(t))) best = WEIGHT.autocomplete;
 
@@ -424,6 +432,24 @@ export interface ClassifyContext {
    * turns it off — `settings.splitPhoneNumbers`, read by the Controller alone.
    */
   splitPhones?: boolean;
+  /**
+   * A plain name box asked in Latin letters takes the Latin spelling, when the
+   * profile keeps one (`shared/nameScript.ts`). Only `false` turns it off —
+   * `settings.preferLatinNames`, read by the Controller alone.
+   */
+  latinNames?: boolean;
+}
+
+/**
+ * The words a box asks in, as written — for its script. The question first; a box
+ * whose question has no letters is judged by its label, aria-label or placeholder.
+ */
+function askedIn(cand: Candidate): string {
+  const el = cand.el;
+  for (const text of [cand.question, labelText(el), el.getAttribute('aria-label'), el.getAttribute('placeholder')]) {
+    if (text && hasLetters(text)) return text;
+  }
+  return '';
 }
 
 /**
@@ -530,6 +556,22 @@ export function classify(all: Candidate[], fresh: Candidate[], ctx: ClassifyCont
     if (claimed.has(p.field) || result.has(p.cand)) continue;
     result.set(p.cand, { cand: p.cand, field: p.field, source: p.source, confidence: confidenceFor(p.weight) });
     claimed.add(p.field);
+  }
+
+  // 2b. A plain name box asked in Latin letters takes the Latin spelling, if the
+  //     user keeps one and no box that says "English" took it already. Only a guess
+  //     is switched — a lesson or the user's own wording is their word — and only
+  //     towards Latin: a local form keeps the name as written, even an empty one.
+  if (ctx.latinNames !== false) {
+    for (const [cand, row] of result) {
+      if (row.source !== 'heuristic' || !row.field || !isNameKey(row.field)) continue;
+      const latin = LATIN_NAME[row.field];
+      if (claimed.has(latin) || fieldValue(ctx.profile, latin) === undefined) continue;
+      if (!isLatinScript(askedIn(cand))) continue;
+      claimed.delete(row.field);
+      claimed.add(latin);
+      result.set(cand, { ...row, field: latin });
+    }
   }
 
   // 3. Uploads — every *named* input is claimed before the CV's fallback runs, or a

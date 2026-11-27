@@ -20,11 +20,12 @@ const EMPTY: Profile = { values: {}, keywords: {}, customFields: [] };
 /** Everything on the page, classified at once — the engine's first sweep. */
 function run(
   root: ParentNode,
-  opts: { profile?: Profile; lessons?: Lesson[]; host?: string; splitPhones?: boolean } = {},
+  opts: { profile?: Profile; lessons?: Lesson[]; host?: string; splitPhones?: boolean; latinNames?: boolean } = {},
 ): Classified[] {
   const all = collectCandidates(root, { visible: isDisplayed });
   return classify(all, all, {
     profile: opts.profile ?? EMPTY, lessons: opts.lessons ?? [], host: opts.host ?? 'a.test', splitPhones: opts.splitPhones,
+    latinNames: opts.latinNames,
   });
 }
 
@@ -286,6 +287,83 @@ describe('classify — the two phone numbers', () => {
     expect(phoneOf(`
       <label for="a">Phone</label><input id="a">
       <label for="b">Local phone</label><input id="b">`)).toEqual({ intl: 'a', local: 'b' });
+  });
+});
+
+describe('classify — names in two scripts', () => {
+  /** id -> field for every recognised row. */
+  const fields = (html: string, opts: { profile?: Profile; lessons?: Lesson[]; latinNames?: boolean } = {}) =>
+    Object.fromEntries(run(mount(html), opts).filter((r) => r.field).map((r) => [idOf(r), r.field!]));
+  const both: Profile = {
+    ...EMPTY,
+    values: {
+      firstName: 'אדה', lastName: 'לאבלייס', fullName: 'אדה לאבלייס',
+      firstNameLatin: 'Ada', lastNameLatin: 'Lovelace', fullNameLatin: 'Ada Lovelace',
+    },
+  };
+
+  it('a box that says English or Latin takes the Latin name, whatever the profile holds', () => {
+    expect(fields(`
+      <label for="a">First name (in English)</label><input id="a">
+      <label for="b">Last name in Latin letters</label><input id="b">
+      <label for="c">Full name (English)</label><input id="c">`)).toEqual({
+      a: 'firstNameLatin', b: 'lastNameLatin', c: 'fullNameLatin',
+    });
+  });
+
+  it('"Name in English" is the full name in Latin', () => {
+    expect(fields('<label for="a">Name in English</label><input id="a">')).toEqual({ a: 'fullNameLatin' });
+    document.body.innerHTML = '';
+    expect(fields('<label for="a">English name</label><input id="a">')).toEqual({ a: 'fullNameLatin' });
+  });
+
+  it('a given-name box that says English is the Latin first name', () => {
+    expect(fields('<label for="a">First name (English)</label><input id="a" autocomplete="given-name">'))
+      .toEqual({ a: 'firstNameLatin' });
+  });
+
+  it('a plain box with no Latin name kept is the name, as before', () => {
+    expect(fields('<label for="a">First name</label><input id="a" autocomplete="given-name">')).toEqual({ a: 'firstName' });
+  });
+
+  it('a plain box in Latin letters takes the Latin name when one is kept', () => {
+    expect(fields(`
+      <label for="a">First name</label><input id="a">
+      <label for="b">Last name</label><input id="b">
+      <label for="c">Full name</label><input id="c">`, { profile: both })).toEqual({
+      a: 'firstNameLatin', b: 'lastNameLatin', c: 'fullNameLatin',
+    });
+  });
+
+  it('with the setting off, a plain box takes the name', () => {
+    expect(fields('<label for="a">First name</label><input id="a">', { profile: both, latinNames: false }))
+      .toEqual({ a: 'firstName' });
+  });
+
+  it('a box asked in another script takes the name, never the Latin one', () => {
+    expect(fields('<label for="a">שם פרטי</label><input id="a" name="firstName">', { profile: both }))
+      .toEqual({ a: 'firstName' });
+  });
+
+  it('a form asking for both gets both', () => {
+    expect(fields(`
+      <label for="a">First name</label><input id="a">
+      <label for="b">First name (English)</label><input id="b">`, { profile: both })).toEqual({
+      a: 'firstName', b: 'firstNameLatin',
+    });
+  });
+
+  it('a lesson is never switched', () => {
+    const lesson: Lesson = {
+      id: 'l1', signature: { question: 'first name', kind: 'text' }, target: { field: 'firstName' },
+      label: 'First name', createdAt: 0, hits: 0,
+    };
+    expect(fields('<label for="a">First name</label><input id="a">', { profile: both, lessons: [lesson] }))
+      .toEqual({ a: 'firstName' });
+  });
+
+  it('English elsewhere in the form is not a name', () => {
+    expect(fields('<label for="a">English level</label><input id="a">')).toEqual({});
   });
 });
 

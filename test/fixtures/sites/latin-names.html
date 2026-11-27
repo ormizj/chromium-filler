@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TwoScripts — Product Designer</title>
+    <style>
+      body { font: 15px/1.6 system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; }
+      fieldset { margin: 16px 0; border: 1px solid #ccc; padding: 8px 16px 16px; }
+      label { display: block; margin: 12px 0 4px; font-weight: 600; }
+      input { padding: 8px; font: inherit; width: 100%; box-sizing: border-box; }
+    </style>
+  </head>
+  <body>
+    <!--
+      A name asked for in two scripts, the way Israeli boards ask for it: once as it is
+      written, once in English. A box that says "English" takes the Latin spelling; a
+      box that just says "First name" takes the Latin spelling when it asks in Latin
+      letters and the profile keeps one; a box asked in Hebrew takes the name as written.
+    -->
+    <h1>Product Designer — TwoScripts</h1>
+    <form>
+      <fieldset>
+        <legend>In English</legend>
+        <label for="en-first">First name (in English)</label>
+        <input id="en-first" name="first_name_en" />
+        <label for="en-last">Last name (in English)</label>
+        <input id="en-last" name="last_name_en" />
+      </fieldset>
+      <fieldset dir="rtl" lang="he">
+        <legend>פרטים אישיים</legend>
+        <label for="he-first">שם פרטי</label>
+        <input id="he-first" name="firstName" />
+        <label for="he-last">שם משפחה</label>
+        <input id="he-last" name="lastName" />
+      </fieldset>
+      <label for="email">Email</label>
+      <input id="email" name="email" type="email" />
+      <button type="submit">Submit application</button>
+    </form>
+  </body>
+</html>

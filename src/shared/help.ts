@@ -56,30 +56,18 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
     when: 'Turn it off while you are not applying for anything; press Fill in the popup to fill one page anyway.',
   },
   learnFromTyping: {
-    title: 'Learn from what you type',
-    short: 'When your answer is one of your details, remember the question',
-    body: 'When you type one of your own details into a question it did not know — your '
-      + 'email into “Preferred contact”, say — it remembers that question and fills it '
-      + 'next time, on any site. When you replace something it filled with another of '
-      + 'your details — the international phone number over the local one — it moves the '
-      + 'question to that one; when you replace it with something else, or empty it, it '
-      + 'stops filling that box. It only ever links a '
-      + 'question to a value you keep in your profile: text you type is never filled '
-      + 'anywhere just because you typed it. Everything it learned is under Profile → '
-      + 'What it has learned, where you can forget any of it.',
-    when: 'Turn it off to keep it from learning anything new.',
-  },
-  fillEmptyDetails: {
-    title: 'Save your first answer to an empty detail',
-    short: 'A detail you have not filled in takes the first answer you type for it',
-    body: 'When it recognises a box — “LinkedIn profile”, say — but your profile has '
-      + 'nothing for that detail, the answer you type there is saved as it, so every '
-      + 'form after this one gets it. The pill says what was saved, with an Undo for a '
-      + 'few seconds: Undo empties the detail again and stops filling that box, for the '
-      + 'times it took the box for the wrong detail. A detail that already holds a value '
-      + 'is never changed from a page — typing over something it filled only teaches it '
-      + 'that the box is not that detail. Change a saved value in Options.',
-    when: 'Turn it off to keep your profile exactly as you typed it in Options.',
+    title: 'Remember what you answer',
+    short: 'Next time a question is asked, it gets the answer you gave it',
+    body: 'When you answer a question on a form and leave the box, the answer is remembered '
+      + 'for that question, on every site: one of your details if it is one (your email in '
+      + '“Preferred contact”), or a new answer of its own (“1 month” for “Notice period”). The '
+      + 'pill says what it remembered, with an Undo. A detail you left empty takes your first '
+      + 'answer, but one you have saved is never changed from a page — typing over it gives '
+      + 'that question its own answer instead. An answer it remembered follows the next one '
+      + 'you give. Long text and tick boxes are never kept, and neither is anything typed on '
+      + 'a page where it recognised nothing. Everything it remembered is under Profile → Your '
+      + 'answers.',
+    when: 'Turn it off to keep it from remembering anything new.',
   },
   offerFieldMenu: {
     title: 'Offer a field menu in the box you are in',
@@ -91,7 +79,7 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
       + 'box straight away if it is empty — it never writes over something you typed. '
       + 'The chip only appears on pages where it recognised something, so a chat or a '
       + 'search box elsewhere is left alone.',
-    when: 'Turn it off if you would rather it only learned from what you type.',
+    when: 'Turn it off if you would rather it only remembered what you type.',
   },
   splitPhoneNumbers: {
     title: 'Fill phone numbers split across boxes',
@@ -106,15 +94,27 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
     when: 'Turn it off if a form’s number boxes are read wrongly; the field menu can still '
       + 'set any one of them.',
   },
-  rememberTypedAnswers: {
-    title: 'Remember answers you type',
-    short: 'Count the answers that are not in your profile yet, as suggestions',
-    body: 'Answers you type that none of your details hold — “Software developer”, “1 month” — '
-      + 'are counted on this browser and listed under Profile → Answers you’ve typed, most '
-      + 'used first, so you can save the ones you keep giving. They are never filled until '
-      + 'you do. Only short, one-line answers are kept: nothing typed into a large text box '
-      + 'or a message editor is ever recorded.',
-    when: 'Turn it off if you would rather nothing you type is kept.',
+  preferLatinNames: {
+    title: 'Use your Latin name on English forms',
+    short: 'A box that just says “First name” gets the spelling that matches the form',
+    body: 'If you keep your name in Latin letters as well as in its own script, a box that '
+      + 'just says “First name”, “Last name” or “Full name” gets the Latin spelling when the '
+      + 'question is in Latin letters, and your name as written when it is in another script. '
+      + 'A box that says “in English” or “Latin” always gets the Latin spelling. Without a '
+      + 'Latin name kept, nothing changes.',
+    when: 'Turn it off if English forms should get your name as written.',
+  },
+  skipFilesOnForm: {
+    title: 'Leave a file the page already has',
+    short: 'A CV the page already shows by name is not attached again',
+    body: 'Your CV and cover letter go into an upload at most once per page: once one is in, '
+      + 'no other box on the page gets it, and if you remove it, it is not put back. With this '
+      + 'on, the page itself is asked first — if it already shows your file by name, as a site '
+      + 'does after it takes one (a draft it kept, a page reloaded after the upload, a file you '
+      + 'attached yourself), the file is not attached again. The row in the review says which '
+      + 'file the page showed. The field menu can still attach it to any box.',
+    when: 'Turn it off if a site shows the name of a file it does not really have, and the '
+      + 'upload is left empty.',
   },
   showActivePill: {
     title: 'Show that it is on',
@@ -152,14 +152,6 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
       + 'it is left on.',
     when: 'Turn it off if a paused extension should stay paused, queue or not.',
   },
-  addLinksInOnePress: {
-    title: 'Add links in one press',
-    short: 'Pasted links go straight into the queue, with an Undo beside the button',
-    body: 'Pressing Add to queue adds every new link in the paste at once and says how many '
-      + 'on the line beside the button, with an Undo that takes exactly those links back '
-      + 'out. The line stays until you add more or start typing again.',
-    when: 'Turn it off to have each add shown in a dialog you close instead.',
-  },
   sessionBatchSize: {
     title: 'Tabs at once',
     body: 'How many job tabs a queue session keeps open. Finishing one — skipping it or '
@@ -177,7 +169,7 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
     title: 'Sync this browser',
     short: 'Keep this browser and your others the same — everything listed under “What syncs”',
     body: 'Keeps the whole extension the same in two browsers: your job list, your '
-      + 'profile, your own fields, what it has learned, your CV and cover letter, and '
+      + 'details, your answers and the questions they fill, your CV and cover letter, and '
       + 'your settings — all of it listed under “What syncs”, along with the few things '
       + 'that stay on each browser. Both browsers connect to the same Google account, and '
       + 'the data is kept in a folder there that only this extension can see. Neither side '
@@ -220,8 +212,8 @@ export const SYNC_SCOPE_TEXT: Record<SyncDomain, ScopeLine> = {
   jobs: { title: 'Your job list', detail: 'Every posting, and whether it is new or done.' },
   profile: { title: 'Your details', detail: 'Everything filled in under Profile → Your details.' },
   wordings: { title: 'Other ways sites ask', detail: 'The extra wordings you gave the built-in fields.' },
-  customFields: { title: 'Your own fields', detail: 'Their names, answers, and the questions they answer.' },
-  lessons: { title: 'What it has learned', detail: 'Every question it has learned, and what it fills there.' },
+  customFields: { title: 'Your answers', detail: 'The ones you added and the ones it remembered, with their wordings.' },
+  lessons: { title: 'The questions they fill', detail: 'Which answer each question gets — and the ones left to you.' },
   resume: { title: 'Your CV', detail: 'The file itself.' },
   coverLetter: { title: 'Your cover letter file', detail: 'The file itself.' },
   settings: { title: 'Your settings', detail: 'These, from the Settings tab:' },
@@ -253,18 +245,14 @@ export const DEVICE_ONLY_TEXT: ScopeLine[] = [
     title: 'Your Google OAuth client and the connected account',
     detail: 'Each browser has its own redirect address, and signs in for itself.',
   },
-  {
-    title: 'Answers you’ve typed',
-    detail: 'A count of what you type on this browser — save one to your profile and it syncs as a value.',
-  },
 ];
 
 /* ---------------- Concepts ---------------- */
 
 export type ConceptKey =
-  | 'howItWorks' | 'neverSubmits' | 'learning' | 'fieldMenu' | 'typedAnswers' | 'customFields' | 'dots'
+  | 'howItWorks' | 'neverSubmits' | 'learning' | 'fieldMenu' | 'customFields' | 'dots'
   | 'coverLetter' | 'leftAlone' | 'sessions' | 'queueChip' | 'done'
-  | 'alreadyDone' | 'syncClient' | 'phoneParts';
+  | 'alreadyDone' | 'syncClient' | 'phoneParts' | 'latinNames';
 
 /**
  * One numbered step of a guide the user follows with another site open beside it.
@@ -424,8 +412,8 @@ export const CONCEPT_HELP: Record<ConceptKey, HelpEntry> = {
       + 'has learned, its own knowledge of the common fields, and the wordings you gave '
       + 'your own fields. What it is sure of is filled straight away and outlined green; '
       + 'what it only suspects is outlined yellow and left for you; what it does not know '
-      + 'you answer yourself — and when your answer is one of your details, it learns the '
-      + 'question. When more fields appear — a form opening, the next page of one — the '
+      + 'you answer yourself, and your answer is remembered for the next form that asks. '
+      + 'When more fields appear — a form opening, the next page of one — the '
       + 'same happens to them. Then you read it over and press the site\'s own Submit '
       + 'button. While it is on, a small pill in the corner of every page says so.',
   },
@@ -437,53 +425,46 @@ export const CONCEPT_HELP: Record<ConceptKey, HelpEntry> = {
   },
   learning: {
     title: 'How it learns',
-    short: 'Answer a question with one of your details, and it is filled on every site that asks it.',
-    body: 'There is nothing to teach. When you type one of your own details into a question '
-      + 'it did not know — your email into “Preferred contact”, your city into “Where are '
-      + 'you based?” — it remembers that question, by its wording, and fills it next time on '
-      + 'any site. When you replace something it filled with another of your details, it '
-      + 'learns that one instead; when you replace it with anything else, or empty it, it '
-      + 'stops filling that box. A detail you have saved is never changed from a page — '
-      + 'only one you left empty takes the first answer you type for it, with an Undo on '
-      + 'the pill. It learns as you leave the box, never while you are still typing, and '
-      + 'it never rewrites what you typed. To say what a box is yourself, click into it '
-      + 'and press the chip beside it.',
-    when: 'It only ever links a question to a value you keep in your profile — an answer '
-      + 'like “Yes” fits too many questions to learn from, and a tick box is never learned. '
-      + 'A lesson names exactly one box: where a form asks the same thing twice — your '
-      + 'name, and a referee\'s — it also remembers which part of the form it was in. '
-      + 'Everything learned is under Options → Profile → What it has learned, where any of '
-      + 'it can be forgotten.',
+    short: 'Answer a question once, and the next form that asks it gets the same answer.',
+    body: 'There is nothing to teach. When you answer a question and leave the box, the next '
+      + 'form that asks the same question — on any site — gets what you left in it. If your '
+      + 'answer is one of your details (your email in “Preferred contact”), the question is '
+      + 'linked to that detail; if it is something new (“1 month” for “Notice period”, “Yes” '
+      + 'for “Are you over 18?”), it is kept as an answer of its own, under Profile → Your '
+      + 'answers. The pill says what it remembered, with an Undo for a few seconds. A detail you '
+      + 'have saved is never changed from a page — typing over it gives that question its own '
+      + 'answer, and a detail you left empty takes your first one. An answer it remembered '
+      + 'follows the next one you give (“Updated · Notice period”). Empty a box it filled, and '
+      + 'it stops filling that question. To say what a box is yourself, click into it and press '
+      + 'the chip beside it.',
+    when: 'Long text and tick boxes are never kept — a paragraph written for one employer is '
+      + 'wrong for the next, and one “Yes” would tick every consent box. Nor is anything typed '
+      + 'on a page where it recognised nothing. Undo takes back what it just learned; a '
+      + 'question it had never seen is then left to you. Every answer, and every question it '
+      + 'fills, is under Profile, where any of it can be changed or removed.',
   },
   fieldMenu: {
     title: 'Choosing what fills a box',
     short: 'Click into a box, press the chip beside it, and pick one of your details.',
     body: 'When you click into a box on a form, a chip beside it says what fills it — '
       + '“Phone (local) ▾”, or “Set field ▾” for a question it does not know yet. Press it '
-      + 'for a menu of the details you keep that this box can take, and pick one: the box '
+      + 'for a menu of your details and answers that this box can take, and pick one: the box '
       + 'is filled with it if it is empty, or still holds what the extension put there, and '
       + 'the question is remembered on every site that asks it. “Don’t fill this box” '
       + 'stops it filling that box. Your profile is never changed from the menu.',
     when: 'An upload hidden behind a site\'s own “Upload CV” button cannot be clicked into, '
       + 'so it has no chip. The chip only appears on pages where something was recognised.',
   },
-  typedAnswers: {
-    title: 'Answers you’ve typed',
-    short: 'What you keep typing that is not in your profile yet — save the ones you reuse.',
-    body: 'An answer you type that none of your details hold — a job title, a notice '
-      + 'period — is counted here, most used first, with the questions it answered. It is '
-      + 'never filled anywhere until you save it: Save as puts it into one of your details '
-      + 'or a new field of your own, and from then on it is learned like any other. Only '
-      + 'short, one-line answers are kept, and only on this browser.',
-  },
   customFields: {
-    title: 'Your own fields',
-    short: 'Answers for the questions the built-in fields do not cover.',
-    body: 'Add a field for anything you get asked often — years of experience, notice '
-      + 'period, whether you need sponsorship, a salary expectation. Give it a name and a '
-      + 'value, and list the ways sites word the question under “Answers questions like”. '
-      + 'A question containing any of those words is answered with your value — typed into '
-      + 'a box, chosen in a drop-down, or ticked in a yes/no.',
+    title: 'Your answers',
+    short: 'Answers to the questions your details do not cover — added by you, or remembered.',
+    body: 'Each card is one answer and the questions it fills. The ones it remembered from '
+      + 'your answers on forms are marked so; their value follows the next answer you give. '
+      + 'Add one yourself for anything you get asked often — years of experience, notice '
+      + 'period, whether you need sponsorship — and give it the ways sites word the question '
+      + 'under “Fills questions like”: a question containing any of those words is answered '
+      + 'with it — typed into a box, chosen in a drop-down, or ticked in a yes/no. Remove a '
+      + 'question from a card and that question is left for you again.',
     example: 'Years of experience → 7',
   },
   dots: {
@@ -492,8 +473,8 @@ export const CONCEPT_HELP: Record<ConceptKey, HelpEntry> = {
     body: 'Green: the answer is in the box — filled now, already there, or typed by you. '
       + 'Yellow: the extension has a guess, or knows the question but has nothing in your '
       + 'profile for it — type the answer, or add the value in Options. Grey: a question it '
-      + 'does not recognise yet — answer it yourself, and if the answer is one of your '
-      + 'details it is learned. The same colours outline the fields on the page.',
+      + 'does not recognise yet — answer it yourself, and the answer is remembered for the '
+      + 'next form that asks. The same colours outline the fields on the page.',
   },
   leftAlone: {
     title: 'What is never touched',
@@ -577,6 +558,16 @@ export const CONCEPT_HELP: Record<ConceptKey, HelpEntry> = {
     when: 'A number written as one run of digits is split only for US and Israeli '
       + 'numbers, whose lengths are fixed. Any other is left unsplit, and those boxes '
       + 'are left empty rather than filled with a guess.',
+  },
+  latinNames: {
+    title: 'Your name in Latin letters',
+    short: 'For a name written in another script: the spelling English forms want.',
+    body: 'If your name is written in Hebrew, Cyrillic, Arabic or another script, keep its '
+      + 'Latin spelling here as well — the one on your passport. A box that says “in English” '
+      + 'or “Latin” gets it, and so does a box that just says “First name” when the form asks '
+      + 'in Latin letters. A form that asks in another script gets your name as written.',
+    when: 'If your name is already in Latin letters, leave these empty: everything gets the '
+      + 'name above.',
   },
   coverLetter: {
     title: 'A cover letter as text or as a file',

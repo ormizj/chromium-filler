@@ -32,15 +32,6 @@ describe('settings', () => {
     expect(settings.openCardWhenFilled).toBe(false);
   });
 
-  it('adds pasted links in one press unless told otherwise', async () => {
-    // An install from before the setting existed gets the one-press add, not the
-    // dialog that has to be closed each time.
-    await chrome.storage.local.set({ settings: { keepInBrowser: true } });
-    expect((await getSettings()).addLinksInOnePress).toBe(true);
-    await chrome.storage.local.set({ settings: { addLinksInOnePress: false } });
-    expect((await getSettings()).addLinksInOnePress).toBe(false);
-  });
-
   it('keeps a stored batch size over the default', async () => {
     const current = await getSettings();
     await saveSettings({ ...current, sessionBatchSize: 4 });
@@ -117,6 +108,11 @@ describe('profile', () => {
     expect(p.values).toEqual({ phone: '+1 555 123 4567' });
   });
 
+  it('normalizeProfile keeps what marks a remembered answer', () => {
+    const field = { id: 'c_n', label: 'Notice period', kind: 'text' as const, value: '1 month', keywords: [], learned: true as const, createdAt: 5 };
+    expect(normalizeProfile({ customFields: [field] }).customFields).toEqual([field]);
+  });
+
   it('mutateProfile read-modify-writes', async () => {
     await mutateProfile((p) => ({
       ...p, customFields: [{ id: 'c_a', label: 'A', kind: 'text', value: '1', keywords: [] }],
@@ -157,9 +153,10 @@ describe('job urls', () => {
 });
 
 describe('dropRetiredKeys', () => {
-  it('forgets the captured postings and the retired settings, and nothing else', async () => {
+  it('forgets the captured postings, the typed-answer counts and the retired settings, and nothing else', async () => {
     await chrome.storage.local.set({
       jobDetails: { 'a://1': { url: 'a://1' } },
+      typedAnswers: [{ key: 'countess', value: 'Countess', count: 2 }],
       settings: {
         fillAutomatically: false,
         exportOptions: { format: 'csv' },
@@ -170,12 +167,16 @@ describe('dropRetiredKeys', () => {
         openCardOnQueueTabs: true,
         modalFullscreen: true,
         updateProfileFromEdits: true,
+        addLinksInOnePress: false,
+        fillEmptyDetails: false,
+        rememberTypedAnswers: true,
       },
       profile: { values: { email: 'a@x' } },
     });
     await dropRetiredKeys();
     const raw = await chrome.storage.local.get(null);
     expect(raw.jobDetails).toBeUndefined();
+    expect(raw.typedAnswers).toBeUndefined();
     expect(raw.settings).toEqual({ fillAutomatically: false });
     expect(raw.profile).toEqual({ values: { email: 'a@x' } });
   });

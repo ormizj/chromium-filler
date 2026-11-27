@@ -161,8 +161,17 @@ describe('FillerModal — each row tells the truth about its input', () => {
       question: 'Preferred contact', learned: true, answered: true, filled: false, source: 'lesson',
     })])))[0];
     expect(r.tag).toBe(ACTION_LABELS.learned);
-    expect(r.detail).toBe('Email · learned from your answer');
+    expect(r.detail).toBe('Email · remembered from your answer');
     expect(r.dot).toContain('high');
+  });
+
+  it('an answer remembered under its own question does not name it twice', () => {
+    const r = rows(render(data([match({
+      question: 'Notice period *', field: 'c_n', fieldLabel: 'Notice period', valueToFill: '1 month',
+      learned: true, answered: true, filled: false, source: 'lesson',
+    })])))[0];
+    expect(r.tag).toBe('Remembered');
+    expect(r.detail).toBe('Remembered from your answer');
   });
 
   it('a first answer saved to an empty detail says the profile took it', () => {
@@ -170,8 +179,8 @@ describe('FillerModal — each row tells the truth about its input', () => {
       question: 'Given name', field: 'firstName', fieldLabel: 'First name', valueToFill: 'John',
       answered: true, saved: true, filled: false,
     })])))[0];
-    expect(r.tag).toBe(ACTION_LABELS.saved);
-    expect(r.detail).toBe('First name · saved to your profile');
+    expect(r.tag).toBe(ACTION_LABELS.learned);
+    expect(r.detail).toBe('First name · saved to your details');
     expect(r.dot).toContain('high');
   });
 
@@ -190,6 +199,23 @@ describe('FillerModal — each row tells the truth about its input', () => {
       filled: false, attachedOnce: true,
     })])))[0];
     expect(same.detail).toBe('Already attached once on this page');
+  });
+
+  it('an upload left empty because the page already showed the document says that instead', () => {
+    const named = rows(render(data([match({
+      question: 'Résumé', kind: 'file', field: 'resume', fieldLabel: 'CV', valueToFill: 'cv.pdf',
+      filled: false, attachedOnce: true, shownOnForm: true,
+    })])))[0];
+    expect(named.detail).toBe('CV · cv.pdf is already on this page');
+    expect(named.dot).toContain('high');
+  });
+
+  it('…and leaves the name of the field off when the question already says it', () => {
+    const same = rows(render(data([match({
+      question: 'CV', kind: 'file', field: 'resume', fieldLabel: 'CV', valueToFill: 'cv.pdf',
+      filled: false, attachedOnce: true, shownOnForm: true,
+    })])))[0];
+    expect(same.detail).toBe('cv.pdf is already on this page');
   });
 
   it('a set-aside question stays in place and needs nothing', () => {
@@ -340,21 +366,32 @@ describe('FillerModal — the pill', () => {
     expect(pill.getAttribute('aria-label')).toBe(PILL_ARIA);
   });
 
-  it('names a field just learned, for a moment', () => {
+  it('names what it just learned, for a moment', () => {
     modal = new FillerModal(callbacks());
-    modal.render(data([match()], { flash: { learned: 'Email' } }));
+    modal.render(data([match()], { flash: { learn: { verb: 'remembered', label: 'Email' } } }));
     modal.minimize();
     const text = shadow().querySelector('.cf-pill-text')!;
-    expect(text.textContent).toBe('Learned · Email');
+    expect(text.textContent).toBe('Remembered · Email');
     expect(text.getAttribute('aria-live')).toBe('polite');
   });
 
-  it('names a detail just saved, with an Undo beside the pill, not inside it', () => {
+  it('every kind of learning gets an Undo beside the pill, not inside it', () => {
+    for (const verb of ['remembered', 'updated', 'wontFill'] as const) {
+      modal?.destroy();
+      modal = new FillerModal(callbacks());
+      modal.render(data([match()], { flash: { learn: { verb, label: 'Notice period' }, undo: true } }));
+      modal.minimize();
+      expect(shadow().querySelector('.cf-undo'), verb).not.toBeNull();
+    }
+  });
+
+  it('names an answer just remembered, with an Undo beside the pill', () => {
     const onUndo = vi.fn();
+    modal?.destroy();
     modal = new FillerModal(callbacks({ onUndo }));
-    modal.render(data([match()], { flash: { saved: 'First name', undo: true } }));
+    modal.render(data([match()], { flash: { learn: { verb: 'remembered', label: 'First name' }, undo: true } }));
     modal.minimize();
-    expect(shadow().querySelector('.cf-pill-text')!.textContent).toBe('Saved · First name');
+    expect(shadow().querySelector('.cf-pill-text')!.textContent).toBe('Remembered · First name');
     const undo = shadow().querySelector<HTMLButtonElement>('.cf-undo')!;
     expect(undo.textContent).toBe(ACTION_LABELS.undo);
     expect(undo.closest('button.cf-pill-main, button.cf-pill')).toBeNull();
@@ -364,9 +401,9 @@ describe('FillerModal — the pill', () => {
 
   it('offers the same Undo in the open card', () => {
     const onUndo = vi.fn();
-    const root = render(data([match()], { flash: { saved: 'First name', undo: true } }), callbacks({ onUndo }));
+    const root = render(data([match()], { flash: { learn: { verb: 'updated', label: 'Notice period' }, undo: true } }), callbacks({ onUndo }));
     const note = root.querySelector('.cf-saved-note')!;
-    expect(note.textContent).toContain('Saved · First name');
+    expect(note.textContent).toContain('Updated · Notice period');
     note.querySelector<HTMLButtonElement>('.cf-undo')!.click();
     expect(onUndo).toHaveBeenCalledOnce();
   });

@@ -80,7 +80,7 @@
         </section>
 
         <!-- Between the session and the list it feeds: paste, one press, and the
-             links are queued — the dialog below says how many, with an Undo. -->
+             links are queued — the line beside the button says how many, with an Undo. -->
         <section id="import-section">
           <h2>Add to the queue</h2>
           <p class="hint">Paste a messy blob of text — every link in it is picked out, tidied and added once.</p>
@@ -88,9 +88,10 @@
           <div class="row">
             <button id="add-urls">Add to queue</button>
             <span id="extract-status" class="status" role="status" aria-live="polite"></span>
-            <!-- What one press added, with the way back. Not the status line, which
-                 clears itself: an Undo must not time out from under the user. It
-                 stays until the next add, or until the box is typed in again. -->
+            <!-- What one press added, with the way back. Not the status line: this
+                 one stays for ADD_RESULT_MS (options.ts), longer than a status, and
+                 holds while the pointer or focus is on it, so the Undo cannot go from
+                 under the user. The next add, or typing in the box, takes it down. -->
             <span id="add-result" class="add-result" hidden>
               <span id="add-result-text" role="status" aria-live="polite"></span>
               <button id="add-undo-inline" class="btn-ghost">Undo</button>
@@ -118,17 +119,6 @@
           </div>
         </section>
 
-        <!-- What one press of "Add to queue" did, with the way back — only with
-             "Add links in one press" off; on, the line beside the button says it.
-             Modal, so the Undo cannot time out from under the user. -->
-        <dialog id="add-dialog" class="dialog" aria-labelledby="add-dialog-title">
-          <h2 id="add-dialog-title"></h2>
-          <p id="add-dialog-detail" class="hint"></p>
-          <div class="dialog-actions">
-            <button id="add-undo">Undo</button>
-            <button id="add-done" class="primary" autofocus>Done</button>
-          </div>
-        </dialog>
       </div>
 
       <!-- ---------------- Profile ---------------- -->
@@ -136,9 +126,14 @@
         <section id="profile-section">
           <h2>Your details</h2>
           <p class="hint">What the extension fills in for you. Leave a field blank to skip it.</p>
-          <!-- One form, one Save: the numbers sit under their own heading so the
-               parts they split into have room, but they are details like the rest. -->
+          <!-- One form, one Save: the names and the numbers sit under headings of
+               their own — the names come in two scripts, the numbers split into parts —
+               but they are details like the rest. -->
           <div id="profile-form">
+            <h3 id="name-heading">Name</h3>
+            <p id="name-hint" class="hint"></p>
+            <div id="name-fields" class="grid"></div>
+            <h3 id="contact-heading">Contact and address</h3>
             <div id="profile-fields" class="grid"></div>
             <h3 id="phone-heading">Phone number</h3>
             <div id="phone-fields" class="grid"></div>
@@ -148,25 +143,33 @@
             <button id="save-profile" class="primary">Save profile</button>
           </div>
           <p id="profile-status" class="status" role="status" aria-live="polite"></p>
-          <!-- Behind a disclosure: the built-ins already know the common wordings,
-               and eighteen chip editors in the open would bury the form above. -->
-          <details id="wordings" class="reference">
-            <summary><span>Other ways sites ask for these</span></summary>
-            <p class="hint">Add a wording a site uses for one of your details, and that question is filled with it from then on.</p>
-            <div id="wordings-body" class="wordings"></div>
+          <!-- The questions your details fill beyond the ones the extension already
+               knows: the wordings you gave them, and the questions it remembered from
+               your answers. Only the details that have any — two dozen empty editors
+               would bury the form above — and one row to add a wording to any detail. -->
+          <div id="also-asked" class="also-asked">
+            <h3 id="also-heading">Also asked as</h3>
+            <p class="hint">Other questions your details fill — the ones it remembered from your answers, and wordings you add. Remove one and that question is left for you again.</p>
+            <div id="also-list" class="custom-list"></div>
+            <div class="row add-wording">
+              <select id="wording-field" aria-label="Which detail the wording is for"></select>
+              <input type="text" id="wording-text" placeholder="Add a wording, e.g. Christian name" aria-label="The wording a site uses" />
+              <button id="wording-add" type="button">Add</button>
+            </div>
             <p id="wordings-status" class="status" role="status" aria-live="polite"></p>
-          </details>
+          </div>
         </section>
 
-        <!-- The questions the built-in fields do not cover. Each is a card: its
-             name, its answer, and the ways sites word the question. -->
+        <!-- The questions the built-in fields do not cover — added here, or
+             remembered from the user's answers on forms. Each is a card: its name, its
+             answer, and the questions it fills. Newest first. -->
         <section id="custom-section">
-          <h2 id="custom-heading">Your own fields</h2>
-          <p class="hint">For the questions you get asked a lot — years of experience, notice period, sponsorship. These save as you change them.</p>
+          <h2 id="custom-heading">Your answers</h2>
+          <p class="hint">Answers to the questions your details do not cover — the ones it remembered from your answers on forms, and any you add. These save as you change them.</p>
           <div id="custom-fields" class="custom-list"></div>
-          <p id="custom-empty" class="hint empty-note">No fields of your own yet. Add one here, or save one from Answers you’ve typed below.</p>
+          <p id="custom-empty" class="hint empty-note">No answers yet. Answer a question on a form and it is remembered here — or add one yourself.</p>
           <div class="row">
-            <button id="custom-add" class="btn">+ Add a field</button>
+            <button id="custom-add" class="btn">+ Add an answer</button>
             <span id="custom-status" class="status" role="status" aria-live="polite"></span>
           </div>
         </section>
@@ -183,7 +186,15 @@
             <input type="file" id="cv-input" />
             <button id="clear-cv" class="btn-danger">Remove</button>
           </div>
-          <p id="cv-current" class="doc-current" role="status" aria-live="polite"></p>
+          <!-- Preview · Download sit beside what is held, outside the live region;
+               `aria-describedby` says which document each acts on. -->
+          <div class="doc-held">
+            <p id="cv-current" class="doc-current" role="status" aria-live="polite"></p>
+            <span class="doc-actions" id="cv-actions" hidden>
+              <button type="button" id="preview-cv" class="btn-ghost" aria-describedby="cv-current">Preview</button>
+              <button type="button" id="download-cv" class="btn-ghost" aria-describedby="cv-current">Download</button>
+            </span>
+          </div>
         </section>
 
         <!-- Its own section, not a cell in the profile grid: a site takes the
@@ -212,29 +223,25 @@
               <input type="file" id="cover-input" aria-labelledby="cover-file-label" />
               <button id="clear-cover" class="btn-danger">Remove</button>
             </div>
-            <p id="cover-current" class="doc-current" role="status" aria-live="polite"></p>
+            <!-- Preview · Download sit beside what is held, outside the live region;
+                 `aria-describedby` says which document each acts on. -->
+            <div class="doc-held">
+              <p id="cover-current" class="doc-current" role="status" aria-live="polite"></p>
+              <span class="doc-actions" id="cover-actions" hidden>
+                <button type="button" id="preview-cover" class="btn-ghost" aria-describedby="cover-current">Preview</button>
+                <button type="button" id="download-cover" class="btn-ghost" aria-describedby="cover-current">Download</button>
+              </span>
+            </div>
           </div>
         </section>
 
-        <!-- Everything the extension learned from what the user typed, under the
-             field it answers. Near the end of the tab: it is a record to check and
-             correct, not a form to fill in. -->
-        <section id="learned-section">
-          <h2 id="learned-heading">What it has learned</h2>
-          <p class="hint">Every question it has learned from your answers, by the field it fills. Forget one and that question is left for you again.</p>
-          <div id="learned-list" class="learned"></div>
-          <p id="learned-empty" class="hint empty-note">Nothing learned yet. Type one of your details into a question it did not know, and it remembers the question.</p>
-        </section>
-
-        <!-- Answers the user typed that no field holds — counted, never filled.
-             Last: they wait for the user, and saving one is the only way any of
-             them is ever used. -->
-        <section id="typed-section">
-          <h2 id="typed-heading">Answers you’ve typed</h2>
-          <p class="hint">What you keep typing that is not in your profile yet, most used first. None of it is filled until you save it.</p>
-          <div id="typed-list" class="learned"></div>
-          <p id="typed-empty" class="hint empty-note">Nothing yet. Short answers you type into questions — a job title, a notice period — are counted here, on this browser only.</p>
-          <p id="typed-status" class="status" role="status" aria-live="polite"></p>
+        <!-- The questions it was told to leave alone: a box the user emptied, or a
+             learning they undid. Last: a record to check, not a form to fill in. -->
+        <section id="wontfill-section">
+          <h2 id="wontfill-heading">Won’t fill</h2>
+          <p class="hint">Questions it leaves to you — a box you emptied after it filled it, or something you undid. Fill again and it answers that question as before.</p>
+          <div id="wontfill-list" class="learned"></div>
+          <p id="wontfill-empty" class="hint empty-note">Nothing set aside.</p>
         </section>
       </div>
 
@@ -253,12 +260,8 @@
               <label class="switch"><input type="checkbox" id="fill-auto" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
             </div>
             <div class="setrow">
-              <div class="setrow-text"><h5>Learn from what you type</h5></div>
+              <div class="setrow-text"><h5>Remember what you answer</h5></div>
               <label class="switch"><input type="checkbox" id="learn-typing" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
-            </div>
-            <div class="setrow">
-              <div class="setrow-text"><h5>Save your first answer to an empty detail</h5></div>
-              <label class="switch"><input type="checkbox" id="fill-empty-details" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
             </div>
             <div class="setrow">
               <div class="setrow-text"><h5>Offer a field menu in the box you are in</h5></div>
@@ -269,8 +272,12 @@
               <label class="switch"><input type="checkbox" id="split-phones" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
             </div>
             <div class="setrow">
-              <div class="setrow-text"><h5>Remember answers you type</h5></div>
-              <label class="switch"><input type="checkbox" id="remember-typed" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
+              <div class="setrow-text"><h5>Use your Latin name on English forms</h5></div>
+              <label class="switch"><input type="checkbox" id="prefer-latin-names" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
+            </div>
+            <div class="setrow">
+              <div class="setrow-text"><h5>Leave a file the page already has</h5></div>
+              <label class="switch"><input type="checkbox" id="skip-files-on-form" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
             </div>
             <div class="setrow">
               <div class="setrow-text"><h5>Show that it is on</h5></div>
@@ -292,10 +299,6 @@
             <div class="setrow">
               <div class="setrow-text"><h5>Turn on for the queue</h5></div>
               <label class="switch"><input type="checkbox" id="queue-turns-on" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
-            </div>
-            <div class="setrow">
-              <div class="setrow-text"><h5>Add links in one press</h5></div>
-              <label class="switch"><input type="checkbox" id="add-one-press" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
             </div>
           </div>
 

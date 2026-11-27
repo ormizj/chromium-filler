@@ -1,7 +1,7 @@
 /**
  * Options page: the job queue (session control + URL database), the profile —
- * your details, your own fields, the CV and cover letter, what the extension has
- * learned and the answers you've typed — behavior settings, Sync, and Help.
+ * your details and the other questions they fill, your answers, the CV and cover
+ * letter, and the questions it leaves to you — behavior settings, Sync, and Help.
  *
  * The five areas are tabs rather than one long scroll — the queue is the only
  * part used daily, and on a phone it used to sit behind everything else.
@@ -13,7 +13,7 @@
 
 import type {
   CustomField, CustomFieldKind, DocKind, FieldId, FieldKey, JobUrlEntry, JobUrlStatus, Lesson, ModalLayout,
-  Profile, Settings, TextFieldKey, TypedAnswer,
+  Profile, Settings, TextFieldKey,
 } from '../shared/types';
 import type { SessionState, SyncState } from '../shared/messages';
 import {
@@ -26,10 +26,8 @@ import {
 // about the thing being configured.
 import { FillerModal, type ModalCallbacks, type ModalData } from '../content/modal/modal';
 import { FIELD_ORDER, FIELD_LABELS, LONG_TEXT_FIELDS } from '../shared/fieldKeys';
-import { fieldChoices, fieldLabel, fieldValue, isCustomId, isDerivedField, newCustomField } from '../shared/profileFields';
-import { dismissAnswer, sortedAnswers } from '../shared/typedAnswers';
+import { fieldChoices, fieldLabel, fieldValue, isDerivedField, newCustomField } from '../shared/profileFields';
 import { dropField, forget, lessonsFor, targetField } from '../shared/lessons';
-import { isFragile } from '../shared/inputSignature';
 import { extractUrls } from '../shared/urlImport';
 import {
   ALL_JOB_STATUSES, addUrls, applyStatus, deleteUrl, jobUrlStats, lastAddedAt, visibleUrls,
@@ -37,7 +35,7 @@ import {
 import { MSG } from '../shared/messages';
 import {
   getProfile, saveProfile, mutateProfile, getSettings, saveSettings,
-  getLessons, mutateLessons, getTypedAnswers, mutateTypedAnswers,
+  getLessons, mutateLessons,
   getJobUrls, mutateJobUrls,
 } from '../shared/storage';
 import { JOB_STATUS_LABELS, addedText, phoneSplitLines } from '../shared/labels';
@@ -49,6 +47,7 @@ import {
 } from '../shared/syncSnapshot';
 import { SYNCED_SETTINGS, SYNC_DOMAINS } from '../shared/syncUnits';
 import { getCv, getDoc, setDoc, clearDoc } from '../shared/cvStore';
+import { previewType } from '../shared/docPreview';
 import { readSyncClient } from '../shared/syncConfig';
 import {
   CONCEPT_HELP, DEVICE_ONLY_TEXT, LOCAL_SCOPE_TEXT, SETTINGS_HELP, SYNC_SCOPE_TEXT, SYNC_SETUP_STEPS,
@@ -242,12 +241,24 @@ function bindSavebar(form: HTMLElement, savebar: HTMLElement, save: () => Promis
 /** The two numbers a form asks for, under their own heading in Your details. */
 const PHONE_FIELDS: ReadonlySet<FieldKey> = new Set(['phone', 'phoneLocal']);
 
+/**
+ * The names, under their own heading, in the order they are typed: the name as
+ * written, then its Latin spelling — two rows of three on a wide screen.
+ */
+const NAME_FIELDS: readonly FieldKey[] = [
+  'firstName', 'lastName', 'fullName', 'firstNameLatin', 'lastNameLatin', 'fullNameLatin',
+];
+
 async function initProfile(): Promise<void> {
   const form = $('profile-form');
   const container = $('profile-fields');
   const phoneGrid = $('phone-fields');
+  const nameGrid = $('name-fields');
   const savebar = $('profile-savebar');
   const profile = await getProfile();
+  const nameHint = $('name-hint');
+  nameHint.textContent = CONCEPT_HELP.latinNames.short ?? '';
+  attachHelp(nameHint, CONCEPT_HELP.latinNames);
 
   // `FIELD_ORDER`, so the form you type into is in the same order as the report
   // you read afterwards. The two documents are excluded — each has its own
@@ -255,7 +266,9 @@ async function initProfile(): Promise<void> {
   // The parts of a phone number are not kept — they are read off the two numbers,
   // and shown under them as they split (`phoneSplitBlock`). The two numbers have a
   // heading of their own, but share the form's one Save.
-  for (const field of FIELD_ORDER) {
+  // The names first, under their own heading; then everything else in report order.
+  const fields = [...NAME_FIELDS, ...FIELD_ORDER.filter((f) => !NAME_FIELDS.includes(f))];
+  for (const field of fields) {
     if (field === 'resume' || field === 'coverLetter' || isDerivedField(field)) continue;
     const key = field as TextFieldKey;
     const label = document.createElement('label');
@@ -268,7 +281,7 @@ async function initProfile(): Promise<void> {
     input.dataset.field = key;
     input.value = profile.values[key] ?? '';
     label.appendChild(input);
-    (PHONE_FIELDS.has(field) ? phoneGrid : container).appendChild(label);
+    (NAME_FIELDS.includes(field) ? nameGrid : PHONE_FIELDS.has(field) ? phoneGrid : container).appendChild(label);
     if (field === 'phoneLocal') phoneGrid.appendChild(phoneSplitBlock(phoneGrid));
   }
 
@@ -322,18 +335,52 @@ function phoneSplitBlock(form: HTMLElement): HTMLElement {
 
 /* ---------------- Wordings ---------------- */
 
+/** A chip the editor shows but does not own: a question learned from an answer. */
+interface FixedChip {
+  text: string;
+  /** What ties it to more than its wording — "in “reference 1”", "on site.com only". */
+  note?: string;
+  aria: string;
+  onRemove(): void;
+}
+
 /**
  * A list of wordings as chips, with a box to add one. Enter or a comma adds what
  * is typed; × on a chip removes it. `onChange` gets the whole new list — the
- * caller decides where it is stored.
+ * caller decides where it is stored. `fixed` chips come first — the questions a
+ * field fills because an answer taught it, quoted, each with its own ×.
  */
-function chipEditor(values: string[], placeholder: string, label: string, onChange: (next: string[]) => void): HTMLElement {
+function chipEditor(
+  values: string[], placeholder: string, label: string, onChange: (next: string[]) => void, fixed: FixedChip[] = [],
+): HTMLElement {
   const wrap = document.createElement('div');
   wrap.className = 'chipedit';
   let list = [...values];
 
+  const fixedChip = (f: FixedChip): HTMLElement => {
+    const chip = document.createElement('span');
+    chip.className = 'chip chipedit-chip chip-learned';
+    const text = document.createElement('span');
+    text.textContent = `“${f.text}”`;
+    chip.append(text);
+    if (f.note) {
+      const note = document.createElement('small');
+      note.className = 'chip-note';
+      note.textContent = f.note;
+      chip.append(note);
+    }
+    const x = document.createElement('button');
+    x.type = 'button';
+    x.className = 'chipedit-x';
+    x.textContent = '×';
+    x.setAttribute('aria-label', f.aria);
+    x.addEventListener('click', () => f.onRemove());
+    chip.append(x);
+    return chip;
+  };
+
   const draw = () => {
-    wrap.replaceChildren(...list.map((v, i) => {
+    wrap.replaceChildren(...fixed.map(fixedChip), ...list.map((v, i) => {
       const chip = document.createElement('span');
       chip.className = 'chip chipedit-chip';
       const text = document.createElement('span');
@@ -383,29 +430,103 @@ function chipEditor(values: string[], placeholder: string, label: string, onChan
   return wrap;
 }
 
-/**
- * Extra wordings for the built-in fields, behind a disclosure: the built-ins
- * already know the common phrasings, and eighteen chip editors in the open would
- * bury the form. This is for the board that asks for "Christian name".
- */
-async function initWordings(): Promise<void> {
-  const body = $('wordings-body');
-  const profile = await getProfile();
-  body.replaceChildren(...FIELD_ORDER.map((field) => {
-    const row = document.createElement('div');
-    row.className = 'wording-row';
-    const name = document.createElement('span');
-    name.className = 'wording-name';
-    name.textContent = FIELD_LABELS[field];
-    row.append(name, chipEditor(profile.keywords?.[field] ?? [], 'Add a wording…', `Other wordings for ${FIELD_LABELS[field]}`, (next) => {
-      void mutateProfile((p) => ({ ...p, keywords: { ...p.keywords, [field]: next } }))
-        .then(() => setStatus($('wordings-status'), 'Saved', 'ok'));
-    }));
-    return row;
+/* ---------------- The questions a field fills ---------------- */
+
+/** What ties a learned question to more than its wording, said beside it — never as a tooltip. */
+function lessonNote(lesson: Lesson): string | undefined {
+  const sig = lesson.signature;
+  if (sig.host) return `on ${sig.host} only`;
+  if (sig.index !== undefined) return 'by position';
+  if (sig.section) return `in “${sig.section}”`;
+  return undefined;
+}
+
+/** The questions an answer taught this field, as chips with a × that forgets each one. */
+function learnedChips(lessons: Lesson[], field: FieldId): FixedChip[] {
+  return lessonsFor(lessons, field).map((lesson) => ({
+    text: lesson.label,
+    note: lessonNote(lesson),
+    aria: `Stop filling “${lesson.label}” with this`,
+    onRemove: () => void forgetLesson(lesson.id),
   }));
 }
 
-/* ---------------- Your own fields ---------------- */
+async function forgetLesson(id: string): Promise<void> {
+  await mutateLessons((l) => forget(l, id));
+  await renderAnswers();
+}
+
+/** Everything on the tab that lists what fills which question, drawn again. */
+async function renderAnswers(): Promise<void> {
+  await Promise.all([renderAlsoAsked(), renderCustomFields(), renderWontFill()]);
+}
+
+/* ---------------- Also asked as ---------------- */
+
+/**
+ * The other questions the built-in details fill: the wordings the user gave them,
+ * and the questions remembered from their answers ("Preferred contact" → Email).
+ * Only the details that have any — two dozen empty editors would bury the form —
+ * and one row to add a wording to any detail, for the board that asks for
+ * "Christian name".
+ */
+async function renderAlsoAsked(): Promise<void> {
+  const [profile, lessons] = await Promise.all([getProfile(), getLessons()]);
+  const shown = fieldChoices(profile)
+    .filter((c) => c.group === 'builtIn')
+    .filter((c) => (profile.keywords?.[c.id as FieldKey]?.length ?? 0) > 0 || lessonsFor(lessons, c.id).length > 0);
+  $('also-list').replaceChildren(...shown.map((c) => alsoCard(profile, lessons, c.id as FieldKey)));
+}
+
+function alsoCard(profile: Profile, lessons: Lesson[], field: FieldKey): HTMLElement {
+  const card = document.createElement('div');
+  card.className = 'custom-card also-card';
+  card.dataset.field = field;
+  const head = document.createElement('div');
+  head.className = 'also-head';
+  const name = document.createElement('b');
+  name.textContent = fieldLabel(profile, field);
+  const value = document.createElement('span');
+  value.className = 'also-value';
+  value.textContent = fieldValue(profile, field) ?? '';
+  head.append(name, value);
+  const label = fieldLabel(profile, field);
+  card.append(head, chipEditor(profile.keywords?.[field] ?? [], 'Add a wording…', `Other wordings for ${label}`, (next) => {
+    void mutateProfile((p) => ({ ...p, keywords: { ...p.keywords, [field]: next } }))
+      .then(() => setStatus($('wordings-status'), 'Saved', 'ok'));
+  }, learnedChips(lessons, field)));
+  return card;
+}
+
+function initAlsoAsked(): Promise<void> {
+  const select = $<HTMLSelectElement>('wording-field');
+  const text = $<HTMLInputElement>('wording-text');
+  const choose = new Option('Which detail?', '');
+  choose.disabled = true;
+  choose.selected = true;
+  select.replaceChildren(choose, ...FIELD_ORDER.filter((f) => !isDerivedField(f)).map((f) => new Option(FIELD_LABELS[f], f)));
+  const add = async () => {
+    const field = select.value as FieldKey;
+    const words = text.value.split(',').map((w) => w.trim()).filter(Boolean);
+    if (!field || !words.length) return;
+    await mutateProfile((p) => {
+      const have = p.keywords?.[field] ?? [];
+      const fresh = words.filter((w) => !have.some((x) => x.toLowerCase() === w.toLowerCase()));
+      return fresh.length ? { ...p, keywords: { ...p.keywords, [field]: [...have, ...fresh] } } : p;
+    });
+    text.value = '';
+    select.value = '';
+    setStatus($('wordings-status'), `Saved — “${words.join('”, “')}” fills ${FIELD_LABELS[field]}`, 'ok');
+    await renderAlsoAsked();
+  };
+  $('wording-add').addEventListener('click', () => void add());
+  text.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); void add(); }
+  });
+  return renderAlsoAsked();
+}
+
+/* ---------------- Your answers ---------------- */
 
 const KIND_LABELS: Record<CustomFieldKind, string> = {
   text: 'Short answer',
@@ -427,6 +548,7 @@ function answerControl(field: CustomField): HTMLElement {
   if (field.kind === 'yesNo') {
     const select = document.createElement('select');
     select.className = 'custom-value';
+    select.setAttribute('aria-label', `Answer for ${field.label}`);
     for (const v of ['', 'Yes', 'No']) select.append(new Option(v || 'Choose…', v));
     select.value = field.value;
     select.addEventListener('change', () => void patchCustomField(field.id, { value: select.value }));
@@ -437,13 +559,14 @@ function answerControl(field: CustomField): HTMLElement {
   if (box instanceof HTMLTextAreaElement) box.rows = 3;
   box.value = field.value;
   box.placeholder = 'Your answer';
+  box.setAttribute('aria-label', `Answer for ${field.label}`);
   box.addEventListener('change', () => void patchCustomField(field.id, { value: box.value.trim() }));
   return box;
 }
 
 function customCard(field: CustomField, lessons: Lesson[]): HTMLElement {
   const card = document.createElement('div');
-  card.className = 'custom-card';
+  card.className = `custom-card${field.learned ? ' is-learned' : ''}`;
   card.dataset.field = field.id;
 
   const head = document.createElement('div');
@@ -451,8 +574,8 @@ function customCard(field: CustomField, lessons: Lesson[]): HTMLElement {
   const name = document.createElement('input');
   name.className = 'custom-name';
   name.value = field.label;
-  name.placeholder = 'Field name, e.g. Years of experience';
-  name.setAttribute('aria-label', 'Field name');
+  name.placeholder = 'Name, e.g. Years of experience';
+  name.setAttribute('aria-label', 'Name');
   name.addEventListener('change', () => {
     const label = name.value.trim();
     if (label) void patchCustomField(field.id, { label });
@@ -469,8 +592,8 @@ function customCard(field: CustomField, lessons: Lesson[]): HTMLElement {
     await renderCustomFields();
   });
 
-  // Remove asks first when lessons point at the field: they would be deleted with
-  // it, and a lesson is something the user taught, not something to lose by a
+  // Remove asks first when questions point at the answer: they would be forgotten
+  // with it, and each is something an answer taught, not something to lose by a
   // stray press. The confirm is the button itself, worded with the count.
   const used = lessonsFor(lessons, field.id).length;
   const remove = document.createElement('button');
@@ -480,13 +603,12 @@ function customCard(field: CustomField, lessons: Lesson[]): HTMLElement {
   remove.addEventListener('click', async () => {
     if (used && !armed) {
       armed = true;
-      remove.textContent = `Remove, and ${used} lesson${used === 1 ? '' : 's'}?`;
+      remove.textContent = `Remove, and the ${used === 1 ? 'question' : `${used} questions`} it fills?`;
       return;
     }
     await mutateProfile((p) => ({ ...p, customFields: (p.customFields ?? []).filter((f) => f.id !== field.id) }));
     await mutateLessons((l) => dropField(l, field.id));
-    await renderCustomFields();
-    await renderLearned();
+    await renderAnswers();
   });
   remove.addEventListener('blur', () => {
     if (!armed) return;
@@ -506,25 +628,33 @@ function customCard(field: CustomField, lessons: Lesson[]): HTMLElement {
   words.className = 'custom-line';
   const wordsCap = document.createElement('span');
   wordsCap.className = 'custom-cap';
-  wordsCap.textContent = 'Answers questions like';
-  words.append(wordsCap, chipEditor(field.keywords, 'Add a wording…', `Questions ${field.label} answers`, (next) => {
+  wordsCap.textContent = 'Fills questions like';
+  words.append(wordsCap, chipEditor(field.keywords, 'Add a wording…', `Questions ${field.label} fills`, (next) => {
     void patchCustomField(field.id, { keywords: next });
-  }));
+  }, learnedChips(lessons, field.id)));
 
   card.append(head, answer, words);
-  if (used) {
+  if (field.learned) {
     const meta = document.createElement('small');
     meta.className = 'custom-meta';
-    meta.textContent = `Also answers ${used} question${used === 1 ? '' : 's'} it learned — listed under What it has learned.`;
+    meta.textContent = 'Remembered from your answers — it changes when you give a different one.';
     card.append(meta);
   }
   return card;
 }
 
+/** Newest first: what it just remembered is what someone comes here to check. */
+function newestFirst(fields: CustomField[]): CustomField[] {
+  return fields
+    .map((f, i) => ({ f, i }))
+    .sort((a, b) => (b.f.createdAt ?? 0) - (a.f.createdAt ?? 0) || a.i - b.i)
+    .map(({ f }) => f);
+}
+
 async function renderCustomFields(): Promise<void> {
   const [profile, lessons] = await Promise.all([getProfile(), getLessons()]);
   const list = $('custom-fields');
-  const fields = profile.customFields ?? [];
+  const fields = newestFirst(profile.customFields ?? []);
   list.replaceChildren(...fields.map((f) => customCard(f, lessons)));
   $('custom-empty').hidden = fields.length > 0;
 }
@@ -533,7 +663,7 @@ function initCustomFields(): Promise<void> {
   attachHelp($('custom-heading'), CONCEPT_HELP.customFields);
   $('custom-add').addEventListener('click', async () => {
     const field = newCustomField('', 'text');
-    field.label = 'New field';
+    field.label = 'New answer';
     await mutateProfile((p) => ({ ...p, customFields: [...(p.customFields ?? []), field] }));
     await renderCustomFields();
     const name = document.querySelector<HTMLInputElement>(`.custom-card[data-field="${field.id}"] .custom-name`);
@@ -543,222 +673,103 @@ function initCustomFields(): Promise<void> {
   return renderCustomFields();
 }
 
-/* ---------------- What it has learned ---------------- */
+/* ---------------- Won't fill ---------------- */
 
 /**
- * Every lesson, under the field it answers — so the question "why did it put my
- * phone number there?" has a place to be answered, and undone. Grouped rather than
- * listed by date, because a wrong lesson is found by the field it went wrong on.
+ * The questions set aside — a box the user emptied after it was filled, or a
+ * learning they undid — newest first, each with the one way back: Fill again.
  */
-async function renderLearned(): Promise<void> {
-  const [profile, lessons] = await Promise.all([getProfile(), getLessons()]);
-  const box = $('learned-list');
-  $('learned-empty').hidden = lessons.length > 0;
-
-  const groups = new Map<string, Lesson[]>();
-  for (const l of lessons) {
-    const key = targetField(l) ?? '__ignore';
-    groups.set(key, [...(groups.get(key) ?? []), l]);
-  }
-  const order = [...groups.keys()].sort((a, b) => {
-    if (a === '__ignore') return 1;
-    if (b === '__ignore') return -1;
-    return fieldLabel(profile, a).localeCompare(fieldLabel(profile, b));
-  });
-
-  box.replaceChildren(...order.map((key) => {
-    const group = document.createElement('div');
-    group.className = 'learned-group';
-    const head = document.createElement('h4');
-    head.className = 'learned-head';
-    head.textContent = key === '__ignore' ? 'Ignored questions' : fieldLabel(profile, key);
-    group.append(head);
-    for (const lesson of groups.get(key)!) {
-      const row = document.createElement('div');
-      row.className = 'learned-row';
-      const text = document.createElement('div');
-      text.className = 'learned-text';
-      const q = document.createElement('span');
-      q.className = 'learned-q';
-      q.textContent = `“${lesson.label}”`;
-      const meta = document.createElement('small');
-      const bits = [
-        lesson.taughtOn ? `learned on ${lesson.taughtOn}` : undefined,
-        lesson.hits ? `used ${lesson.hits} time${lesson.hits === 1 ? '' : 's'}` : 'not used yet',
-        lesson.signature.section ? `in “${lesson.signature.section}”` : undefined,
-      ].filter(Boolean);
-      meta.textContent = bits.join(' · ');
-      text.append(q, meta);
-      if (isFragile(lesson.signature)) {
-        const chip = document.createElement('span');
-        chip.className = 'chip warn';
-        chip.textContent = lesson.signature.host ? 'this site only' : 'by position';
-        chip.title = lesson.signature.host
-          ? 'The page gave this box no words of its own, so the lesson only applies on the site it was learned on.'
-          : 'Several identical boxes on that page: the lesson remembers which one by its position.';
-        text.append(chip);
-      }
-      const remove = document.createElement('button');
-      remove.className = 'btn-ghost learned-remove';
-      remove.textContent = 'Forget';
-      remove.setAttribute('aria-label', `Forget the lesson for “${lesson.label}”`);
-      remove.addEventListener('click', async () => {
-        await mutateLessons((l) => forget(l, lesson.id));
-        await renderLearned();
-        await renderCustomFields();
-      });
-      row.append(text, remove);
-      group.append(row);
-    }
-    return group;
-  }));
-}
-
-function initLearned(): Promise<void> {
-  attachHelp($('learned-heading'), CONCEPT_HELP.learning);
-  return renderLearned();
-}
-
-/* ---------------- Answers you've typed ---------------- */
-
-/** The Save as choice that is not a field yet. */
-const NEW_FIELD = '__new';
-
-/**
- * The tally of answers no field holds, most used first. Each row offers one way
- * to use it — save it as one of your details, into one of your own fields, or as a
- * new field named after the question it answered — and one way to drop it. A
- * built-in that already has a value says what it would replace before it does.
- */
-async function renderTypedAnswers(): Promise<void> {
-  const [profile, list] = await Promise.all([getProfile(), getTypedAnswers()]);
-  const answers = sortedAnswers(list);
-  $('typed-empty').hidden = answers.length > 0;
-  const box = $('typed-list');
-  if (!answers.length) { box.replaceChildren(); return; }
+async function renderWontFill(): Promise<void> {
+  const lessons = (await getLessons())
+    .filter((l) => !targetField(l))
+    .sort((a, b) => b.createdAt - a.createdAt);
+  $('wontfill-empty').hidden = lessons.length > 0;
+  const box = $('wontfill-list');
+  if (!lessons.length) { box.replaceChildren(); return; }
   const group = document.createElement('div');
   group.className = 'learned-group';
-  group.append(...answers.map((a) => typedRow(profile, a)));
+  group.append(...lessons.map((lesson) => {
+    const row = document.createElement('div');
+    row.className = 'learned-row';
+    const text = document.createElement('div');
+    text.className = 'learned-text';
+    const q = document.createElement('span');
+    q.className = 'learned-q';
+    q.textContent = `“${lesson.label}”`;
+    const meta = document.createElement('small');
+    // A question pinned to its site already names it — "on site.com only".
+    meta.textContent = [
+      lesson.taughtOn && !lesson.signature.host ? `set aside on ${lesson.taughtOn}` : undefined,
+      lessonNote(lesson),
+    ].filter(Boolean).join(' · ');
+    text.append(q, meta);
+    const again = document.createElement('button');
+    again.className = 'btn-ghost learned-remove';
+    again.textContent = 'Fill again';
+    again.setAttribute('aria-label', `Fill “${lesson.label}” again`);
+    again.addEventListener('click', () => void forgetLesson(lesson.id));
+    row.append(text, again);
+    return row;
+  }));
   box.replaceChildren(group);
 }
 
-function typedRow(profile: Profile, a: TypedAnswer): HTMLElement {
-  const row = document.createElement('div');
-  row.className = 'learned-row typed-row';
-  row.dataset.key = a.key;
-
-  const text = document.createElement('div');
-  text.className = 'learned-text';
-  const value = document.createElement('span');
-  value.className = 'learned-q';
-  value.textContent = `“${a.value}”`;
-  const meta = document.createElement('small');
-  const [first, ...rest] = a.questions;
-  const asked = first ? ` · for “${first}”${rest.length ? ` +${rest.length}` : ''}` : '';
-  meta.textContent = `typed ${a.count}×${asked}`;
-  if (a.questions.length > 1) meta.title = a.questions.join(' · ');
-  const note = document.createElement('small');
-  note.className = 'typed-replaces';
-  text.append(value, meta, note);
-
-  const actions = document.createElement('div');
-  actions.className = 'typed-actions';
-  const select = document.createElement('select');
-  select.setAttribute('aria-label', `Save “${a.value}” as`);
-  const placeholder = new Option('Save as…', '');
-  placeholder.disabled = true;
-  select.append(placeholder);
-  for (const [groupKey, heading] of [['builtIn', 'Your details'], ['custom', 'Your own fields']] as const) {
-    const items = fieldChoices(profile).filter((c) => c.group === groupKey && c.id !== 'resume');
-    if (!items.length) continue;
-    const og = document.createElement('optgroup');
-    og.label = heading;
-    for (const c of items) og.append(new Option(c.label, c.id));
-    select.append(og);
-  }
-  const other = document.createElement('optgroup');
-  other.label = 'Something else';
-  other.append(new Option('New field…', NEW_FIELD));
-  select.append(other);
-  // Typed over one of our fills: that field is the likely home.
-  select.value = a.field && fieldChoices(profile).some((c) => c.id === a.field) ? a.field : '';
-
-  const save = document.createElement('button');
-  save.className = 'btn typed-save';
-  save.textContent = 'Save';
-  const dismiss = document.createElement('button');
-  dismiss.className = 'btn-ghost typed-dismiss';
-  dismiss.textContent = 'Dismiss';
-  dismiss.setAttribute('aria-label', `Dismiss “${a.value}”`);
-
-  const sync = () => {
-    const id = select.value;
-    save.disabled = !id;
-    const current = id && id !== NEW_FIELD ? fieldValue(profile, id) : undefined;
-    note.textContent = current && current !== a.value ? `Replaces “${current}”` : '';
-    note.hidden = !note.textContent;
-  };
-  select.addEventListener('change', sync);
-  sync();
-
-  save.addEventListener('click', async () => {
-    const id = select.value;
-    if (!id) return;
-    await saveTypedAnswer(a, id);
-    await mutateTypedAnswers((l) => dismissAnswer(l, a.key));
-    setStatus($('typed-status'), id === NEW_FIELD ? 'Saved as a new field' : `Saved as ${fieldLabel(await getProfile(), id)}`, 'ok');
-    await Promise.all([renderTypedAnswers(), renderCustomFields()]);
-  });
-  dismiss.addEventListener('click', async () => {
-    await mutateTypedAnswers((l) => dismissAnswer(l, a.key));
-    await renderTypedAnswers();
-  });
-
-  actions.append(select, save, dismiss);
-  row.append(text, actions);
-  return row;
-}
-
-/**
- * Put a typed answer into the profile. A new field is named after the question it
- * answered most recently, and keeps the other questions as wordings, so each of
- * them is matched from then on.
- */
-async function saveTypedAnswer(a: TypedAnswer, id: FieldId | typeof NEW_FIELD): Promise<void> {
-  if (id === NEW_FIELD) {
-    const [label, ...wordings] = a.questions.length ? a.questions : [a.value];
-    const field = { ...newCustomField(label, 'text', a.value), keywords: wordings };
-    await mutateProfile((p) => ({ ...p, customFields: [...(p.customFields ?? []), field] }));
-    return;
-  }
-  if (isCustomId(id)) {
-    await patchCustomField(id, { value: a.value });
-    return;
-  }
-  await mutateProfile((p) => ({ ...p, values: { ...p.values, [id]: a.value } }));
-  // The Your details form above was read once at load; keep its box in step.
-  const box = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(`#profile-form [data-field="${id}"]`);
-  if (box) box.value = a.value;
-}
-
-function initTypedAnswers(): Promise<void> {
-  attachHelp($('typed-heading'), CONCEPT_HELP.typedAnswers);
-  // Answers arrive from pages while this tab is open; the list follows them.
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && changes.typedAnswers) void renderTypedAnswers();
-  });
-  return renderTypedAnswers();
+function initWontFill(): Promise<void> {
+  attachHelp($('wontfill-heading'), CONCEPT_HELP.learning);
+  return renderWontFill();
 }
 
 /* ---------------- The two documents ---------------- */
 
+/** One live preview URL per document; see `previewDoc`. */
+const previewUrls = new Map<DocKind, string>();
+addEventListener('pagehide', () => {
+  for (const url of previewUrls.values()) URL.revokeObjectURL(url);
+  previewUrls.clear();
+});
+
 /**
- * A stored document's row: the picker, what is held, and Remove. One function
- * for both, so the CV and the cover-letter upload cannot drift apart.
+ * Open the stored document in a tab, as the type `previewType` allows — never the
+ * stored type (see `docPreview.ts`). The URL lives until the next preview of the
+ * same document or until this page goes: revoked at once, a reload of the preview
+ * tab would find nothing.
  */
-function initDoc(kind: DocKind, ids: { input: string; current: string; clear: string }): Promise<void> {
+async function previewDoc(kind: DocKind): Promise<void> {
+  const doc = await getDoc(kind);
+  const type = doc && previewType(doc);
+  if (!doc || !type) return;
+  const old = previewUrls.get(kind);
+  if (old) URL.revokeObjectURL(old);
+  const url = URL.createObjectURL(new Blob([doc.data], { type }));
+  previewUrls.set(kind, url);
+  window.open(url, '_blank', 'noopener');
+}
+
+/** Save the stored document under its own name — the same anchor download as the backup export. */
+async function downloadDoc(kind: DocKind): Promise<void> {
+  const doc = await getDoc(kind);
+  if (!doc) return;
+  const href = URL.createObjectURL(new Blob([doc.data], { type: doc.type || 'application/octet-stream' }));
+  const a = document.createElement('a');
+  a.href = href;
+  a.download = doc.name;
+  a.click();
+  URL.revokeObjectURL(href);
+}
+
+/**
+ * A stored document's row: the picker, what is held, Preview · Download, and
+ * Remove. One function for both, so the CV and the cover-letter upload cannot
+ * drift apart. Preview and Download read the file when pressed, so a document that
+ * arrived by sync since the page loaded is the one opened.
+ */
+function initDoc(kind: DocKind, ids: {
+  input: string; current: string; clear: string; actions: string; preview: string; download: string;
+}): Promise<void> {
   const input = $<HTMLInputElement>(ids.input);
   const current = $(ids.current);
+  const actions = $(ids.actions);
+  const preview = $<HTMLButtonElement>(ids.preview);
   const show = async () => {
     const doc = await getDoc(kind);
     // The date says which version this is — the one point of a CV that gets
@@ -767,6 +778,9 @@ function initDoc(kind: DocKind, ids: { input: string; current: string; clear: st
     current.textContent = doc
       ? `Current: ${doc.name} (${Math.round(doc.data.byteLength / 1024)} KB)${uploaded}`
       : 'None stored.';
+    actions.hidden = !doc;
+    // A Word file cannot be shown in a tab; it can still be downloaded.
+    preview.hidden = !doc || !previewType(doc);
   };
   input.addEventListener('change', async () => {
     const file = input.files?.[0];
@@ -779,11 +793,16 @@ function initDoc(kind: DocKind, ids: { input: string; current: string; clear: st
     input.value = '';
     await show();
   });
+  preview.addEventListener('click', () => void previewDoc(kind));
+  $(ids.download).addEventListener('click', () => void downloadDoc(kind));
   return show();
 }
 
 async function initCv(): Promise<void> {
-  await initDoc('resume', { input: 'cv-input', current: 'cv-current', clear: 'clear-cv' });
+  await initDoc('resume', {
+    input: 'cv-input', current: 'cv-current', clear: 'clear-cv',
+    actions: 'cv-actions', preview: 'preview-cv', download: 'download-cv',
+  });
 }
 
 /** Text *and* file — see `CONCEPT_HELP.coverLetter` for why both are offered. */
@@ -799,6 +818,7 @@ async function initCoverLetter(): Promise<void> {
   bindSavebar(text, $('cover-savebar'), () => saveValues([text]));
   await initDoc('coverLetter', {
     input: 'cover-input', current: 'cover-current', clear: 'clear-cover',
+    actions: 'cover-actions', preview: 'preview-cover', download: 'download-cover',
   });
 }
 
@@ -872,15 +892,14 @@ function attachRowHelp(control: HTMLElement, entry: HelpEntry): void {
 /** The Help tab. Static content, all of it from the catalog. */
 function initHelp(): void {
   const flow = [
-    'You save your details and your CV once, on the Profile tab — and any questions you '
-      + 'get asked a lot as fields of your own.',
+    'You save your details and your CV once, on the Profile tab.',
     'You open a job posting — by hand, or from the queue.',
     'Every input on the page goes past the extension. What it recognises is filled and '
       + 'outlined green; what it only suspects is outlined yellow; what it does not know you '
       + 'answer yourself. The pill in the corner says it is on.',
     'More fields appearing — a form opening, the next page of one — are filled as they appear.',
-    'When you answer a question it did not know with one of your details, it learns the '
-      + 'question. From then on it fills on every site.',
+    'When you answer a question yourself, the answer is remembered — the pill says so, with '
+      + 'an Undo — and the next form that asks the same question, on any site, gets it.',
     'You check the page and press the site’s own Submit button. Then close the tab: on a '
       + 'queue tab that finishes the posting and opens the next.',
   ];
@@ -891,7 +910,7 @@ function initHelp(): void {
   }));
 
   const concepts: Array<keyof typeof CONCEPT_HELP> = [
-    'howItWorks', 'neverSubmits', 'learning', 'fieldMenu', 'typedAnswers', 'customFields', 'phoneParts', 'dots',
+    'howItWorks', 'neverSubmits', 'learning', 'fieldMenu', 'customFields', 'phoneParts', 'latinNames', 'dots',
     'leftAlone', 'sessions', 'queueChip', 'done', 'syncClient',
   ];
   $('help-concepts').replaceChildren(...concepts.map((key) => helpPanel(CONCEPT_HELP[key])));
@@ -908,17 +927,17 @@ function initHelp(): void {
     },
     {
       title: 'A question stayed grey',
-      body: 'Nothing recognised it. Answer it yourself: if your answer is one of your details, '
-        + 'the question is learned and every site asking it the same way is filled from then '
-        + 'on. If it is not, add it as a field of your own — or save it from Profile → Answers '
-        + 'you’ve typed once you have given it a few times.',
+      body: 'Nothing recognised it. Answer it yourself and leave the box: the answer is '
+        + 'remembered, and every site asking it the same way is filled from then on. Long text '
+        + 'and tick boxes are the exception — those are never kept.',
     },
     {
       title: 'It filled a box with the wrong thing',
       body: 'Type the right answer over it. If it is another of your details, the question is '
-        + 'learned as that one; if it is something else, the extension stops filling that '
-        + 'question. If the wrong answer came from a lesson, you can also forget it under '
-        + 'Profile → What it has learned.',
+        + 'linked to that one; if it is something else, that question gets your answer from '
+        + 'then on — your saved detail is not changed. To stop it filling the box at all, empty '
+        + 'it. Every question and the answer it gets is listed under Profile, where any of it '
+        + 'can be removed.',
     },
     {
       title: 'A field is not filled at all',
@@ -1026,28 +1045,26 @@ function guideStep(step: GuideStep, i: number): HTMLLIElement {
 async function initSettings(): Promise<void> {
   const fillAuto = $<HTMLInputElement>('fill-auto');
   const learnTyping = $<HTMLInputElement>('learn-typing');
-  const fillEmpty = $<HTMLInputElement>('fill-empty-details');
   const fieldMenu = $<HTMLInputElement>('offer-field-menu');
   const splitPhones = $<HTMLInputElement>('split-phones');
-  const rememberTyped = $<HTMLInputElement>('remember-typed');
+  const latinNames = $<HTMLInputElement>('prefer-latin-names');
+  const skipFiles = $<HTMLInputElement>('skip-files-on-form');
   const showPill = $<HTMLInputElement>('show-pill');
   const openCard = $<HTMLInputElement>('open-card-filled');
   const keepInBrowser = $<HTMLInputElement>('keep-in-browser');
   const queueTurnsOn = $<HTMLInputElement>('queue-turns-on');
-  const addOnePress = $<HTMLInputElement>('add-one-press');
 
   const settings = await getSettings();
   fillAuto.checked = settings.fillAutomatically;
   learnTyping.checked = settings.learnFromTyping;
-  fillEmpty.checked = settings.fillEmptyDetails;
   fieldMenu.checked = settings.offerFieldMenu;
   splitPhones.checked = settings.splitPhoneNumbers;
-  rememberTyped.checked = settings.rememberTypedAnswers;
+  latinNames.checked = settings.preferLatinNames;
+  skipFiles.checked = settings.skipFilesOnForm;
   showPill.checked = settings.showActivePill;
   openCard.checked = settings.openCardWhenFilled;
   keepInBrowser.checked = settings.keepInBrowser;
   queueTurnsOn.checked = settings.queueTurnsOn;
-  addOnePress.checked = settings.addLinksInOnePress;
 
   const persist = async () => {
     const s = await getSettings();
@@ -1055,22 +1072,20 @@ async function initSettings(): Promise<void> {
       ...s,
       fillAutomatically: fillAuto.checked,
       learnFromTyping: learnTyping.checked,
-      fillEmptyDetails: fillEmpty.checked,
       offerFieldMenu: fieldMenu.checked,
       splitPhoneNumbers: splitPhones.checked,
-      rememberTypedAnswers: rememberTyped.checked,
+      preferLatinNames: latinNames.checked,
+      skipFilesOnForm: skipFiles.checked,
       showActivePill: showPill.checked,
       openCardWhenFilled: openCard.checked,
       keepInBrowser: keepInBrowser.checked,
       queueTurnsOn: queueTurnsOn.checked,
-      addLinksInOnePress: addOnePress.checked,
     });
     setStatus($('settings-status'), 'Saved', 'ok');
   };
 
   for (const control of [
-    fillAuto, learnTyping, fillEmpty, fieldMenu, splitPhones, rememberTyped, showPill, openCard, keepInBrowser, queueTurnsOn,
-    addOnePress,
+    fillAuto, learnTyping, fieldMenu, splitPhones, latinNames, skipFiles, showPill, openCard, keepInBrowser, queueTurnsOn,
   ]) {
     control.addEventListener('change', persist);
   }
@@ -1082,15 +1097,14 @@ async function initSettings(): Promise<void> {
 
   attachRowHelp(fillAuto, SETTINGS_HELP.fillAutomatically);
   attachRowHelp(learnTyping, SETTINGS_HELP.learnFromTyping);
-  attachRowHelp(fillEmpty, SETTINGS_HELP.fillEmptyDetails);
   attachRowHelp(fieldMenu, SETTINGS_HELP.offerFieldMenu);
   attachRowHelp(splitPhones, SETTINGS_HELP.splitPhoneNumbers);
-  attachRowHelp(rememberTyped, SETTINGS_HELP.rememberTypedAnswers);
+  attachRowHelp(latinNames, SETTINGS_HELP.preferLatinNames);
+  attachRowHelp(skipFiles, SETTINGS_HELP.skipFilesOnForm);
   attachRowHelp(showPill, SETTINGS_HELP.showActivePill);
   attachRowHelp(openCard, SETTINGS_HELP.openCardWhenFilled);
   attachRowHelp(keepInBrowser, SETTINGS_HELP.keepInBrowser);
   attachRowHelp(queueTurnsOn, SETTINGS_HELP.queueTurnsOn);
-  attachRowHelp(addOnePress, SETTINGS_HELP.addLinksInOnePress);
   attachHelp($('queue-settings-heading'), CONCEPT_HELP.sessions);
 
   // What the stored rectangle *is* — that a drag on a page does not write it, that
@@ -1407,13 +1421,23 @@ function previewData(layout: ModalLayout): ModalData {
 
 /* ---------------- URL import ---------------- */
 
-/** The links the last "Add to queue" added — what the dialog's Undo takes out. */
+/** The links the last "Add to queue" added — what the line's Undo takes out. */
 let lastAdded: string[] = [];
 
 /**
+ * How long the "Added N links" line and its Undo stay. Longer than the status
+ * line's 3s — there is a decision to make — and the clock stops while the pointer
+ * is on the line or focus is in it, so the Undo never goes from under the hand
+ * reaching for it.
+ */
+const ADD_RESULT_MS = 10_000;
+let addResultTimer: ReturnType<typeof setTimeout> | undefined;
+
+/**
  * One press: pick the links out of the paste and queue the new ones, then say
- * how many in a dialog with an Undo. Nothing found, or nothing new, is said on
- * the status line instead — there is nothing to undo.
+ * how many on the line beside the button, with an Undo, for `ADD_RESULT_MS`.
+ * Nothing found, or nothing new, is said on the status line instead — there is
+ * nothing to undo.
  */
 async function addFromPaste(): Promise<void> {
   const textarea = $<HTMLTextAreaElement>('urls-paste');
@@ -1438,19 +1462,18 @@ async function addFromPaste(): Promise<void> {
     return;
   }
   lastAdded = added;
-  // The one reader of `addLinksInOnePress`: the line beside the button, or the
-  // dialog that has to be closed.
-  if ((await getSettings()).addLinksInOnePress) {
-    $('add-result-text').textContent = text.detail ? `${text.title}. ${text.detail}` : text.title;
-    $('add-result').hidden = false;
-    return;
-  }
-  $('add-dialog-title').textContent = text.title;
-  const detail = $('add-dialog-detail');
-  detail.textContent = text.detail;
-  detail.hidden = !text.detail;
-  const dialog = $<HTMLDialogElement>('add-dialog');
-  if (!dialog.open) dialog.showModal();
+  $('add-result-text').textContent = text.detail ? `${text.title}. ${text.detail}` : text.title;
+  $('add-result').hidden = false;
+  armAddResultTimer();
+}
+
+/** (Re)start the clock on the result line; when it runs out, the add stands. */
+function armAddResultTimer(): void {
+  clearTimeout(addResultTimer);
+  addResultTimer = setTimeout(() => {
+    hideAddResult();
+    lastAdded = [];
+  }, ADD_RESULT_MS);
 }
 
 /**
@@ -1462,8 +1485,6 @@ async function undoAdd(): Promise<void> {
   const urls = lastAdded;
   lastAdded = [];
   hideAddResult();
-  const dialog = $<HTMLDialogElement>('add-dialog');
-  if (dialog.open) dialog.close();
   if (urls.length === 0) return;
   const now = Date.now();
   await mutateJobUrls((list) => urls.reduce((acc, url) => deleteUrl(acc, url, now), list));
@@ -1471,8 +1492,10 @@ async function undoAdd(): Promise<void> {
   setStatus($('extract-status'), `Took ${urls.length === 1 ? 'that link' : `those ${urls.length} links`} back out`, 'ok');
 }
 
-/** Take down the one-press result line; its Undo goes with it. */
+/** Take down the result line; its Undo and its clock go with it. */
 function hideAddResult(): void {
+  clearTimeout(addResultTimer);
+  addResultTimer = undefined;
   $('add-result').hidden = true;
   $('add-result-text').textContent = '';
 }
@@ -1831,8 +1854,19 @@ async function initUrls(): Promise<void> {
   $('urls-section').querySelector('.hint')!.textContent = CONCEPT_HELP.sessions.short ?? '';
 
   $('add-urls').addEventListener('click', () => void addFromPaste());
-  $('add-undo').addEventListener('click', () => void undoAdd());
   $('add-undo-inline').addEventListener('click', () => void undoAdd());
+  // The clock stops while the user is on the line — hovering it, or tabbed to
+  // its Undo — and starts again in full once they leave.
+  const result = $('add-result');
+  const holdResult = () => clearTimeout(addResultTimer);
+  const releaseResult = () => {
+    if (result.hidden || result.matches(':hover') || result.contains(document.activeElement)) return;
+    armAddResultTimer();
+  };
+  result.addEventListener('pointerenter', holdResult);
+  result.addEventListener('focusin', holdResult);
+  result.addEventListener('pointerleave', releaseResult);
+  result.addEventListener('focusout', () => setTimeout(releaseResult));
   // Typing the next paste retires the last add's Undo: the line describes a press
   // that is no longer the latest thing on this box.
   $('urls-paste').addEventListener('input', () => {
@@ -1840,9 +1874,6 @@ async function initUrls(): Promise<void> {
     hideAddResult();
     lastAdded = [];
   });
-  $('add-done').addEventListener('click', () => $<HTMLDialogElement>('add-dialog').close());
-  // Escape or Done: the add stands.
-  $('add-dialog').addEventListener('close', () => { lastAdded = []; });
 
   $('url-search').addEventListener('input', (e) => {
     urlQuery = (e.target as HTMLInputElement).value;
@@ -2318,7 +2349,7 @@ async function renderGettingStarted(): Promise<void> {
       focus: '#urls-paste',
     },
     {
-      label: 'Add a field for a question you get asked a lot',
+      label: 'Add an answer for a question you get asked a lot',
       done: (profile.customFields ?? []).length > 0,
       tab: 'profile',
       at: 'custom-section',
@@ -2386,13 +2417,25 @@ function initGettingStarted(): void {
 
 /* ---------------- Boot ---------------- */
 
+function customFieldsChanged(change: chrome.storage.StorageChange): boolean {
+  const ids = (v: unknown) => JSON.stringify((v as Profile | undefined)?.customFields ?? []);
+  const words = (v: unknown) => JSON.stringify((v as Profile | undefined)?.keywords ?? {});
+  return ids(change.oldValue) !== ids(change.newValue) || words(change.oldValue) !== words(change.newValue);
+}
+
+/** Focus is in one of the lists of answers — a redraw now would lose what is being typed. */
+function editingAnswers(): boolean {
+  const active = document.activeElement;
+  return !!active && ['custom-fields', 'also-list'].some((id) => $(id).contains(active));
+}
+
 async function main(): Promise<void> {
   initTabs();
   initScrollFade();
   initHelp();
   initGettingStarted();
   await Promise.all([
-    initProfile(), initWordings(), initCustomFields(), initLearned(), initTypedAnswers(), initCv(), initCoverLetter(),
+    initProfile(), initAlsoAsked(), initCustomFields(), initWontFill(), initCv(), initCoverLetter(),
     initSettings(), initSession(), initUrls(), initSync(), initSyncBadge(),
   ]);
   await renderGettingStarted();
@@ -2408,17 +2451,18 @@ async function main(): Promise<void> {
   if (at) revealSection(at, focus);
 
   // The session runs in the background; reflect its progress without a reload.
-  // The checklist ticks off the same events, so it refreshes here too — and a
-  // lesson taught on a page lands in the Learned list while this tab is open.
+  // The checklist ticks off the same events, so it refreshes here too — and an
+  // answer remembered on a page lands in Your answers while this tab is open. Not
+  // while the user is editing one of those lists: a redraw would take the box from
+  // under their hands. It catches up on the next change.
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' || area === 'session') {
       void renderQueue();
       void renderGettingStarted();
     }
-    if (area === 'local' && 'lessons' in changes) {
-      void renderLearned();
-      void renderCustomFields();
-    }
+    if (area !== 'local') return;
+    const answersChanged = 'lessons' in changes || ('profile' in changes && customFieldsChanged(changes.profile));
+    if (answersChanged && !editingAnswers()) void renderAnswers();
   });
 
   // Boot is done — every read this page makes at startup has landed, and so has

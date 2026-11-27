@@ -232,18 +232,29 @@ export function hasValue(el: HTMLElement, group?: HTMLInputElement[]): boolean {
   return (el.textContent ?? '').trim() !== '';
 }
 
-/** Attach a File to a file input using DataTransfer (the supported approach). */
-export function fillFileInput(input: HTMLInputElement, file: File): boolean {
+/**
+ * Attach a File to a file input using DataTransfer (the supported approach).
+ *
+ * Returns whether the file was **handed over** — judged before the site hears of it,
+ * never after. Many upload widgets take the file in their `change` handler and then
+ * empty the box so it can take another; reading the box afterwards called that a
+ * failure, nothing recorded the attach, and the CV went in again at every re-draw and
+ * every re-look. `onHanded` runs between the two, so the attach is on record before
+ * any of the site's code runs.
+ */
+export function fillFileInput(input: HTMLInputElement, file: File, onHanded?: () => void): boolean {
   if (typeof DataTransfer === 'undefined') return false;
   try {
     const dt = new DataTransfer();
     dt.items.add(file);
     input.files = dt.files;
-    dispatch(input, 'input', 'change');
-    return input.files.length === 1;
+    if (input.files?.length !== 1) return false;
   } catch {
     return false;
   }
+  onHanded?.();
+  dispatch(input, 'input', 'change');
+  return true;
 }
 
 const HL_ATTR = 'data-cf-highlight';

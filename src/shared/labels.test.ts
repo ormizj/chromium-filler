@@ -41,8 +41,12 @@ describe('labels — the wording catalog', () => {
     expect(pillText({ filled: 0, fresh: 0, rows: 0 })).toBe('On · learning');
     expect(pillText({ filled: 3, fresh: 2, rows: 5 })).toBe('3 filled · 2 new');
     expect(pillText({ filled: 3, fresh: 0, rows: 3 })).toBe('3 filled');
-    expect(pillText({ filled: 3, fresh: 0, rows: 3, learned: 'Email' })).toBe('Learned · Email');
-    expect(pillText({ filled: 3, fresh: 0, rows: 3, saved: 'First name' })).toBe('Saved · First name');
+    expect(pillText({ filled: 3, fresh: 0, rows: 3, learn: { verb: 'remembered', label: 'Notice period' } }))
+      .toBe('Remembered · Notice period');
+    expect(pillText({ filled: 3, fresh: 0, rows: 3, learn: { verb: 'updated', label: 'Notice period' } }))
+      .toBe('Updated · Notice period');
+    expect(pillText({ filled: 3, fresh: 0, rows: 3, learn: { verb: 'wontFill', label: 'Salary' } }))
+      .toBe('Won’t fill · Salary');
     expect(pillText({ filled: 3, fresh: 0, rows: 3, paused: true })).toMatch(/^Paused/);
   });
 

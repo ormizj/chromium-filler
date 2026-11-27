@@ -294,6 +294,15 @@ describe('isSupportedSnapshot / upgradeSnapshot', () => {
     }
   });
 
+  /** Same shape as 4: written before an answer could be remembered from a page. */
+  it('reads a schema-3 file whole, state and all, as the current schema', () => {
+    expect(SYNC_SCHEMA).toBe(4);
+    const three = { schema: 3, jobUrls: [entry('a://1', 'new', T)], state: { 'profile.values.email': { at: T, value: 'a@x' } } };
+    expect(isSupportedSnapshot(three)).toBe(true);
+    expect(upgradeSnapshot(three as Snapshot)).toEqual({ ...three, schema: SYNC_SCHEMA });
+    expect(isSupportedSnapshot({ schema: 3, jobUrls: [] })).toBe(false);
+  });
+
   it('refuses a current-schema file without its state', () => {
     expect(isSupportedSnapshot({ schema: SYNC_SCHEMA, jobUrls: [] })).toBe(false);
   });

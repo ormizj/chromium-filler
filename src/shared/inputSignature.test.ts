@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import type { InputSignature } from './types';
 import {
-  isFragile, lessonFor, signatureMatches, signatureParts, uniqueSignature, type SignatureParts,
+  isFragile, lessonFor, narrowSignature, signatureMatches, signatureParts, uniqueSignature, type SignatureParts,
 } from './inputSignature';
 
 const P = (over: Partial<SignatureParts> = {}): SignatureParts => ({
@@ -40,6 +40,29 @@ describe('uniqueSignature', () => {
   it('pins an input the page says nothing about to its site', () => {
     const all = [P({ question: '' }), P({ question: 'email', kind: 'email' })];
     expect(uniqueSignature(all, 0, 'a.test')).toEqual({ question: '', kind: 'text', host: 'a.test' });
+  });
+});
+
+describe('narrowSignature — a lesson that overrides what a built-in recognised', () => {
+  it('keeps every part the input has, even when fewer would name it on this page', () => {
+    const all = [P({ name: 'ref name', section: 'reference 1' }), P({ question: 'email', kind: 'email' })];
+    expect(narrowSignature(all, 0, 'a.test')).toEqual({ question: 'name', kind: 'text', name: 'ref name', section: 'reference 1' });
+  });
+
+  it('pins it to its site when the input says nothing beyond its question', () => {
+    // A lone "Name" box on a wizard's referee step must not take over every "Name" box.
+    const all = [P(), P({ question: 'email', kind: 'email' })];
+    expect(narrowSignature(all, 0, 'a.test')).toEqual({ question: 'name', kind: 'text', host: 'a.test' });
+  });
+
+  it('a choice keeps its options, and is not pinned', () => {
+    const all = [P({ question: 'level', kind: 'select', options: 'junior|senior' })];
+    expect(narrowSignature(all, 0, 'a.test')).toEqual({ question: 'level', kind: 'select', options: 'junior|senior' });
+  });
+
+  it('falls back to the position among inputs that are identical in every part', () => {
+    const all = [P({ section: 'refs' }), P({ section: 'refs' })];
+    expect(narrowSignature(all, 1, 'a.test')).toEqual({ question: 'name', kind: 'text', section: 'refs', index: 1 });
   });
 });
 

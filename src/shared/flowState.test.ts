@@ -26,7 +26,7 @@ describe('flowBanner', () => {
   it('a page with nothing on it says the extension is watching', () => {
     const b = flowBanner({ total: 0, filled: 0, fresh: 0 });
     expect(b.key).toBe('watching');
-    expect(b.detail).toMatch(/learned/);
+    expect(b.detail).toMatch(/remembered/);
   });
 
   it('blames the empty profile, not the page', () => {

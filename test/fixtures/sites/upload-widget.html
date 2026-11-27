@@ -21,6 +21,15 @@
       Each re-draw is a new element. An extension that fills every new upload box
       it sees sends the CV again on every re-draw — for ever — and the user's
       Remove never sticks. It must upload once.
+
+      ?clear=1 — the other common widget: it takes the file, lists its name, and
+      empties the same box so it can take another. An extension that judges the
+      attach by what the box holds afterwards calls it a failure, and attaches
+      again at every re-look.
+
+      ?draft=1 — the page loads already holding cv.pdf (a draft the site kept, or
+      a reload after the upload), with an empty box for a replacement. The site
+      has the file; it must not be sent again.
     -->
     <h1>Backend Engineer — UploadKit</h1>
     <form id="f">
@@ -31,6 +40,7 @@
     </form>
     <script>
       window.__uploads = 0;
+      const params = new URLSearchParams(location.search);
       const box = document.getElementById('upload');
 
       function listen() {
@@ -38,8 +48,24 @@
           const file = e.target.files && e.target.files[0];
           if (!file) return;
           window.__uploads += 1;
+          if (params.has('clear')) {
+            listed(file.name);
+            e.target.value = '';
+            return;
+          }
           uploaded(file.name);
         });
+      }
+
+      /** The name listed beside the same box, which stays — and is emptied. */
+      function listed(name) {
+        let list = document.getElementById('uploaded');
+        if (!list) {
+          list = document.createElement('span');
+          list.id = 'uploaded';
+          box.append(list);
+        }
+        list.textContent = name;
       }
 
       function empty() {
@@ -56,7 +82,8 @@
         listen();
       }
 
-      empty();
+      if (params.has('draft')) uploaded('cv.pdf');
+      else empty();
       document.getElementById('f').addEventListener('submit', (e) => e.preventDefault());
     </script>
   </body>

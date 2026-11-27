@@ -16,14 +16,20 @@ export function isCustomId(id: FieldId): boolean {
   return id.startsWith(CUSTOM_PREFIX);
 }
 
-export function newCustomField(label: string, kind: CustomFieldKind, value = '', id?: string): CustomField {
+export function newCustomField(label: string, kind: CustomFieldKind, value = '', id?: string, now = Date.now()): CustomField {
   return {
-    id: id ?? `${CUSTOM_PREFIX}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+    id: id ?? `${CUSTOM_PREFIX}${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`,
     label: label.trim(),
     kind,
     value,
     keywords: [],
+    createdAt: now,
   };
+}
+
+/** An answer remembered from a page (`CustomField.learned`): its value follows the latest one. */
+export function isLearnedField(profile: Profile, id: FieldId): boolean {
+  return !!custom(profile, id)?.learned;
 }
 
 function custom(profile: Profile, id: FieldId): CustomField | undefined {
@@ -72,6 +78,10 @@ export function setFieldValue(profile: Profile, id: FieldId, value: string): Pro
  * Every wording a field answers, fingerprinted: a custom field's label and its
  * keywords, or the extra wordings the user gave a built-in one. The built-ins'
  * own regex tables (`FIELD_KEYWORDS`) are not here — the heuristics use those.
+ *
+ * A remembered answer's label is the question it was learned from, and only a name:
+ * as a wording, an answer remembered for a referee's "Name" would fill every name box.
+ * It fills the questions its lessons name, and any wordings the user gave it.
  */
 function phrasesFor(profile: Profile): Array<{ id: FieldId; phrase: string }> {
   const out: Array<{ id: FieldId; phrase: string }> = [];
@@ -79,7 +89,7 @@ function phrasesFor(profile: Profile): Array<{ id: FieldId; phrase: string }> {
     for (const w of words ?? []) out.push({ id, phrase: fingerprint(w) });
   }
   for (const f of profile.customFields ?? []) {
-    for (const w of [f.label, ...f.keywords]) out.push({ id: f.id, phrase: fingerprint(w) });
+    for (const w of f.learned ? f.keywords : [f.label, ...f.keywords]) out.push({ id: f.id, phrase: fingerprint(w) });
   }
   return out.filter((p) => p.phrase);
 }

@@ -23,7 +23,8 @@
  *              and never writes over the user's answer.
  *   once       each document goes into an upload at most once per page: a site that
  *              re-draws its upload box after taking the file would otherwise be sent
- *              it again, and again, and its Remove would never stick.
+ *              it again, and again, and its Remove would never stick. A page that
+ *              already shows the file by name has it, and gets it in no box.
  *
  * The report holds still. Rows are ordered once, at the first sweep (unrecognised,
  * then to check, then filled — what needs the user first), and every later input
@@ -32,7 +33,7 @@
  */
 
 import type { FieldId, FieldMatch, Lesson, LessonTarget, MatchConfidence, MatchSource, Profile } from '../shared/types';
-import { fieldLabel, fieldValue } from '../shared/profileFields';
+import { fieldLabel, fieldValue, isLearnedField } from '../shared/profileFields';
 import { matchStatus } from '../shared/fieldStatus';
 import { hostOf } from '../shared/url';
 import { classify, collectCandidates, type Candidate, type Classified } from './fieldDetect';
@@ -44,6 +45,7 @@ import {
   unhighlight,
 } from './fill';
 import { watchPageChange } from './pageChange';
+import { pageShowsFile } from './uploads';
 
 /** How long the page must hold still before a sweep — a page reacting to a click is a burst. */
 export const SETTLE_MS = 400;
@@ -81,8 +83,20 @@ export interface UserAnswer {
     filled: boolean;
     /** What we wrote, when we did. */
     filledValue?: string;
+    /** A lesson from an earlier page set this question aside: the answer is the user's. */
+    setAside: boolean;
+    /** `field` is an answer remembered from a page — it follows the latest one. */
+    learnedField: boolean;
   };
   /** The lesson that decided the row, if one did — a new one keeps its signature. */
+  lessonId?: string;
+  /** Something in this frame was recognised: it is a form, and a new answer may be kept. */
+  onForm: boolean;
+}
+
+/** A row as it reads, and the lesson that decided it — what Undo puts back. */
+export interface RowState {
+  row: FieldMatch;
   lessonId?: string;
 }
 
@@ -132,6 +146,10 @@ export interface EngineDeps {
   host?: string;
   /** Read a phone number split across boxes as its parts. Absent: on. */
   splitPhones?(): boolean;
+  /** Give a plain name box asked in Latin letters the Latin spelling. Absent: on. */
+  latinNames?(): boolean;
+  /** Leave a document the page already shows by name out of every upload. Absent: on. */
+  skipFilesOnForm?(): boolean;
   /**
    * Whether an event came from the user. `isTrusted` — our own fills dispatch
    * untrusted events — and injectable only because no test can forge it.
@@ -171,8 +189,15 @@ export class FillEngine {
   private lastArm = 0;
   /** A contenteditable's text when focus arrived — it has no `change` to say it was edited. */
   private editStart = new WeakMap<Element, string>();
-  /** Documents put into an upload on this page. Each goes in once — see `tryFill`. */
+  /**
+   * Documents this page has: put into an upload by us — recorded the moment the file
+   * was handed over, before the site's handler could empty or replace the box — or
+   * shown on the page by name when we first went to attach it. Each goes into no box
+   * after that, and stays recorded when the user removes it. See `tryFill`.
+   */
   private attached = new Set<FieldId>();
+  /** The ones of those we attached ourselves, as against ones the page showed first — for the wording. */
+  private attachedHere = new Set<FieldId>();
   /** Inputs an `ignore` lesson set aside — no row, but the menu can still bind them. */
   private ignoredBy = new WeakMap<Element, string>();
   /** The user's last press, and their last Tab — what makes a focus theirs. */
@@ -322,8 +347,13 @@ export class FillEngine {
       row: entry?.row,
       ignored: entry ? !!entry.row.ignored : ignoredLesson !== undefined,
       lessonId: entry?.lessonId ?? ignoredLesson,
-      recognisedOnPage: this.entries.some((x) => x.row.field && !x.row.ignored && x.cand.el.isConnected),
+      recognisedOnPage: this.recognisedHere(),
     };
+  }
+
+  /** Something on this page (this frame) was recognised — it is a form, not a chat box. */
+  private recognisedHere(): boolean {
+    return this.entries.some((x) => x.row.field && !x.row.ignored && x.cand.el.isConnected);
   }
 
   /** …and commit as it leaves, if the user changed it in between. */
@@ -370,6 +400,7 @@ export class FillEngine {
       host: this.host,
       claimed: this.liveClaims(),
       splitPhones: this.deps.splitPhones?.() !== false,
+      latinNames: this.deps.latinNames?.() !== false,
     });
 
     const added: Entry[] = [];
@@ -465,17 +496,44 @@ export class FillEngine {
 
   /**
    * Fill one entry if it may be filled: confident, empty, untouched, and with
-   * something to fill it with — and, for an upload, a document not already attached
-   * on this page. The outline is painted either way.
+   * something to fill it with — and, for an upload, a document this page does not
+   * have yet. The outline is painted either way.
    */
   private tryFill(entry: Entry): void {
     const { row, cand } = entry;
     if (row.field && row.confidence === 'high' && !this.isTouched(cand)) {
       if (hasValue(cand.el, cand.group)) row.kept = true;
-      else if (cand.kind === 'file' && this.attached.has(row.field)) row.attachedOnce = true;
-      else this.fillWith(entry, row.field);
+      else if (cand.kind === 'file' && this.pageHas(row.field)) {
+        row.attachedOnce = true;
+        if (!this.attachedHere.has(row.field)) row.shownOnForm = true;
+      } else this.fillWith(entry, row.field);
     }
     this.paint(entry);
+  }
+
+  /**
+   * Whether the page has this document already: we attached it, or the page shows its
+   * file name — a draft the site kept, a reload after the upload. What the page shows
+   * is recorded too, so the user's Remove does not bring it back.
+   */
+  private pageHas(field: FieldId): boolean {
+    if (this.attached.has(field)) return true;
+    if (this.deps.skipFilesOnForm?.() === false) return false;
+    const name = this.docName(field);
+    if (!name || !pageShowsFile(document, name)) return false;
+    this.attached.add(field);
+    return true;
+  }
+
+  private docName(field: FieldId): string | undefined {
+    const { cv, cover } = this.deps.docs();
+    return field === 'resume' ? cv?.name : field === 'coverLetter' ? cover?.name : undefined;
+  }
+
+  /** A document was handed to an upload — on record before the site's handler runs. */
+  private noteAttached(field: FieldId): void {
+    this.attached.add(field);
+    this.attachedHere.add(field);
   }
 
   /** Write a field's value into an entry, and remember what went in. */
@@ -483,7 +541,6 @@ export class FillEngine {
     const { row, cand } = entry;
     row.filled = this.write(field, cand);
     entry.wrote = row.filled ? (row.valueToFill ?? fieldValue(this.deps.profile(), field)) : undefined;
-    if (row.filled && cand.kind === 'file') this.attached.add(field);
     return row.filled;
   }
 
@@ -518,7 +575,7 @@ export class FillEngine {
     const el = cand.el;
     if (cand.kind === 'file') {
       const file = field === 'resume' ? cv : field === 'coverLetter' ? cover : null;
-      return !!file && fillFileInput(el as HTMLInputElement, file);
+      return !!file && fillFileInput(el as HTMLInputElement, file, () => this.noteAttached(field));
     }
     const profile = this.deps.profile();
     const value = fieldValue(profile, field);
@@ -567,14 +624,19 @@ export class FillEngine {
       source: row.source,
       filled: entry.wrote !== undefined,
       ...(entry.wrote !== undefined ? { filledValue: entry.wrote } : {}),
+      // Set aside before this page: emptied once, or undone. Set aside *on* this page,
+      // by what the user did here a moment ago, the latest answer counts instead.
+      setAside: this.ignoredBy.has(cand.el) || (!!row.ignored && !row.learned),
+      learnedField: !!row.field && isLearnedField(this.deps.profile(), row.field),
     };
+    const onForm = this.recognisedHere();
     // Whatever is in the box now is the user's — ours only while it still says
     // what we wrote.
     row.answered = !!answer;
     if (row.filled && normalizeAnswer(answer) !== normalizeAnswer(entry.wrote ?? '')) row.filled = false;
     this.paint(entry);
     this.deps.onReport();
-    this.deps.onAnswer?.({ rowId: row.id, cand, answer, before, lessonId: entry.lessonId });
+    this.deps.onAnswer?.({ rowId: row.id, cand, answer, before, lessonId: entry.lessonId, onForm });
   }
 
   /** Every candidate on the page — the set a new lesson's signature must be unique in. */
@@ -609,6 +671,29 @@ export class FillEngine {
     this.deps.onReport();
   }
 
+  /** A copy of a row as it reads now, for `restoreRow`. */
+  rowState(id: string): RowState | undefined {
+    const entry = this.entry(id);
+    return entry ? { row: { ...entry.row }, lessonId: entry.lessonId } : undefined;
+  }
+
+  /**
+   * Undo: the row reads as it did before it learned — its field, its tag — without
+   * writing anything. The box keeps the user's answer, and the row stays where it is.
+   */
+  restoreRow(id: string, state: RowState): void {
+    const entry = this.entry(id);
+    if (!entry) return;
+    const { row } = state;
+    Object.assign(entry.row, {
+      field: row.field, fieldLabel: row.fieldLabel, valueToFill: row.valueToFill, source: row.source,
+      confidence: row.confidence, ignored: row.ignored, learned: row.learned, saved: row.saved,
+    });
+    entry.lessonId = state.lessonId;
+    this.paint(entry);
+    this.deps.onReport();
+  }
+
   /**
    * The user chose, from the field menu, what this input is: one of their details, or
    * "don't fill this box". The lesson is stored by the caller; this shows it, in place,
@@ -627,6 +712,7 @@ export class FillEngine {
     this.ignoredBy.delete(cand.el);
     row.learned = true;
     row.attachedOnce = false;
+    row.shownOnForm = false;
 
     if ('ignore' in target) {
       if (ours) this.empty(entry);
@@ -689,6 +775,7 @@ export class FillEngine {
       host: this.host,
       claimed: new Set(this.entries.filter((e) => e.row.filled && e.row.field).map((e) => e.row.field!)),
       splitPhones: this.deps.splitPhones?.() !== false,
+      latinNames: this.deps.latinNames?.() !== false,
     });
     for (const res of results) {
       const entry = live.find((e) => e.cand.el === res.cand.el)!;
@@ -743,6 +830,7 @@ export class FillEngine {
     this.seen = new WeakMap();
     this.ignoredBy = new WeakMap();
     this.attached.clear();
+    this.attachedHere.clear();
     this.swept = false;
   }
 }

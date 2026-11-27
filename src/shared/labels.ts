@@ -14,7 +14,7 @@
  * the words, not the class names.
  */
 
-import type { JobUrlStatus, MatchConfidence } from './types';
+import type { JobUrlStatus, LearnNote, LearnVerb, MatchConfidence } from './types';
 import { derivePhoneParts } from './phoneParts';
 import type { SyncBadgeState } from './syncBadge';
 
@@ -31,7 +31,7 @@ export interface StatusText {
  * The three outcomes of an input, worded once. `high` is an answer that is in the
  * box — ours, or the user's; `low` is a guess, or a match with nothing to fill it
  * with; `none` is a question nothing recognised yet — not a failure: the user
- * answers it, and if the answer is one of their details it is learned.
+ * answers it, and the answer is remembered for the next form that asks.
  */
 export const STATUS_TEXT: Record<MatchConfidence, StatusText> = {
   high: { tile: 'Filled', word: 'filled', aria: 'filled' },
@@ -66,13 +66,13 @@ export const FLOW_TEXT: Record<FlowKey, FlowText> = {
   // how they are learned, and the sentence says so.
   nothing: {
     title: 'Nothing recognised yet',
-    detail: 'Answer them yourself — when an answer is one of your details, the question is learned for every site.',
+    detail: 'Answer them yourself — each answer is remembered for the next form that asks.',
   },
   // The card opened from the always-on pill on a page with nothing to fill. Says
   // what the extension is doing here, because that is why the pill is showing.
   watching: {
     title: 'Watching this page',
-    detail: 'Anything that appears is filled as it does, and answers you type are learned.',
+    detail: 'Anything that appears is filled as it does, and the answers you type are remembered.',
   },
   // Not "no form was found here": this is reached when the profile is empty, and
   // only the profile can cause it.
@@ -94,7 +94,6 @@ export type ActionKey =
   | 'done'
   | 'learned'
   | 'answered'
-  | 'saved'
   | 'undo'
   | 'ignored';
 
@@ -107,17 +106,27 @@ export const ACTION_LABELS: Record<ActionKey, string> = {
   fillAgain: 'Fill again',
   done: 'Done',
   // A row's tags once the user has been at it. Rows hold still, so the tag is what
-  // says something happened: "Learned" — the question is now one of their fields,
-  // everywhere; "Yours" — they answered it, and it is not one we know.
-  learned: 'Learned',
+  // says something happened: "Remembered" — next time this question gets what they
+  // left in it; "Yours" — they answered it, and it was not kept (long text, a tick box).
+  learned: 'Remembered',
   answered: 'Yours',
-  // The user corrected what we filled, and the profile field took their answer.
-  saved: 'Saved',
-  // Puts a just-saved detail back, and stops filling that box.
+  // Takes back what was just learned, and leaves that question to the user.
   undo: 'Undo',
-  // A question a lesson sets aside: the user emptied or replaced what we put there.
+  // A question a lesson sets aside: the user emptied what we put there, or undid it.
   ignored: 'Won’t fill',
 };
+
+/** The verb before a learned answer's name, on the pill and in the open card. */
+export const LEARN_VERBS: Record<LearnVerb, string> = {
+  remembered: 'Remembered',
+  updated: 'Updated',
+  wontFill: 'Won’t fill',
+};
+
+/** "Remembered · Notice period" — what was just learned, beside its Undo. */
+export function learnText(note: LearnNote): string {
+  return `${LEARN_VERBS[note.verb]} · ${note.label}`;
+}
 
 /**
  * The queue chip's words. Built, not looked up — it carries the position.
@@ -166,12 +175,10 @@ export interface PillInput {
   fresh: number;
   rows: number;
   alreadyDone?: boolean;
-  /** Just learned this field, by name — shown for a moment instead of the counts. */
-  learned?: string;
+  /** Just learned from an answer — shown for a moment instead of the counts, beside an Undo. */
+  learn?: LearnNote;
   /** Just switched off from the card — said for a moment before the pill goes. */
   paused?: boolean;
-  /** Just saved a first answer into this empty detail, by name — shown beside an Undo. */
-  saved?: string;
 }
 
 /**
@@ -181,16 +188,10 @@ export interface PillInput {
  */
 export function pillText(p: PillInput): string {
   if (p.paused) return 'Paused · turn back on from the toolbar button';
-  if (p.saved) return savedText(p.saved);
-  if (p.learned) return `Learned · ${p.learned}`;
+  if (p.learn) return learnText(p.learn);
   if (p.alreadyDone) return 'Already done';
   if (!p.rows) return 'On · learning';
   return p.fresh ? `${p.filled} filled · ${p.fresh} new` : `${p.filled} filled`;
-}
-
-/** A first answer just saved to the profile — the pill's words and the open card's. */
-export function savedText(field: string): string {
-  return `Saved · ${field}`;
 }
 
 /* ---------------- The field chip ---------------- */

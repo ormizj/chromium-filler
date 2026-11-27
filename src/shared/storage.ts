@@ -8,7 +8,7 @@
  * device at the next sync.
  */
 
-import type { JobUrlEntry, Lesson, Profile, Settings, StoredState, TypedAnswer } from './types';
+import type { JobUrlEntry, Lesson, Profile, Settings, StoredState } from './types';
 import { DEFAULT_PROFILE, DEFAULT_SETTINGS } from './defaults';
 import { normalizeEntry } from './jobUrls';
 import { isPhonePart } from './phoneParts';
@@ -23,9 +23,6 @@ const KEYS = {
   lessons: 'lessons',
   jobUrls: 'jobUrls',
   settings: 'settings',
-  // What the user typed that no field holds — this browser only, never stamped,
-  // never in the sync snapshot. See `TypedAnswer` and `shared/typedAnswers.ts`.
-  typedAnswers: 'typedAnswers',
 } as const;
 
 /**
@@ -176,19 +173,6 @@ export async function setFillingOn(on: boolean): Promise<void> {
   await patchSettings({ fillAutomatically: on });
 }
 
-export async function getTypedAnswers(): Promise<TypedAnswer[]> {
-  const raw = await chrome.storage.local.get(KEYS.typedAnswers);
-  return (raw[KEYS.typedAnswers] as TypedAnswer[] | undefined) ?? [];
-}
-
-/** Read-modify-write the typed answers; an unchanged list skips the write. */
-export async function mutateTypedAnswers(fn: (list: TypedAnswer[]) => TypedAnswer[]): Promise<TypedAnswer[]> {
-  const before = await getTypedAnswers();
-  const next = fn(before);
-  if (next !== before) await chrome.storage.local.set({ [KEYS.typedAnswers]: next });
-  return next;
-}
-
 export async function getJobUrls(): Promise<JobUrlEntry[]> {
   const raw = await chrome.storage.local.get(KEYS.jobUrls);
   const list = (raw[KEYS.jobUrls] as JobUrlEntry[]) ?? [];
@@ -210,23 +194,28 @@ export async function mutateJobUrls(
 
 /**
  * Settings earlier builds stored and nothing reads any more: the submit and
- * redirect switches, the archive export's column choices, and the queue switches
+ * redirect switches, the archive export's column choices, the queue switches
  * that became fixed behaviour (closing a queue tab always finishes it; Skip always
- * closes its tab).
+ * closes its tab; Add to queue always adds on the one press, with no dialog), and
+ * the two learning switches folded into `learnFromTyping` when learning became one
+ * rule (a first answer for an empty detail, and the typed-answer counts).
  */
 export const RETIRED_SETTINGS = [
   'autoRunOnLoad', 'closeTabOnSubmit', 'finishSetupOnApply', 'redirectTarget', 'helpSeen',
   'syncSiteConfigs', 'exportOptions', 'markDoneOnClose', 'closeTabOnSkip', 'closeTabDelayMs',
-  'openCardOnQueueTabs', 'modalFullscreen', 'updateProfileFromEdits',
+  'openCardOnQueueTabs', 'modalFullscreen', 'updateProfileFromEdits', 'addLinksInOnePress',
+  'fillEmptyDetails', 'rememberTypedAnswers',
 ] as const;
 
 /**
  * Forget what earlier builds stored and nothing reads any more: the captured
- * posting text (the archive export was its only reader) and `RETIRED_SETTINGS`.
+ * posting text (the archive export was its only reader), the typed-answer counts
+ * (an answer is remembered for its question now — a count of text with no question
+ * signature can never become one), and `RETIRED_SETTINGS`.
  * Run on update. Written raw — removing a key no build syncs is not an edit to date.
  */
 export async function dropRetiredKeys(): Promise<void> {
-  await chrome.storage.local.remove(['jobDetails', 'siteConfigs', 'deletedSiteConfigs']);
+  await chrome.storage.local.remove(['jobDetails', 'siteConfigs', 'deletedSiteConfigs', 'typedAnswers']);
   const raw = await chrome.storage.local.get(KEYS.settings);
   const settings = raw[KEYS.settings] as Record<string, unknown> | undefined;
   if (!settings || !RETIRED_SETTINGS.some((k) => k in settings)) return;

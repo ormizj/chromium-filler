@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { fillCheckbox, fillRadioGroup, fillTextField, hasValue, optionFor } from './fill';
+import { fillCheckbox, fillFileInput, fillRadioGroup, fillTextField, hasValue, optionFor } from './fill';
 
 function mount(html: string): HTMLElement {
   const root = document.createElement('div');
@@ -231,5 +231,63 @@ describe('optionFor — the parts of a phone number', () => {
   it('keeps the plain rules for every other field', () => {
     const el = select(`<option value="972">Israel</option>`);
     expect(optionFor(el, '+972')).toBeUndefined();
+  });
+});
+
+/*
+ * jsdom has no DataTransfer, and its `files` setter takes only a real FileList — so
+ * both are stood in for: a DataTransfer whose `files` is a plain list, and an input
+ * whose own `files` accessor keeps whatever it is given (or refuses it).
+ */
+describe('fillFileInput', () => {
+  const CV = new File(['%PDF'], 'cv.pdf', { type: 'application/pdf' });
+
+  class FakeDataTransfer {
+    private list: File[] = [];
+    items = { add: (f: File) => { this.list.push(f); } };
+    get files(): File[] { return this.list; }
+  }
+
+  function fileBox(takes = true): HTMLInputElement {
+    const root = mount('<input type="file" id="cv">');
+    const el = root.querySelector('input')!;
+    let files: File[] = [];
+    Object.defineProperty(el, 'files', {
+      configurable: true,
+      get: () => files,
+      set: (v: File[]) => { if (takes) files = v; },
+    });
+    return el;
+  }
+
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('counts as attached once the file is handed over, even when the site empties the box', () => {
+    vi.stubGlobal('DataTransfer', FakeDataTransfer);
+    const el = fileBox();
+    // What many widgets do: take the file, then empty the box so it can take one again.
+    el.addEventListener('change', () => { (el as unknown as { files: File[] }).files = []; });
+    expect(fillFileInput(el, CV)).toBe(true);
+    expect(el.files?.length).toBe(0);
+  });
+
+  it('records the attach before the site hears of it', () => {
+    vi.stubGlobal('DataTransfer', FakeDataTransfer);
+    const el = fileBox();
+    const order: string[] = [];
+    el.addEventListener('change', () => order.push('site'));
+    fillFileInput(el, CV, () => order.push('handed'));
+    expect(order).toEqual(['handed', 'site']);
+  });
+
+  it('a box that will not take the file is not attached, and the site hears nothing', () => {
+    vi.stubGlobal('DataTransfer', FakeDataTransfer);
+    const el = fileBox(false);
+    const change = vi.fn();
+    const handed = vi.fn();
+    el.addEventListener('change', change);
+    expect(fillFileInput(el, CV, handed)).toBe(false);
+    expect(change).not.toHaveBeenCalled();
+    expect(handed).not.toHaveBeenCalled();
   });
 });

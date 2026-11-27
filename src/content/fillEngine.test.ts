@@ -178,6 +178,88 @@ describe('FillEngine — learning from what the user types', () => {
     e.stop();
   });
 
+  it('says whether the page is a form — something on it was recognised', () => {
+    document.body.innerHTML = '<label for="h">Subject</label><input id="h">';
+    const onAnswer = vi.fn<(a: UserAnswer) => void>();
+    const e = engine({ onAnswer });
+    e.start();
+    e.sweep();
+    userAnswers($('h'), 'Question about my order');
+    expect(onAnswer.mock.calls[0][0].onForm).toBe(false);
+    e.stop();
+
+    document.body.innerHTML = '<label for="fn">First name</label><input id="fn"><label for="n">Notice period</label><input id="n">';
+    const onForm = vi.fn<(a: UserAnswer) => void>();
+    const f = engine({ onAnswer: onForm });
+    f.start();
+    f.sweep();
+    userAnswers($('n'), '1 month');
+    expect(onForm.mock.calls[0][0]).toMatchObject({ onForm: true, before: { setAside: false, learnedField: false } });
+    f.stop();
+  });
+
+  it('says when the box held an answer remembered from a page', () => {
+    profile = {
+      ...profile,
+      customFields: [{ id: 'c_n', label: 'Notice period', kind: 'text', value: '1 month', keywords: [], learned: true }],
+    };
+    lessons = [{ id: 'l1', signature: { question: 'notice period', kind: 'text' }, target: { field: 'c_n' }, label: 'Notice period', createdAt: 0, hits: 0 }];
+    document.body.innerHTML = '<label for="n">Notice period</label><input id="n">';
+    const onAnswer = vi.fn<(a: UserAnswer) => void>();
+    const e = engine({ onAnswer });
+    e.start();
+    e.sweep();
+    expect($('n').value).toBe('1 month');
+    userAnswers($('n'), '2 weeks');
+    expect(onAnswer.mock.calls[0][0]).toMatchObject({
+      lessonId: 'l1',
+      before: { field: 'c_n', filled: true, filledValue: '1 month', source: 'lesson', learnedField: true },
+    });
+    e.stop();
+  });
+
+  it('a question set aside by an earlier lesson says so when the user answers it anyway', () => {
+    lessons = [{ id: 'l1', signature: { question: 'expected salary', kind: 'text' }, target: { ignore: true }, label: 'Expected salary', createdAt: 0, hits: 0 }];
+    document.body.innerHTML = '<label for="fn">First name</label><input id="fn"><label for="s">Expected salary</label><input id="s">';
+    const onAnswer = vi.fn<(a: UserAnswer) => void>();
+    const e = engine({ onAnswer });
+    e.start();
+    e.sweep();
+    userAnswers($('s'), '100k');
+    expect(onAnswer.mock.calls[0][0].before.setAside).toBe(true);
+    e.stop();
+  });
+
+  it('set aside on this page, by what the user just did, the next answer counts', () => {
+    document.body.innerHTML = '<label for="fn">First name</label><input id="fn">';
+    const onAnswer = vi.fn<(a: UserAnswer) => void>();
+    const e = engine({ onAnswer });
+    e.start();
+    e.sweep();
+    userAnswers($('fn'), '');
+    e.learned(e.rows[0].id, { ignore: true }, 'l1');
+    userAnswers($('fn'), 'Grace');
+    expect(onAnswer.mock.calls[1][0].before.setAside).toBe(false);
+    e.stop();
+  });
+
+  it('Undo puts a row back as it read, and writes nothing', () => {
+    document.body.innerHTML = '<label for="h">Preferred contact</label><input id="h">';
+    const e = engine();
+    e.start();
+    e.sweep();
+    userAnswers($('h'), 'ada@example.test');
+    const before = e.rowState(e.rows[0].id)!;
+    e.learned(e.rows[0].id, { field: 'email' }, 'l1');
+    expect(e.rows[0]).toMatchObject({ field: 'email', learned: true });
+    e.restoreRow(e.rows[0].id, before);
+    expect(e.rows[0].field).toBeUndefined();
+    expect(e.rows[0].learned).toBeFalsy();
+    expect(e.rows[0].answered).toBe(true);
+    expect($('h').value).toBe('ada@example.test');
+    e.stop();
+  });
+
   it('typing without leaving the box commits nothing — learning waits for the blur', () => {
     document.body.innerHTML = '<label for="h">Preferred contact</label><input id="h">';
     const onAnswer = vi.fn();

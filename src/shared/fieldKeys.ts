@@ -9,6 +9,11 @@
 import type { FieldKey, InputKind } from './types';
 
 export const TEXT_FIELDS: FieldKey[] = [
+  // The Latin spellings come before the names: a `given-name` box that says
+  // "English" scores for both at the autocomplete weight, and this order is the
+  // tie-break. The full name after the first and last: "First name in English"
+  // says "name in English" too.
+  'firstNameLatin', 'lastNameLatin', 'fullNameLatin',
   'firstName', 'lastName', 'fullName', 'email',
   // The parts of a number come before the whole: a box saying "Phone country code"
   // scores for both at the same weight, and this order is the tie-break.
@@ -33,11 +38,33 @@ export const LONG_TEXT_FIELDS: ReadonlySet<FieldKey> = new Set(['additionalInfo'
 export const FIELD_KINDS: Partial<Record<FieldKey, readonly InputKind[]>> = {};
 
 /**
+ * The words that say a name is wanted in Latin letters: "First name (in English)",
+ * "Name in Latin characters", "Romanized surname".
+ */
+export const LATIN_MARK = /\b(latin|english|roman(i[sz]ed|i[sz]ation)?|transliterat\w*)\b/;
+
+/**
+ * Words a box must say somewhere before a field is in the running at all — the
+ * mirror of `FIELD_EXCLUDES`, and like it read across every source. It gates the
+ * autocomplete token too: a `given-name` box is the Latin first name only when it
+ * says Latin.
+ */
+export const FIELD_REQUIRES: Partial<Record<FieldKey, RegExp[]>> = {
+  firstNameLatin: [LATIN_MARK],
+  lastNameLatin: [LATIN_MARK],
+  fullNameLatin: [LATIN_MARK],
+};
+
+/**
  * Words that take a box away from a field even when its own keywords match. "Local
  * phone number" says "phone", and is the local number's box, not the international
  * one's. (`\bnational\b` does not match inside "international".)
  */
 export const FIELD_EXCLUDES: Partial<Record<FieldKey, RegExp[]>> = {
+  // "First name (in English)" is the Latin spelling's box, not the name's.
+  firstName: [LATIN_MARK],
+  lastName: [LATIN_MARK],
+  fullName: [LATIN_MARK],
   phone: [/\blocal\b/, /\bnational\b/],
   // "Phone number (include area code)" asks for the whole number, area code and all.
   phoneCountryCode: [/\b(with|include|including|incl|plus)\b/],
@@ -53,13 +80,22 @@ export const FIELD_EXCLUDES: Partial<Record<FieldKey, RegExp[]>> = {
  * spelling on hand-written application forms — stays one word, and `\bfirst\b`
  * does not match inside it.
  */
+const FIRST_NAME = [/\bfirst ?name\b/, /\bgiven ?name\b/, /\bforename\b/, /\bfname\b/, /\bfirst\b/];
+const LAST_NAME = [/\blast ?name\b/, /\bfamily ?name\b/, /\bsurname\b/, /\blname\b/, /\blast\b/];
+const FULL_NAME = [
+  /\bfull ?name\b/, /\byour ?name\b/, /^name$/,
+  /\bcandidate ?name\b/, /\bapplicant ?name\b/,
+];
+
 export const FIELD_KEYWORDS: Record<FieldKey, RegExp[]> = {
-  firstName: [/\bfirst ?name\b/, /\bgiven ?name\b/, /\bforename\b/, /\bfname\b/, /\bfirst\b/],
-  lastName: [/\blast ?name\b/, /\bfamily ?name\b/, /\bsurname\b/, /\blname\b/, /\blast\b/],
-  fullName: [
-    /\bfull ?name\b/, /\byour ?name\b/, /^name$/,
-    /\bcandidate ?name\b/, /\bapplicant ?name\b/,
-  ],
+  firstName: FIRST_NAME,
+  lastName: LAST_NAME,
+  fullName: FULL_NAME,
+  // The same words, and `FIELD_REQUIRES` asks for a Latin mark beside them.
+  firstNameLatin: FIRST_NAME,
+  lastNameLatin: LAST_NAME,
+  // "Name in English", "English name": a bare "name" says the whole of it.
+  fullNameLatin: [...FULL_NAME, /^name\b/, /\b(english|latin) name\b/],
   email: [/\be ?mail\b/, /\be ?mail ?address\b/],
   // The international number: a box that only says "Phone" takes this one.
   phone: [
@@ -122,6 +158,7 @@ export const FIELD_ORDER: FieldKey[] = [
   'phoneCountryCode', 'phoneAfterCode', 'phonePrefix', 'phoneAfterPrefix',
   'phoneLocalPrefix', 'phoneLocalSuffix',
   'fullName', 'firstName', 'lastName',
+  'fullNameLatin', 'firstNameLatin', 'lastNameLatin',
   'linkedin', 'github', 'website', 'portfolio',
   'address', 'city', 'state', 'zip', 'country',
   'additionalInfo',
@@ -171,6 +208,9 @@ export const AUTOCOMPLETE_MAP: Partial<Record<FieldKey, string[]>> = {
   firstName: ['given-name'],
   lastName: ['family-name'],
   fullName: ['name'],
+  firstNameLatin: ['given-name'],
+  lastNameLatin: ['family-name'],
+  fullNameLatin: ['name'],
   email: ['email'],
   phone: ['tel'],
   phoneLocal: ['tel-national'],
@@ -192,6 +232,9 @@ export const FIELD_LABELS: Record<FieldKey, string> = {
   firstName: 'First name',
   lastName: 'Last name',
   fullName: 'Full name',
+  firstNameLatin: 'First name (Latin)',
+  lastNameLatin: 'Last name (Latin)',
+  fullNameLatin: 'Full name (Latin)',
   email: 'Email',
   phone: 'Phone (international)',
   phoneLocal: 'Phone (local)',

@@ -20,6 +20,10 @@ describe('newCustomField', () => {
     expect(isCustomId(f.id)).toBe(true);
     expect(f).toMatchObject({ label: 'Salary', kind: 'text', value: '90k', keywords: [] });
   });
+
+  it('dates the field, so answers can be listed newest first', () => {
+    expect(newCustomField('Salary', 'text', '', undefined, 1234).createdAt).toBe(1234);
+  });
 });
 
 describe('fieldLabel / fieldValue', () => {
@@ -53,6 +57,18 @@ describe('setFieldValue', () => {
 describe('keywordMatch', () => {
   it('matches a custom field by its label as a whole phrase', () => {
     expect(keywordMatch(profile(), 'how many years of experience do you have')).toBe('c_exp');
+  });
+
+  it('never matches a remembered answer by its name — only the wordings the user gave it', () => {
+    const p = profile({
+      customFields: [
+        { id: 'c_ref', label: 'Name', kind: 'text', value: 'Jane Doe', keywords: [], learned: true },
+        { id: 'c_n', label: 'Notice period', kind: 'text', value: '1 month', keywords: ['when can you start'], learned: true },
+      ],
+    });
+    expect(keywordMatch(p, 'name')).toBeUndefined();
+    expect(keywordMatch(p, 'notice period')).toBeUndefined();
+    expect(keywordMatch(p, 'when can you start')).toBe('c_n');
   });
 
   it('matches by an extra keyword', () => {

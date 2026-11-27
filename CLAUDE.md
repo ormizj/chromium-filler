@@ -30,16 +30,17 @@ assertion. New MCP servers load on Claude Code restart.
 For UI work also start `npm run dev` and open `http://localhost:5173/dev/`, which
 renders every surface against a mocked `chrome.*`, including a **390px phone
 frame**. `dev/frame.html?page=…` takes `popup`, `options`, `modal` and `chip`.
-The mock's seed is versioned (`full-v6` in `dev/mock-chrome.ts`): bump it
+The mock's seed is versioned (`full-v8` in `dev/mock-chrome.ts`): bump it
 whenever its shape changes, or a browser that ran the harness before keeps the old
 store.
 
 - **`page=modal`** renders the real review card over a fake posting.
   `&state=` picks the rendering: `long`, `flush`, `failed-fill`, `learned`
-  (learned, saved, answered and set-aside rows), `appeared-later`, `already-done`,
+  (remembered, saved, answered and set-aside rows), `appeared-later`, `already-done`,
   `nothing`, `empty`, `bare`, `pill-only`, and the pill's own states `watching`
-  ("On · learning"), `just-learned`, `saved` (with Undo; `&open=1` for the
-  card's note) and `paused`. `&queue=1` (or `&session=1`)
+  ("On · learning"), the learning notes with Undo — `remembered`, `updated`,
+  `wont-fill` (`&open=1` for the open card's note) — `just-learned` (a field-chip
+  choice, no Undo) and `paused`. `&queue=1` (or `&session=1`)
   makes it a queue tab. Most of these are reachable on a real page only by typing
   into it, which a screenshot cannot do.
 - **`page=chip`** is the queue chip beside the card's folded pill — the two marks
@@ -49,12 +50,12 @@ store.
   `&state=closed` (a recognised box), `open` (its menu, local → international),
   `new` ("Set field", dashed), `ignored` ("Not filled here") and `empty` (nothing
   in the profile fits). Reachable on a real page only by clicking into a box.
-- **`page=options`** takes `&state=profile|custom-fields|wordings|learned|typed` (the
+- **`page=options`** takes `&state=profile|answers|also-asked|wont-fill` (the
   Profile tab's sections, via the same `#tab&at=` deep links the extension uses),
-  `sync` (the Sync tab at its "What syncs" lists), `sync-guide`, `queue-added`
-  (one press of "Add to queue" — the result line with its Undo),
-  `queue-added-dialog` (the same press with "Add links in one press" off — the
-  dialog), and `fresh` (an
+  `sync` (the Sync tab at its "What syncs" lists), `documents` (the seeded
+  cover-letter file with Preview · Download beside an empty CV), `sync-guide`, `queue-added`
+  (one press of "Add to queue" — the result line with its Undo; it goes after ten
+  seconds, so hover it to keep it), and `fresh` (an
   empty store — the getting-started checklist).
 - **`&sync=synced|running|failed|confirm|never`** (on `page=options` or
   `page=popup`) makes the mock's account connected in that state — the Options
@@ -86,7 +87,10 @@ extension learns from the answers the user types (see Learning), and has no
 controls on a row. Do not reintroduce a Teach flow or the picker. Later that month
 one explicit control came back, deliberately, **on the page and not on the card**:
 the field chip beside the box the user is in (see The field chip). The card's rows
-still have no controls.
+still have no controls. At the end of November learning became **one rule** — next
+time, the same question gets what the user left in it — replacing a five-way
+decision the user could not predict, and the "Answers you've typed" records with
+answers remembered outright.
 
 ### How a page is filled
 
@@ -165,6 +169,27 @@ written, no row is added); any other upload for it is left empty, `attachedOnce`
 (done, "already attached once on this page"). Only a choice from the field chip
 attaches past it. The E2E `upload-widget.html` fixture holds it.
 
+**The attach is recorded when the file is handed over, never judged by what the box
+holds afterwards.** `fillFileInput(input, file, onHanded)` returns true once `files`
+took, and calls `onHanded` (the engine's `noteAttached`) *before* dispatching
+`input`/`change`. Many widgets take the file in their `change` handler and then empty
+the box (`value = ''`) for the next one; reading the box after the dispatch called
+that a failure, so nothing was recorded, the row stayed open, and every `reconsider()`
+(any lesson learned, any storage change in any tab), every Fill again and every
+re-draw sent the CV again. `upload-widget.html?clear=1` holds it (with
+`skipFilesOnForm` off, so the record stands alone).
+
+**A page that already shows the document has it** (`settings.skipFilesOnForm`, on;
+read only by the Controller). Before attaching into any upload, `pageHas` asks
+`pageShowsFile` (`content/uploads.ts`: the page's text, `aria-label` and `title`,
+our own UI skipped) for the file's name as a whole token (`shared/fileShown.ts`:
+`my_cv.pdf` is not `cv.pdf`). Shown → the document joins `attached` — no box on the
+page gets it, and the user's Remove does not bring it back — and the row is
+`attachedOnce` + `shownOnForm` ("cv.pdf is already on this page"). That is what
+covers a reload, a postback, a draft the site restored: a new page load knows only
+what the page shows, so a form that lost the file on reload (it is not shown) gets
+it again. `upload-widget.html?draft=1` holds it.
+
 Weight ≥ 5 is `high` and is filled; below is `low` — reported, never filled. The
 "text written above the box" source is weight 4 on purpose: it is loose ("Tell us
 about your first project" says "first").
@@ -228,68 +253,107 @@ fill's own rules (`optionFor`/`radioFor` for a select or radio group, normalized
 equality for text — or the same digits for two phone-shaped values, `samePhone`,
 so "+1 (555) 123-4567" is the stored "+1 555 123 4567" but the local number never
 equals the international one — the file name for an upload). `decideLearning`
-(`shared/learning.ts`, pure; `learningPolicy` is the one place the three learning
-settings are read) decides:
+(`shared/learning.ts`, pure; `learningPolicy` is the one place `learnFromTyping` is
+read) applies **one rule: next time, the same question gets what the user left in
+it.** In order:
 
-- **A saved detail is never overwritten from a page.** Only the mapping moves —
-  which field a box is. Typed over our fill: another field's value, if exactly one
-  holds it and it is distinctive → a lesson to that field (the international phone
-  over our local one moves the box to `phone`); the filled field's own value or
-  several fields → nothing; anything else → a record, and an `ignore` lesson unless
-  it is an edit of ours (`looksLikeEdit`: one contains the other, or a phone's last
-  7 digits) — we filled the wrong thing there. The profile is never touched.
-- **a first answer** (`fillEmptyDetails`, on by default) — the box was recognised
-  (`high`) as a detail the profile has **nothing** for, we did not fill it, and no
-  field holds the answer → the detail takes it (`Decision.save`,
-  `Controller.saveFirstAnswer`, which re-reads the field inside `mutateProfile` and
-  writes only if it is still empty; stamped, so it syncs). Not a checkbox, not an
-  upload. The pill says "Saved · <field>" with an **Undo** beside it for
-  `UNDO_FLASH_MS` (a sibling of the pill's button, `.cf-pill-pair`; the open card
-  shows the same note in its footer). Undo empties the detail again (only if it
-  still holds the saved value) and writes an `ignore` lesson for that input — a
-  first answer undone says the box was not that detail (a referee's name saved as
-  yours). The frame that saved it keeps `lastSave`; a subframe's Undo is reached by
-  `MSG.UNDO_TAB` → background → `MSG.UNDO_SAVE` to every frame, and the one holding
-  the token acts.
-- **exactly one field holds it** (and the row was not already a confident match
-  to it) → a lesson to that field. A low guess the user answered becomes a lesson
-  — what Confirm used to do.
-- **several fields hold it** → nothing; it fails closed.
-- **no field holds it** → a typed-answer *record*, never a lesson
-  (`rememberTypedAnswers`) — plus the `ignore` lesson above when it replaced our fill.
-- **emptied after we filled it** → an `ignore` lesson. Emptying never empties the
+- **nothing** — the switch off, a **checkbox** (one "Yes" would tick every consent
+  box), or a box **set aside** by a lesson from an earlier page (`before.setAside`:
+  `ignoredBy`, or an ignored row not learned on this page). Set aside *on* this page
+  by what the user just did, the latest answer counts instead.
+- **emptied after we filled it** → `ignore` ("Won't fill"). Emptying never empties the
   profile.
-- **a checkbox** → nothing (one "Yes" field would learn to tick every consent
-  box); **an answer that is not distinctive** (under 3 characters, yes/no/none,
-  1–2 digits) → record only, never a lesson.
+- **an upload** whose file is exactly one stored document → a link to it.
+- **one field holds it** and it is distinctive (≥3 characters, not yes/no/none, not
+  1–2 digits) *or* it is the field we guessed → **link**: a lesson to that field
+  (nothing if the row was already a confident match to it). Several fields hold it
+  and our guess is one → a link to the guess. A low guess the user answered becomes a
+  lesson — what Confirm used to do; the international phone over our local one moves
+  the box to `phone`.
+- **a first answer** — the box was recognised (`high`) as a detail the profile has
+  **nothing** for, we did not fill it → the detail takes it (`Decision.save`,
+  `Controller.saveFirstAnswer`, which re-reads the field inside `mutateProfile` and
+  writes only if it is still empty; stamped, so it syncs).
+- **long text** (textarea, contenteditable, >`MAX_REMEMBERED_LENGTH` = 120
+  characters) or **not on a form** (`onForm`: nothing in this frame was recognised —
+  the field chip's gate) → nothing. A paragraph written for one employer is wrong for
+  the next, and a contact form's "Subject" is not an application. Replacing our fill
+  there changes nothing either.
+- **the box held a learned answer** (`before.learnedField`) → **update** its value:
+  an answer remembered from a page follows the latest one, and every question it
+  fills follows with it.
+- **anything else** → **create**: a new answer kept for this question — a
+  `CustomField` with **`learned: true`**, named after the question (`answerName`),
+  kind `yesNo` for a yes/no, plus a lesson to it (`Controller.createAnswer`). Typed
+  over a fill a heuristic or a wording made, it is **narrow** (below).
 
-**A lesson only ever links a question to a value the user keeps in their
-profile.** Text the user typed into a box we did not fill is never filled anywhere
-on the strength of having been typed, and typing over our fill never changes the
-profile; the one write a page can cause is a first answer into an empty detail,
-which the user sees and can undo. A row a lesson decided keeps that lesson's signature when relearned
-(otherwise a fresh, less specific signature would sit beside it and the old one
-keep winning). `Controller.learn` serializes through a promise chain, stores the
-lesson (`teach` in `lessons.ts` — one per signature, replacing), and
-`engine.learned` updates the row in place without writing. The pill says
-"Learned · <field>" for a moment, even for a lesson learned in a subframe.
+**A saved detail is never overwritten from a page** — a built-in that holds a value,
+or a field the user made. Typing over one gives the *question* its own answer
+instead. The only page writes are a first answer into an *empty* detail, a new
+learned answer, and an update to a learned answer — every one named on the pill with
+Undo. **A learned answer's `label` is never a wording** (`phrasesFor` skips it): it
+is the question it came from, and "Name" as a wording would fill every name box. It
+fills the questions its lessons name, and any wordings the user adds; a second
+question answered with the same distinctive value links to it, so one answer
+gathers its questions.
 
-**Typed answers** (`shared/typedAnswers.ts`, storage key `typedAnswers`) count
-what was typed that no field holds — keyed by normalized value, up to 5 question
-labels each, capped at `MAX_ANSWERS`. Only one-line text, select and radio answers
-of ≤120 characters: nothing from a textarea or a rich-text editor (emails, chat)
-is ever recorded. Once per element per value per page. **This browser only** —
-unstamped and out of the snapshot: a count is not a last-writer-wins register,
-and it is a record of what was typed on arbitrary sites. Options → Profile →
-"Answers you've typed" lists them most-used first, with **Save as…** (a built-in,
-one of your own fields, or a new field named after the question, its other
-questions as wordings; it says what it would replace) and **Dismiss**.
+**Override lessons are narrow** (`narrowSignature`): a `create` or `ignore` that
+replaces a value a built-in heuristic or a wording filled keeps *every* part of the
+input (name, section, options), and one with nothing beyond its question is pinned to
+its `host`. `uniqueSignature` stops at the first form unique on the page — for a lone
+"Name" box on a wizard's referee step that is just "name", and the referee would take
+over every "Name" box on the web. Links stay minimal and global. A row a lesson
+decided keeps that lesson's signature when relearned (otherwise a fresh, less
+specific signature would sit beside it and the old one keep winning).
 
-Lessons and custom fields **sync**, like the profile (see Syncing).
-Options → Profile lists them: "Your own fields" (cards: name, kind, answer,
-"Answers questions like" chips), "Other ways sites ask for these" (extra wordings
-for the built-ins, behind a disclosure), "What it has learned" (lessons by field,
-with Forget; `index`/`host` lessons are flagged), and "Answers you've typed".
+**Every learning is named on the pill with an Undo** for `UNDO_FLASH_MS` —
+"Remembered · Notice period", "Updated · Notice period", "Won't fill · Expected
+salary" (`LearnNote`, `labels.learnText`; a sibling of the pill's button,
+`.cf-pill-pair`; the open card shows the same note in its footer). A field-chip
+choice is named for a moment without one: the menu is where it is changed. The frame
+that learned it keeps a `LearnEvent` (the row as it was — `engine.rowState` — the
+lesson before at that signature, a created field, a written value); Undo puts all of
+it back (`undoLearn`: deletes a created answer, restores a value only if the field
+still holds the new one, restores the old lesson, `engine.restoreRow`), and a
+question that was **new** (or a box taken for an empty detail) is then set aside, so
+the next form does not learn it all over again. The box stays the user's for the rest
+of the page (`undone`). A subframe's Undo: `MSG.UNDO_TAB` → background →
+`MSG.UNDO_LEARN` to every frame, and the one holding the token acts.
+
+`Controller.learn` serializes through a promise chain, stores the lesson (`teach` in
+`lessons.ts` — one per signature, replacing), and `engine.learned` updates the row in
+place without writing; its tag reads **Remembered**.
+
+Lessons and custom fields **sync**, like the profile (see Syncing). Options → Profile
+shows them as **one card per answer**: under the details form, **"Also asked as"** —
+a card for each built-in that fills other questions (its wordings, editable, and the
+questions remembered for it, quoted, each with ×; `lessonNote` writes "in “reference
+1”", "on site.com only", "by position" beside a lesson tied to more than its words)
+and one "Add a wording" row for any detail; **"Your answers"** (`#custom-section`) —
+the user's own and the learned ones, newest first (`createdAt`), each with its answer
+and "Fills questions like" (wordings plus learned questions), a learned one marked;
+and **"Won't fill"** — the `ignore` lessons, each with Fill again. The page redraws
+them when lessons or custom fields change elsewhere, unless focus is inside one.
+
+### Names in two scripts
+A name written in another script (Hebrew, Cyrillic…) is kept twice: `firstName`/
+`lastName`/`fullName` as written, and `firstNameLatin`/`lastNameLatin`/`fullNameLatin`
+in Latin letters (`shared/nameScript.ts`). A box that says *latin / english /
+romanized / transliterated* (`LATIN_MARK`) is the Latin field's outright:
+`FIELD_REQUIRES` keeps the Latin fields out of any box without the mark —
+autocomplete included, so `given-name` alone is the name as written — and
+`FIELD_EXCLUDES` keeps the plain ones out of a box with it. A box that just says
+"First name" is decided in `classify` step 2b (gated by `settings.preferLatinNames`,
+read only by the Controller): a *heuristic* match to a plain name becomes the Latin
+one when the question is in Latin letters (`isLatinScript`; any letter of another
+script makes it not), the profile keeps the Latin spelling, and no box that says
+"English" took it already. **Only towards Latin, never back**: a form asked in
+another script with the name as written empty is left for the user, whose answer is
+then a first answer with Undo — filling it with the English name would have them
+type over our fill, and that learns an `ignore`. Lessons and the user's wordings are
+never switched. Options → Profile gives the six their own "Name" heading at the top
+of Your details (`#name-fields`, then "Contact and address", then "Phone number"; one
+form, one Save).
 
 ### Phone numbers in parts
 Forms ask for a number in pieces: a dial-code list and the rest, a prefix and the
@@ -380,7 +444,7 @@ the popup as a quiet "Reset this page" link.
 `labels.FLOW_TEXT`: `alreadyDone` (the job database has this URL as `done` —
 shown first, Skip retired), `empty` (the profile has nothing to fill with —
 worded about the profile, never the page), `nothing` (a page whose questions are
-all new — answer them and they are learned), `watching` (nothing on the page at
+all new — answer them and each is remembered), `watching` (nothing on the page at
 all — the card opened from the always-on pill), `ready` ("Filled — submit on the site when you
 are ready"). The quiet states ride in the footer.
 
@@ -420,10 +484,10 @@ count a posting finished in another tab without a reload.
   order: Job queue (stats + session panel) → **Add to the queue** (`#import-section`:
   paste, **one press** of `#add-urls`, and `#add-result` beside the button says
   "Added 10 links to the queue" with an **Undo**, which tombstones exactly those —
-  the line stays until the next add or the box is typed in, never on a timer, so the
-  Undo cannot vanish from under the user. With `settings.addLinksInOnePress` off
-  (read only in `addFromPaste`) the `#add-dialog` modal says it instead and has to
-  be closed) → Postings, newest first
+  there is no dialog. The line goes after `ADD_RESULT_MS` (10s), on the next add, or
+  when the box is typed in; the clock stops while the pointer is on the line or focus
+  is in it, so the Undo never vanishes from under the hand reaching for it) →
+  Postings, newest first
   (`lastAddedAt`), ten at a time (`PAGE_SIZE`).
 - **The sync badge** — a `.chip` in the Options top bar (every tab; a link to the
   Sync tab) and a line in the popup footer: "Synced · 2 min ago", "Syncing…",
@@ -570,7 +634,7 @@ disclosure wraps into a second column and hangs off the card.
 `src/shared/types.ts` is the source of truth. Everything persists in
 `chrome.storage.local` via typed wrappers in `storage.ts`:
 
-- `profile` — `values` (the 17 built-in text fields), `keywords` (extra wordings
+- `profile` — `values` (the 20 built-in text fields), `keywords` (extra wordings
   per built-in field), `customFields` (`CustomField`: `c_` id, label, kind
   `text`/`longText`/`yesNo`, value, keywords). `normalizeProfile` reads any older
   shape (the old unused `custom` map is dropped).
@@ -580,17 +644,21 @@ disclosure wraps into a second column and hangs off the card.
   content scripts share the *page's* origin, so not extension IndexedDB). A stored
   doc carries `uploadedAt` (set by `setDoc`; it travels with the doc unit, so it
   syncs); `getDoc` falls back to the doc's `docStamps` time for a file stored
-  before that field existed. Options shows "uploaded <day>" beside the file.
-- `typedAnswers` — `TypedAnswer[]` (see Learning). This browser only: written raw,
-  never stamped, never in the snapshot.
+  before that field existed. Options shows "uploaded <day>" beside the file, with
+  **Download** (an anchor download, under its own name) and **Preview** (a new tab
+  on a blob URL). Preview is an allowlist (`shared/docPreview.ts` `previewType`:
+  PDF, PNG/JPEG/GIF/WebP, plain text) and the blob takes *that* type, never the
+  stored one — a blob made there has the extension's origin, so an HTML or SVG file
+  must never open as a page. A Word file has Download only.
 - `profileStamps`, `lessonStamps`, `settingsStamps`, `docStamps` — when each
   synced unit last changed (see Syncing). Written in the same `set` as the data,
   by `stampedSet`; every save of synced state goes through it.
 - `dropRetiredKeys` (on update) removes what older builds left: `jobDetails`,
-  `siteConfigs`, and the `RETIRED_SETTINGS` inside the settings (`exportOptions`,
-  `openCardOnQueueTabs`, `modalFullscreen`, …).
+  `siteConfigs`, the `typedAnswers` counts, and the `RETIRED_SETTINGS` inside the
+  settings (`exportOptions`, `openCardOnQueueTabs`, `modalFullscreen`,
+  `addLinksInOnePress`, `fillEmptyDetails`, `rememberTypedAnswers`, …).
 
-`FieldKey` is the built-in eighteen plus the six derived phone parts (above) (`resume` = the CV file; `additionalInfo` is
+`FieldKey` is the built-in twenty-one plus the six derived phone parts (above) (`resume` = the CV file; `additionalInfo` is
 the box most forms end on — Lever's `name="comments"`, "Additional information" —
 a `LONG_TEXT_FIELDS` member, a text area in Options, matched in a text area or a
 one-line box alike, but never on the singular "comment" (a blog's box); `phone` is
@@ -753,7 +821,7 @@ Two browser profiles on different Google accounts, one state: **everything**,
 except the card's `modalLayout` (a rectangle measured
 against *one* screen — replicating it is the stranding `clampLayout` exists to
 undo), the `syncEnabled` and `syncAutomatically` switches, the on/off switch (`fillAutomatically` — a
-pause on the browser in front of you), the typed answers, and the OAuth client and
+pause on the browser in front of you), and the OAuth client and
 tokens. Those are `LOCAL_SETTINGS` (`syncUnits.ts`) and `DEVICE_ONLY_TEXT`; every other
 setting syncs, including one added later, unless it is named there.
 
@@ -764,7 +832,7 @@ the synced settings by their `SETTINGS_HELP` titles, `LOCAL_SCOPE_TEXT:
 Record<LocalSetting, …>` — so a new family of synced data fails typecheck until
 it is worded, and `help.test.ts` asserts every setting is on exactly one side.
 
-The wire format (`syncState.ts`, `SYNC_SCHEMA` 3) is `{ schema, jobUrls, state }`:
+The wire format (`syncState.ts`, `SYNC_SCHEMA` 4) is `{ schema, jobUrls, state }`:
 
 - **`jobUrls` is the storage format verbatim** — no mapping layer to drift. Its
   merge: **`history` is set-unioned and `status` is *derived* from it** (newest
@@ -810,6 +878,10 @@ Things that follow, each with a test:
   not-yet-updated browsers keep syncing their job lists without a word. Schema 1
   and 2 files (an old backup, the remote file on first run) are read as a job
   list with no other state.
+- **Schema 4 is schema 3's shape with learned answers in it.** A schema-3 build would
+  read a learned answer's name ("Name") as a wording and fill it everywhere, so it is
+  refused there ("update this device"); a schema-3 file is read here whole
+  (`SAME_SHAPE`).
 - **Forward compatibility is a one-shot decision.** `JobLogStatus` is
   deliberately open (`| (string & {})`), unknown entry fields survive by spreading
   both sides, and a unit this build cannot place is carried in the uploaded
@@ -920,9 +992,10 @@ deep-links there rather than carrying a copy, and `CONCEPT_HELP.syncClient` says
 - **Never submit.** Nothing in the extension presses a site's submit button, and
   nothing may. Filling is the whole job; the user submits on the site.
 - **No per-site configs.** Everything the extension learns is global and keyed on
-  the input (`InputSignature`), never on the site — the one exception is an input
-  with no words and no usable name, pinned to its `host` because a global lesson on
-  "an unlabelled box" would match one everywhere.
+  the input (`InputSignature`), never on the site — the exceptions are an input with
+  no words and no usable name, and an override lesson with nothing beyond its
+  question (`narrowSignature`), each pinned to its `host` because a global lesson
+  there would match boxes everywhere that it was never about.
 - **Signatures match exactly and fail closed.** A lesson applies only when every
   stored part is equal; one that matches two inputs on a page fills neither.
   Never add fuzzy matching — a wrong value in an employer's form is worse than a
@@ -931,17 +1004,22 @@ deep-links there rather than carrying a copy, and `CONCEPT_HELP.syncClient` says
   again one the user typed in (detected by `isTrusted`). Nothing writes over a
   value — learning least of all: the box holds the answer it learned from. The
   field chip writes only into an empty box or over our own untouched fill.
-- **A saved profile value is never overwritten from a page.** Only the mapping
-  (which field a box is) moves. The one profile write a page may cause is a first
-  answer into an *empty* detail, from a box confidently recognised as it, always
-  with an Undo. Do not bring back corrections of a saved value.
-- **Learn on a committed answer, never on a plain blur**, and only ever link a
-  question to a value the user keeps in their profile. Our own fills focus and
+- **A saved profile value is never overwritten from a page** — a built-in that
+  holds a value, or a field the user made. Typing over one gives that *question* its
+  own answer. A page may write only a first answer into an *empty* detail, a new
+  learned answer, or a learned answer's new value — always named on the pill with an
+  Undo. Do not bring back corrections of a saved value.
+- **Learn on a committed answer, never on a plain blur.** Our own fills focus and
   blur every box with *trusted* focus events; `change` is the signal (see
-  Learning). Typed text that no field holds is a record, never filled.
+  Learning). One rule: the same question gets what the user left in it — never long
+  text, never a tick box, never on a page where nothing was recognised. A learned
+  answer's name is never a wording.
 - **A document goes into an upload at most once per page.** A site re-drawing its
   upload box is not a new question; filling each re-draw sent the CV over and over
   and undid the site's Remove. Only "Reset this page" or the field chip passes it.
+  The attach counts from the moment the file is handed over (`onHanded`), never from
+  what the box holds after the site's handler — widgets empty it. A document the page
+  already shows by name is attached nowhere on it (`skipFilesOnForm`).
 - **The field chip appears only when the user moves into a box** — a press on it
   or its label, or Tab — never on a trusted `focus()` from the site or our fill,
   and only on a form (something recognised in the frame). It is the one control on

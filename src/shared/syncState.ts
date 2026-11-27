@@ -41,8 +41,17 @@ import type { JobLogStatus, JobStatusEvent, JobUrlEntry, Lesson } from './types'
  * instead and says to update. Schema 1 and 2 files — an old backup, or the
  * remote file the first time an updated device syncs — are still read
  * (`upgradeSnapshot`), as a job list with nothing else.
+ *
+ * 4 is the same shape, with answers remembered from pages among the custom fields
+ * (`CustomField.learned`). A schema-3 build would read such an answer's name — the
+ * question it was learned from, "Name" — as a wording, and fill it into every box
+ * that asks for a name. Bumped, it refuses and says to update. A schema-3 file is
+ * read whole: nothing in it means anything different here.
  */
-export const SYNC_SCHEMA = 3;
+export const SYNC_SCHEMA = 4;
+
+/** Older schemas whose `state` is read as it is. */
+const SAME_SHAPE = new Set([3]);
 
 /**
  * What travels between devices, and what a backup file holds.
@@ -72,16 +81,17 @@ export function isSupportedSnapshot(value: unknown): value is Snapshot {
   const s = value as Partial<Snapshot> | null;
   if (!s || typeof s !== 'object' || !Array.isArray(s.jobUrls)) return false;
   if (s.schema === 1 || s.schema === 2) return true;
-  return s.schema === SYNC_SCHEMA && isMap(s.state);
+  return (s.schema === SYNC_SCHEMA || SAME_SHAPE.has(s.schema as number)) && isMap(s.state);
 }
 
 /**
  * Lift an older snapshot to the current shape: its job list, and no other state.
  * What schema 2 also carried — captured posting text and older builds' site
- * configs — has no reader any more and is dropped.
+ * configs — has no reader any more and is dropped. Schema 3 is the same shape, whole.
  */
 export function upgradeSnapshot(s: Snapshot): Snapshot {
   if (s.schema === SYNC_SCHEMA) return s;
+  if (SAME_SHAPE.has(s.schema)) return { ...s, schema: SYNC_SCHEMA };
   return { schema: SYNC_SCHEMA, jobUrls: s.jobUrls, state: {} };
 }
 

@@ -28,6 +28,8 @@
         international one over it) moves the box to the international number.
       - "Tell us more about yourself", which nothing recognises: the field menu binds
         it to Additional information.
+      - "Notice period" and "Are you over 18?", which nothing the user keeps answers:
+        the answer typed there is remembered for that question.
     -->
     <h1>Platform Engineer — QuestionBoard</h1>
     <form id="q-form">
@@ -56,6 +58,15 @@
 
       <label for="q-local-phone">Local phone</label>
       <input id="q-local-phone" type="tel" />
+
+      <label for="q-notice">Notice period</label>
+      <input id="q-notice" />
+
+      <fieldset id="q-adult">
+        <legend>Are you over 18?</legend>
+        <label><input type="radio" name="adult" value="y" id="adult-yes" /> Yes</label>
+        <label><input type="radio" name="adult" value="n" id="adult-no" /> No</label>
+      </fieldset>
 
       <label for="q-more">Tell us more about yourself</label>
       <textarea id="q-more" rows="3"></textarea>

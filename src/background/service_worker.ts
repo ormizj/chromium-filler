@@ -57,10 +57,10 @@ chrome.runtime.onMessage.addListener((msg: Message, sender, sendResponse) => {
     if (tabId != null) chrome.tabs.sendMessage(tabId, { type: MSG.RUN }).catch(() => {});
     return false;
   }
-  // The card's Undo, to whichever frame saved the correction.
+  // The card's Undo, to whichever frame learned what it takes back.
   if (msg.type === MSG.UNDO_TAB) {
     const tabId = sender.tab?.id;
-    if (tabId != null) chrome.tabs.sendMessage(tabId, { type: MSG.UNDO_SAVE, token: msg.token }).catch(() => {});
+    if (tabId != null) chrome.tabs.sendMessage(tabId, { type: MSG.UNDO_LEARN, token: msg.token }).catch(() => {});
     return false;
   }
   if (msg.type === MSG.OPEN_URLS) {

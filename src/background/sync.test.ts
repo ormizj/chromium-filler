@@ -442,13 +442,13 @@ describe('syncOnStartup', () => {
 /**
  * The remote file as a build from before full-state sync left it: a job list,
  * captured text and other builds' site configs. Read as the job list alone, and
- * rewritten in the current shape — at schema 3, which that older build refuses
- * rather than overwriting.
+ * rewritten in the current shape — at the current schema, which that older build
+ * refuses rather than overwriting.
  */
 describe('a remote file from an older build', () => {
   beforeEach(ready);
 
-  it('reads a schema-1 or schema-2 file and writes it back as schema 3', async () => {
+  it('reads a schema-1 or schema-2 file and writes it back at the current schema', async () => {
     for (const schema of [1, 2]) {
       google.seed(JSON.stringify({
         schema, jobUrls: [entry('https://a.example/1')], jobDetails: {}, siteConfigs: [{ id: 'x' }],

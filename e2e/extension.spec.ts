@@ -198,11 +198,9 @@ async function lessonFor(label: string) {
   return found!;
 }
 
-async function readTypedAnswers(): Promise<Array<{ key: string; count: number; field?: string }>> {
-  return onExtensionPage((p) => p.evaluate(async () => (await chrome.storage.local.get('typedAnswers')).typedAnswers ?? []));
-}
+interface StoredField { id: string; label: string; kind: string; value: string; keywords: string[]; learned?: boolean }
 
-async function readProfile(): Promise<{ values: Record<string, string> }> {
+async function readProfile(): Promise<{ values: Record<string, string>; customFields: StoredField[] }> {
   return onExtensionPage((p) => p.evaluate(async () => (await chrome.storage.local.get('profile')).profile));
 }
 
@@ -211,8 +209,20 @@ async function resetProfile(): Promise<void> {
   await onExtensionPage((p) => p.evaluate(async (profile) => { await chrome.storage.local.set({ profile }); }, PROFILE));
 }
 
+/** Forget every lesson, and every answer remembered from a page. */
 async function clearLearning(): Promise<void> {
-  await onExtensionPage((p) => p.evaluate(async () => { await chrome.storage.local.set({ lessons: [], typedAnswers: [] }); }));
+  await onExtensionPage((p) => p.evaluate(async () => {
+    const { profile } = await chrome.storage.local.get('profile');
+    const kept = profile
+      ? { profile: { ...profile, customFields: (profile.customFields ?? []).filter((f: { learned?: boolean }) => !f.learned) } }
+      : {};
+    await chrome.storage.local.set({ lessons: [], ...kept });
+  }));
+}
+
+/** The answers remembered from pages, as stored. */
+async function learnedFields(): Promise<StoredField[]> {
+  return ((await readProfile()).customFields ?? []).filter((f) => f.learned);
 }
 
 const filesIn = (page: Page, sel: string) => page.locator(sel).evaluate(
@@ -302,6 +312,65 @@ test('UploadKit: the CV is uploaded once, and the site\'s Remove sticks', async 
 });
 
 /*
+ * The other widget: it takes the file, lists it, and empties the same box. The attach
+ * is on record from the moment the file was handed over, so nothing that looks at the
+ * page again — a profile change in Options, a lesson learned, Fill again — sends it twice.
+ */
+test('UploadKit: a box the site empties after taking the CV is not sent it again', async () => {
+  const page = await context.newPage();
+  const uploads = () => page.evaluate(() => (window as unknown as { __uploads: number }).__uploads);
+  // The page lists the name it took, which `skipFilesOnForm` would also catch: off,
+  // so this holds the attach record on its own.
+  await patchSettings({ skipFilesOnForm: false });
+  try {
+    await page.goto(urlFor('upload-clears'));
+    await expect(page.locator('#uploaded')).toHaveText('cv.pdf', { timeout: 20_000 });
+    expect(await filesIn(page, '#resume')).toEqual([]);
+    expect(await uploads()).toBe(1);
+
+    // A change in storage makes every tab look again at what is still open.
+    await onExtensionPage((p) => p.evaluate(async () => {
+      const { profile } = await chrome.storage.local.get('profile');
+      await chrome.storage.local.set({ profile: { ...profile, values: { ...profile.values, city: 'Elsewhere' } } });
+    }));
+    await page.waitForTimeout(1_500);
+    expect(await uploads()).toBe(1);
+
+    await openCard(page);
+    // Attached — not "Not attached yet", which is what an emptied box used to read as.
+    await expect(row(page, 'Résumé').locator('small')).toHaveText(/· cv\.pdf$/);
+    await page.locator('.cf-footer-actions > button', { hasText: 'Fill again' }).click();
+    await page.waitForTimeout(1_500);
+    expect(await uploads()).toBe(1);
+  } finally {
+    await patchSettings({ skipFilesOnForm: true });
+    await resetProfile();
+    await page.close();
+  }
+});
+
+/*
+ * A page that already shows the CV — a draft the site kept, a reload after the upload —
+ * has it. Neither its box nor any other gets it again.
+ */
+test('UploadKit: a page that already shows the CV is not sent it', async () => {
+  const page = await context.newPage();
+  const uploads = () => page.evaluate(() => (window as unknown as { __uploads: number }).__uploads);
+  try {
+    await page.goto(urlFor('upload-draft'));
+    await expect(page.locator('#email')).toHaveValue('ada@example.com', { timeout: 20_000 });
+    await page.waitForTimeout(1_500);
+    expect(await uploads()).toBe(0);
+    expect(await filesIn(page, '#resume')).toEqual([]);
+
+    await openCard(page);
+    await expect(row(page, 'Résumé').locator('small')).toHaveText(/cv\.pdf is already on this page/);
+  } finally {
+    await page.close();
+  }
+});
+
+/*
  * A phone number asked for in parts. Each box gets its part of the user's number —
  * read off the two numbers in the profile, never stored — and a box too short for a
  * whole number never gets one.
@@ -349,6 +418,33 @@ test('ThreeBox: a US number fills three boxes; one that does not split that way 
     await page.reload();
     await expect(page.locator('#area')).toHaveValue('555', { timeout: 20_000 });
     expect(await boxes()).toEqual(['555', '123', '4567']);
+  } finally {
+    await page.close();
+    await resetProfile();
+  }
+});
+
+test('TwoScripts: the English boxes take the Latin name, the Hebrew ones the name as written', async () => {
+  const page = await context.newPage();
+  try {
+    await onExtensionPage((p) => p.evaluate(async (profile) => {
+      await chrome.storage.local.set({
+        profile: {
+          ...profile,
+          values: {
+            ...profile.values,
+            firstName: 'אדה', lastName: 'לאבלייס', fullName: 'אדה לאבלייס',
+            firstNameLatin: 'Ada', lastNameLatin: 'Lovelace', fullNameLatin: 'Ada Lovelace',
+          },
+        },
+      });
+    }, PROFILE));
+    await page.goto(urlFor('latin-names'));
+    await expect(page.locator('#email')).toHaveValue('ada@example.com', { timeout: 20_000 });
+    await expect(page.locator('#en-first')).toHaveValue('Ada');
+    await expect(page.locator('#en-last')).toHaveValue('Lovelace');
+    await expect(page.locator('#he-first')).toHaveValue('אדה');
+    await expect(page.locator('#he-last')).toHaveValue('לאבלייס');
   } finally {
     await page.close();
     await resetProfile();
@@ -447,7 +543,7 @@ test('Questions: a question learned on one site fills the same question on anoth
   await clearLearning();
 });
 
-test('Questions: typing over a filled value never changes your profile — that box stops being filled', async () => {
+test('Questions: typing over a filled value never changes your profile — the question gets its own answer, narrowly', async () => {
   await clearLearning();
   const page = await context.newPage();
   try {
@@ -461,20 +557,20 @@ test('Questions: typing over a filled value never changes your profile — that 
     await expect(page.locator('[data-cf-tag]', { hasText: 'First name' })).toBeVisible();
 
     await answer(page.locator('#ref1-name'), 'Grace Hopper');
+    await expect(page.locator('.cf-pill-text')).toHaveText('Remembered · Name');
     const lesson = await lessonFor('Name');
-    expect(lesson.target).toEqual({ ignore: true });
-    // Only that box: the lesson remembers its section.
+    // Only that box: an answer over a built-in's fill keeps every part of the input.
     expect(lesson.signature.section).toBe('reference 1');
+    const [field] = await learnedFields();
+    expect(field).toMatchObject({ label: 'Name', value: 'Grace Hopper', learned: true });
+    expect(lesson.target).toEqual({ field: field.id });
     expect((await readProfile()).values.fullName).toBe('Ada Lovelace');
     await expect(page.locator('#ref1-name')).toHaveValue('Grace Hopper');
-    await expect(page.locator('.cf-pill-text')).not.toHaveText(/^Saved/);
     await page.close();
 
     const again = await context.newPage();
     await again.goto(urlFor('questions'));
-    await expect(again.locator('#q-email')).toHaveValue('ada@example.com', { timeout: 20_000 });
-    await again.waitForTimeout(500);
-    await expect(again.locator('#ref1-name')).toHaveValue('');
+    await expect(again.locator('#ref1-name')).toHaveValue('Grace Hopper', { timeout: 20_000 });
     await again.close();
   } finally {
     if (!page.isClosed()) await page.close();
@@ -493,9 +589,11 @@ test('Questions: an empty detail takes your first answer, with an Undo that empt
 
     await answer(page.locator('#q-linkedin'), 'linkedin.com/in/ada');
     await expect.poll(async () => (await readProfile()).values.linkedin).toBe('linkedin.com/in/ada');
-    await expect(page.locator('.cf-pill-text')).toHaveText('Saved · LinkedIn');
+    await expect(page.locator('.cf-pill-text')).toHaveText('Remembered · LinkedIn');
+    // Into the empty detail, not a new answer of its own.
+    expect(await learnedFields()).toEqual([]);
     await openCard(page);
-    await expect(row(page, 'LinkedIn profile').locator('.cf-tag')).toHaveText(ACTION_LABELS.saved);
+    await expect(row(page, 'LinkedIn profile').locator('.cf-tag')).toHaveText(ACTION_LABELS.learned);
 
     // Undo: the detail is empty again, and that box is set aside.
     await page.locator('.cf-undo').click();
@@ -594,30 +692,102 @@ test('Field chip: "Don\'t fill this box" empties our fill and stops filling it',
   }
 });
 
-test('Questions: an answer no field holds is kept as a typed answer, listed in Options', async () => {
+test('Questions: an answer no field holds is remembered, and the next form that asks gets it', async () => {
   await clearLearning();
   const page = await context.newPage();
-  await page.goto(urlFor('questions'));
-  await expect(page.locator('#q-email')).toHaveValue('ada@example.com', { timeout: 20_000 });
-  await answer(page.locator('#q-preferred'), 'Countess');
-  await expect.poll(async () => (await readTypedAnswers()).find((a) => a.key === 'countess'))
-    .toMatchObject({ count: 1 });
-  // Not one of the user's details: nothing is learned, and the profile is untouched.
-  expect((await readLessons()).some((l) => l.label === 'Preferred name')).toBe(false);
-  expect((await readProfile()).values.firstName).toBe('Ada');
-  await page.close();
-
-  // Options lists it, most used first, ready to save.
-  const opts = await context.newPage();
   try {
-    await opts.goto(`chrome-extension://${extId}/src/options/options.html#profile&at=typed-section`);
+    await page.goto(urlFor('questions'));
+    await expect(page.locator('#q-email')).toHaveValue('ada@example.com', { timeout: 20_000 });
+    await expect(page.locator('#q-notice')).toHaveValue('');
+    await answer(page.locator('#q-notice'), '1 month');
+    await expect(page.locator('.cf-pill-text')).toHaveText('Remembered · Notice period');
+    const [field] = await learnedFields();
+    expect(field).toMatchObject({ label: 'Notice period', kind: 'text', value: '1 month' });
+    expect((await lessonFor('Notice period')).target).toEqual({ field: field.id });
+    await openCard(page);
+    await expect(row(page, 'Notice period').locator('.cf-tag')).toHaveText(ACTION_LABELS.learned);
+    await page.close();
+
+    // Another site asking the same question gets the same answer.
+    const ats = await context.newPage();
+    await ats.goto(`${HOSTS.employer}/sites/questions.html`);
+    await expect(ats.locator('#q-notice')).toHaveValue('1 month', { timeout: 20_000 });
+
+    // A different answer there: the remembered one follows it — the same answer, updated.
+    await answer(ats.locator('#q-notice'), '2 weeks');
+    await expect(ats.locator('.cf-pill-text')).toHaveText('Updated · Notice period');
+    await expect.poll(async () => (await learnedFields()).map((f) => [f.id, f.value]))
+      .toEqual([[field.id, '2 weeks']]);
+    await ats.close();
+
+    // Options lists it under Your answers, marked, with the question it fills.
+    const opts = await context.newPage();
+    await opts.goto(`chrome-extension://${extId}/src/options/options.html#profile&at=custom-section`);
     await opts.waitForFunction(() => document.body.dataset.ready === '1');
-    const typed = opts.locator('#typed-list .typed-row', { hasText: 'Countess' });
-    await expect(typed).toContainText('typed 1×');
-  } finally {
+    const card = opts.locator(`.custom-card[data-field="${field.id}"]`);
+    await expect(card).toHaveClass(/is-learned/);
+    await expect(card.locator('.chip-learned')).toContainText('“Notice period”');
     await opts.close();
+  } finally {
+    if (!page.isClosed()) await page.close();
+    await clearLearning();
   }
+});
+
+test('Questions: Undo forgets a remembered answer and leaves the question to you', async () => {
   await clearLearning();
+  const page = await context.newPage();
+  try {
+    await page.goto(urlFor('questions'));
+    await expect(page.locator('#q-email')).toHaveValue('ada@example.com', { timeout: 20_000 });
+    await answer(page.locator('#q-notice'), '1 month');
+    await expect(page.locator('.cf-pill-text')).toHaveText('Remembered · Notice period');
+    await page.locator('.cf-undo').click();
+    await expect.poll(async () => (await learnedFields()).length).toBe(0);
+    await expect.poll(async () => (await readLessons()).find((l) => l.label === 'Notice period')?.target)
+      .toEqual({ ignore: true });
+    await expect(page.locator('#q-notice')).toHaveValue('1 month');
+    // The box is the user's on this page: answering again teaches nothing.
+    await answer(page.locator('#q-notice'), '3 months');
+    await page.waitForTimeout(500);
+    expect(await learnedFields()).toEqual([]);
+    await page.close();
+
+    const again = await context.newPage();
+    await again.goto(urlFor('questions'));
+    await expect(again.locator('#q-email')).toHaveValue('ada@example.com', { timeout: 20_000 });
+    await again.waitForTimeout(500);
+    await expect(again.locator('#q-notice')).toHaveValue('');
+    await again.close();
+  } finally {
+    if (!page.isClosed()) await page.close();
+    await clearLearning();
+  }
+});
+
+test('Questions: a "Yes" is remembered for its own question, and for no other', async () => {
+  await clearLearning();
+  const page = await context.newPage();
+  try {
+    await page.goto(urlFor('questions'));
+    await expect(page.locator('#q-email')).toHaveValue('ada@example.com', { timeout: 20_000 });
+    // A press, as a user makes it: a script's selectOption is not trusted, and is not learned from.
+    await page.locator('#adult-yes').click();
+    await expect(page.locator('.cf-pill-text')).toHaveText('Remembered · Are you over 18?');
+    const [field] = await learnedFields();
+    expect(field).toMatchObject({ kind: 'yesNo', value: 'Yes' });
+    // The visa question is still the visa field's — a "Yes" links nothing else.
+    expect((await readLessons()).map((l) => l.label)).toEqual(['Are you over 18?']);
+    await page.close();
+
+    const again = await context.newPage();
+    await again.goto(urlFor('questions'));
+    await expect(again.locator('#adult-yes')).toBeChecked({ timeout: 20_000 });
+    await again.close();
+  } finally {
+    if (!page.isClosed()) await page.close();
+    await clearLearning();
+  }
 });
 
 test('Questions: a box you typed in is never written over, even by a new lesson', async () => {
@@ -1434,15 +1604,14 @@ test('Sync: the tab lists what syncs and what stays on this browser', async () =
     await expect(page.locator('#sync-scope-local-title')).toHaveText('Stays on this browser');
     await expect(synced).toBeVisible();
     await expect(local).toBeVisible();
-    for (const text of ['Your job list', 'Your details', 'Your own fields', 'What it has learned', 'Your CV']) {
+    for (const text of ['Your job list', 'Your details', 'Your answers', 'The questions they fill', 'Your CV']) {
       await expect(synced).toContainText(text);
     }
-    await expect(synced).toContainText('Learn from what you type');
+    await expect(synced).toContainText('Remember what you answer');
     await expect(local).toContainText('Where the card sits');
     await expect(local).toContainText('OAuth client');
-    // The on/off switch pauses this browser only, and what you typed stays here.
+    // The on/off switch pauses this browser only.
     await expect(local).toContainText('The on/off switch');
-    await expect(local).toContainText('Answers you’ve typed');
     await expect(synced).not.toContainText('Where the card sits');
     await expect(synced).not.toContainText('Fill and learn on this browser');
     await page.click('#sync-scope-heading');
@@ -1493,6 +1662,8 @@ test('Options: one press adds the links from a mess, and says what it already ha
   await seedJobUrls([jobEntry('https://board.example/jobs/1')]);
 
   await onExtensionPage(async (page) => {
+    // The line's timeout is ten seconds; the page's clock is ours to run.
+    await page.clock.install();
     await page.click('#tab-queue');
     await page.fill('#urls-paste', [
       'Have a look at https://board.example/jobs/1 today',
@@ -1501,26 +1672,58 @@ test('Options: one press adds the links from a mess, and says what it already ha
     ].join('\n'));
     await page.click('#add-urls');
 
-    // Deduped on the way in, and added on the one press — no dialog to close. The
+    // Deduped on the way in, and added on the one press — no dialog at all. The
     // one already in the queue is counted: "nothing happened" and "nothing needed
     // to" read the same.
     const result = page.locator('#add-result');
     await expect(result).toBeVisible();
     await expect(result).toContainText('Added 1 link to the queue');
     await expect(result).toContainText('1 was already in it.');
-    await expect(page.locator('#add-dialog')).toBeHidden();
+    await expect(page.locator('dialog')).toHaveCount(0);
     await expect(page.locator('#urls-paste')).toHaveValue('');
 
-    // The line outlives the status line's timeout, and goes once the box is typed in.
-    await page.waitForTimeout(3500);
+    // The line outlives the status line's timeout, then goes on its own.
+    await page.clock.runFor(3_500);
     await expect(result).toBeVisible();
-    await page.fill('#urls-paste', 'next');
+    await page.clock.runFor(7_000);
     await expect(result).toBeHidden();
   });
 
   expect((await readJobUrls()).map((e) => e.url).sort()).toEqual([
     'https://board.example/jobs/1', 'https://board.example/jobs/2',
   ]);
+});
+
+test('Options: the added-links line holds while the pointer is on it, and goes when the box is typed in', async () => {
+  await seedJobUrls([]);
+
+  await onExtensionPage(async (page) => {
+    await page.clock.install();
+    await page.click('#tab-queue');
+    await page.fill('#urls-paste', 'https://hold.example/jobs/1');
+    await page.click('#add-urls');
+    const result = page.locator('#add-result');
+    await expect(result).toContainText('Added 1 link to the queue');
+
+    // Reaching for the Undo stops the clock: it cannot vanish from under the hand.
+    await page.hover('#add-undo-inline');
+    await page.clock.runFor(15_000);
+    await expect(result).toBeVisible();
+
+    // Moving away starts it again, in full.
+    await page.mouse.move(0, 0);
+    await page.clock.runFor(5_000);
+    await expect(result).toBeVisible();
+    await page.clock.runFor(6_000);
+    await expect(result).toBeHidden();
+
+    // A later add brings it back; typing the next paste takes it down at once.
+    await page.fill('#urls-paste', 'https://hold.example/jobs/2');
+    await page.click('#add-urls');
+    await expect(result).toBeVisible();
+    await page.fill('#urls-paste', 'next');
+    await expect(result).toBeHidden();
+  });
 });
 
 test('Options: the Undo beside the button takes the links back out, and the same paste adds them again', async () => {
@@ -1548,43 +1751,13 @@ test('Options: the Undo beside the button takes the links back out, and the same
   expect((await readJobUrls()).filter((e) => e.status === 'new')).toHaveLength(2);
 });
 
-test('Options: with "Add links in one press" off, the add opens the dialog, whose Undo and Done still work', async () => {
-  await seedJobUrls([]);
-  await patchSettings({ addLinksInOnePress: false });
-  const paste = 'https://dialog.example/jobs/1 https://dialog.example/jobs/2';
-
-  try {
-    await onExtensionPage(async (page) => {
-      await page.click('#tab-queue');
-      await page.fill('#urls-paste', paste);
-      await page.click('#add-urls');
-      const dialog = page.locator('#add-dialog');
-      await expect(dialog).toContainText('Added 2 links to the queue');
-      await expect(page.locator('#add-result')).toBeHidden();
-
-      await page.click('#add-undo');
-      await expect(dialog).toBeHidden();
-      await expect(page.locator('#urls-list')).toContainText('No postings yet');
-
-      await page.fill('#urls-paste', paste);
-      await page.click('#add-urls');
-      await expect(dialog).toContainText('Added 2 links to the queue');
-      await page.click('#add-done');
-      await expect(dialog).toBeHidden();
-      await expect(page.locator('#urls-list li')).toHaveCount(2);
-    });
-  } finally {
-    await patchSettings({ addLinksInOnePress: true });
-  }
-});
-
 test('Options: nothing link-shaped in the box says so, rather than adding nothing', async () => {
   await onExtensionPage(async (page) => {
     await page.click('#tab-queue');
     await page.fill('#urls-paste', 'just some prose with no links in it');
     await page.click('#add-urls');
     await expect(page.locator('#extract-status')).toContainText('No links found');
-    await expect(page.locator('#add-dialog')).toBeHidden();
+    await expect(page.locator('#add-result')).toBeHidden();
   });
 });
 
@@ -1613,6 +1786,44 @@ test('Options: the stored CV says when it was uploaded', async () => {
     });
     await expect(page.locator('#cv-current')).toContainText('dated-cv.pdf');
     await expect(page.locator('#cv-current')).toContainText('uploaded');
+  });
+});
+
+test('Options: a stored CV can be downloaded and previewed', async () => {
+  await onExtensionPage(async (page) => {
+    await page.click('#tab-profile');
+    // Nothing stored, nothing to open.
+    await page.click('#clear-cv');
+    await expect(page.locator('#cv-actions')).toBeHidden();
+
+    const pdf = Buffer.from('%PDF-1.4 preview me');
+    await page.setInputFiles('#cv-input', { name: 'my-cv.pdf', mimeType: 'application/pdf', buffer: pdf });
+    await expect(page.locator('#cv-current')).toContainText('my-cv.pdf');
+    await expect(page.locator('#preview-cv')).toBeVisible();
+
+    // Download: the file under its own name, byte for byte.
+    const [download] = await Promise.all([page.waitForEvent('download'), page.click('#download-cv')]);
+    expect(download.suggestedFilename()).toBe('my-cv.pdf');
+    const saved = await download.path();
+    expect(fs.readFileSync(saved!)).toEqual(pdf);
+
+    // Preview: a new tab on a blob of the extension's own origin.
+    const [tab] = await Promise.all([page.context().waitForEvent('page'), page.click('#preview-cv')]);
+    expect(tab.url()).toMatch(/^blob:chrome-extension:\/\//);
+    await tab.close();
+
+    // A Word file cannot be shown in a tab — Download only.
+    await page.setInputFiles('#cv-input', {
+      name: 'my-cv.docx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      buffer: Buffer.from('PK word'),
+    });
+    await expect(page.locator('#cv-current')).toContainText('my-cv.docx');
+    await expect(page.locator('#preview-cv')).toBeHidden();
+    await expect(page.locator('#download-cv')).toBeVisible();
+
+    await page.click('#clear-cv');
+    await expect(page.locator('#cv-actions')).toBeHidden();
   });
 });
 
@@ -1705,6 +1916,25 @@ test('Options: the phone numbers have their own heading in Your details, and sav
   }));
 });
 
+test('Options: the names have their own heading, with their Latin spellings, and save with the form', async () => {
+  await onExtensionPage(async (page) => {
+    await page.click('#tab-profile');
+    const group = page.locator('#name-fields');
+    await expect(page.locator('#name-heading')).toHaveText('Name');
+    await expect(group.locator('[data-field]')).toHaveCount(6);
+    await expect(group.locator('[data-field="firstName"]')).toHaveValue('Ada');
+    await expect(page.locator('#profile-fields [data-field="firstName"]')).toHaveCount(0);
+
+    await group.locator('[data-field="firstNameLatin"]').fill('Ada');
+    await page.click('#save-profile');
+    await expect(page.locator('#profile-status')).toContainText('Saved');
+    const values = await page.evaluate(async () =>
+      ((await chrome.storage.local.get('profile')).profile as { values: Record<string, string> }).values);
+    expect(values.firstNameLatin).toBe('Ada');
+  });
+  await resetProfile();
+});
+
 test('Options: the profile saves, and only the fields it owns', async () => {
   await onExtensionPage(async (page) => {
     await page.click('#tab-profile');
@@ -1728,12 +1958,14 @@ test('Options: the profile saves, and only the fields it owns', async () => {
   }));
 });
 
-test('Options: a field of your own is added, answered, and worded', async () => {
+test('Options: an answer of your own is added, answered, and worded — at the top', async () => {
   await onExtensionPage(async (page) => {
     await page.click('#tab-profile');
-    const before = await page.locator('.custom-card').count();
+    const before = await page.locator('#custom-fields .custom-card').count();
     await page.click('#custom-add');
-    const card = page.locator('.custom-card').nth(before);
+    // Newest first.
+    const card = page.locator('#custom-fields .custom-card').first();
+    await expect(card.locator('.custom-name')).toHaveValue('New answer');
     await card.locator('.custom-name').fill('Notice period');
     await card.locator('.custom-name').press('Tab');
     await card.locator('.custom-value').fill('1 month');
@@ -1755,19 +1987,39 @@ test('Options: a field of your own is added, answered, and worded', async () => 
   });
 });
 
-test('Options: what it has learned is listed by field, and can be forgotten', async () => {
-  await setLessons([{
-    id: 'l1', signature: { question: 'given name', kind: 'text' }, target: { field: 'firstName' },
-    label: 'Given name', taughtOn: 'jobs.example', createdAt: Date.now(), hits: 3,
-  }]);
+test('Options: the questions your details fill are listed under them, and Won\'t fill gives a question back', async () => {
+  await setLessons([
+    {
+      id: 'l1', signature: { question: 'preferred contact', kind: 'text' }, target: { field: 'email' },
+      label: 'Preferred contact', taughtOn: 'jobs.example', createdAt: Date.now(), hits: 3,
+    },
+    {
+      id: 'l2', signature: { question: 'expected salary', kind: 'text', host: 'jobs.example' }, target: { ignore: true },
+      label: 'Expected salary', taughtOn: 'jobs.example', createdAt: Date.now(), hits: 0,
+    },
+  ]);
   await onExtensionPage(async (page) => {
     await page.click('#tab-profile');
-    const group = page.locator('.learned-group', { hasText: 'First name' });
-    await expect(group.locator('.learned-q')).toHaveText('“Given name”');
-    await expect(group).toContainText('used 3 times');
-    await group.getByRole('button', { name: /Forget/ }).click();
-    await expect(page.locator('.learned-group')).toHaveCount(0);
-    await expect(page.locator('#learned-empty')).toBeVisible();
+    const card = page.locator('#also-list .also-card', { hasText: 'Email' });
+    await expect(card.locator('.chip-learned')).toContainText('“Preferred contact”');
+    await card.getByRole('button', { name: /Stop filling “Preferred contact”/ }).click();
+    await expect(page.locator('#also-list .also-card')).toHaveCount(0);
+
+    const set = page.locator('#wontfill-list .learned-row', { hasText: 'Expected salary' });
+    await expect(set).toContainText('on jobs.example only');
+    await set.getByRole('button', { name: /Fill “Expected salary” again/ }).click();
+    await expect(page.locator('#wontfill-empty')).toBeVisible();
+
+    // A wording added to any detail gets its card.
+    await page.locator('#wording-field').selectOption('firstName');
+    await page.locator('#wording-text').fill('Christian name');
+    await page.click('#wording-add');
+    await expect(page.locator('#also-list .also-card', { hasText: 'First name' }).locator('.chipedit-chip'))
+      .toContainText('Christian name');
+    await page.evaluate(async () => {
+      const { profile } = await chrome.storage.local.get('profile');
+      await chrome.storage.local.set({ profile: { ...profile, keywords: {} } });
+    });
   });
   expect(await readLessons()).toEqual([]);
 });

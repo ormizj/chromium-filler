@@ -3,7 +3,7 @@
  * content script. Keep payloads structured-clone friendly (no DOM, no functions).
  */
 
-import type { FieldMatch } from './types';
+import type { FieldMatch, LearnNote } from './types';
 import type { QueueProgress } from './queue';
 import type { SnapshotSummary } from './syncSnapshot';
 
@@ -27,13 +27,13 @@ export const MSG = {
   /** content (the card's Fill again) -> background: send RUN to every frame of this tab. */
   FILL_TAB: 'CF_FILL_TAB',
   /**
-   * content (the card's Undo) -> background: send UNDO_SAVE to every frame of this
-   * tab. A first answer saved to the profile is undone by the frame that saved it —
-   * it holds the input.
+   * content (the card's Undo) -> background: send UNDO_LEARN to every frame of this
+   * tab. What was learned from an answer is undone by the frame that learned it — it
+   * holds the input.
    */
   UNDO_TAB: 'CF_UNDO_TAB',
-  /** background -> every frame: the frame whose saved answer carries `token` undoes it. */
-  UNDO_SAVE: 'CF_UNDO_SAVE',
+  /** background -> every frame: the frame whose learning carries `token` undoes it. */
+  UNDO_LEARN: 'CF_UNDO_LEARN',
   /** options -> background: open a batch of URLs in new tabs. */
   OPEN_URLS: 'CF_OPEN_URLS',
   /** popup/content -> background: open the options page. */
@@ -151,13 +151,12 @@ export type Message =
       doc: string;
       rows: FieldMatch[];
       frameId?: number;
-      learned?: string;
-      /** A first answer this frame just saved to the profile — the top frame offers its Undo. */
-      saved?: { label: string; token: string };
+      /** What this frame just learned from an answer — the top frame names it, with its Undo. */
+      learn?: LearnNote & { token: string };
     }
   | { type: typeof MSG.FILL_TAB }
   | { type: typeof MSG.UNDO_TAB; token: string }
-  | { type: typeof MSG.UNDO_SAVE; token: string }
+  | { type: typeof MSG.UNDO_LEARN; token: string }
   | { type: typeof MSG.OPEN_URLS; urls: string[] }
   // `hash` deep-links to a tab (`profile`, `queue`, `help`, …); `at` names a
   // section on it and `focus` a control inside that, because a tab on its own is

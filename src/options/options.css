@@ -66,6 +66,17 @@ h3:has(> .cf-help-btn) {
   margin: var(--space-5) 0 0;
 }
 
+/* A caption under a subsection heading (Name) introduces a grid, not a section:
+   it sits close to both. Its `?` stays inline, right after the last word — as a
+   flex row the wrapped text took the width and pushed the `?` to the edge. */
+h3 + .hint {
+  margin: calc(-1 * var(--space-2)) 0 var(--space-3);
+}
+.hint > .cf-help-btn {
+  vertical-align: middle;
+  margin-left: var(--space-1);
+}
+
 /* ---------------- Tabs ---------------- */
 
 /**
@@ -390,6 +401,28 @@ input[type='file']::file-selector-button {
   font-size: var(--text-sm);
   color: var(--muted);
 }
+
+/* Preview · Download beside it: quiet, so Remove stays the one loud control; on a
+   phone they wrap under the line rather than squeezing the filename. */
+.doc-held {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+}
+.doc-held > .doc-current {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.doc-actions {
+  display: flex;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+}
+.doc-actions[hidden] {
+  display: none;
+}
 input[type='checkbox'] {
   min-height: 0;
 }
@@ -485,7 +518,7 @@ button.primary:disabled {
 }
 
 /* What one press of "Add to queue" added, and its Undo — a line of the button's
-   row that stays put, unlike the status beside it, which clears itself. */
+   row that outlasts the status beside it, and holds while hovered or focused. */
 .add-result {
   display: inline-flex;
   align-items: center;
@@ -998,41 +1031,6 @@ label.fld.inline input {
   text-align: center;
   color: var(--muted);
   font-size: var(--text-md);
-}
-
-/**
- * "Added 10 links to the queue" with its Undo. A native modal `<dialog>`: the
- * Undo waits for the user instead of timing out as the toast's does, and the
- * browser handles focus, Escape and the inert page behind it.
- */
-.dialog {
-  width: min(420px, calc(100vw - 32px));
-  padding: var(--space-6);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
-  background: var(--bg);
-  color: var(--fg);
-  box-shadow: var(--shadow-2);
-}
-.dialog::backdrop {
-  background: var(--scrim);
-}
-.dialog h2 {
-  margin: 0 0 var(--space-2);
-}
-.dialog .hint {
-  margin: 0;
-}
-.dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-3);
-  margin-top: var(--space-6);
-}
-@media (max-width: 640px) {
-  .dialog-actions button {
-    flex: 1 1 0;
-  }
 }
 
 /* ---------------- Confirm + undo ---------------- */
@@ -1909,10 +1907,10 @@ label.check .cf-help-btn {
 }
 
 
-/* ---------------- Your own fields ---------------- */
+/* ---------------- Your answers ---------------- */
 
-/* A field is a card on the recessed body: its name and kind on one line with
-   Remove held at the end, then its answer, then the wordings it answers. */
+/* An answer is a card on the recessed body: its name and kind on one line with
+   Remove held at the end, then its answer, then the questions it fills. */
 .custom-list {
   display: flex;
   flex-direction: column;
@@ -2035,29 +2033,72 @@ input.chipedit-input:focus {
   box-shadow: none;
 }
 
-.wordings {
+/* A question an answer taught the field, as against a wording the user typed:
+   quoted, because it is matched as the whole question, and with what ties it to
+   more than its words written small beside it — never as a tooltip. */
+.chip-learned {
+  max-width: 100%;
+}
+.chip-learned > span {
+  overflow-wrap: anywhere;
+}
+.chip-note {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  margin-left: var(--space-1);
+}
+
+/* ---------------- Also asked as ---------------- */
+
+/* Under the details form, inside the same section: a sub-head and the cards of
+   the details that fill other questions — the name, the value it fills them with,
+   and the questions — then one row to add a wording to any detail. */
+.also-asked {
+  margin-top: var(--space-5);
+}
+.also-head {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
 }
-.wording-row {
-  display: grid;
-  grid-template-columns: 140px 1fr;
-  align-items: center;
-  gap: var(--space-3);
+.also-value {
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
 }
-.wording-name {
-  font-size: var(--text-md);
-  color: var(--fg);
+/* One line on a desktop — the page's bare controls are full width, so each says
+   its own share here — and the picker on a line of its own on a phone. */
+.add-wording {
+  flex-wrap: nowrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+.add-wording select {
+  flex: 0 1 12rem;
+  width: auto;
+  min-width: 0;
+}
+.add-wording input {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+.add-wording button {
+  flex: none;
 }
 @media (max-width: 640px) {
-  .wording-row {
-    grid-template-columns: 1fr;
-    gap: var(--space-1);
+  .add-wording {
+    flex-wrap: wrap;
+  }
+  .add-wording select {
+    flex: 1 1 100%;
   }
 }
 
-/* ---------------- What it has learned ---------------- */
+/* ---------------- Won't fill ---------------- */
+
 
 .learned {
   display: flex;
@@ -2107,33 +2148,3 @@ input.chipedit-input:focus {
   flex: none;
 }
 
-/* ---------------- Answers you've typed ---------------- */
-
-/* The same rows as What it has learned, with a Save as choice where Forget was.
-   On a phone the choice drops under the answer rather than squeezing it to a
-   word per line. */
-.typed-actions {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-.typed-actions select {
-  max-width: 14rem;
-}
-.typed-replaces {
-  flex: 1 0 100%;
-}
-@media (max-width: 640px) {
-  .typed-row {
-    flex-wrap: wrap;
-  }
-  .typed-actions {
-    flex: 1 1 100%;
-  }
-  .typed-actions select {
-    flex: 1 1 auto;
-    max-width: none;
-    min-width: 0;
-  }
-}

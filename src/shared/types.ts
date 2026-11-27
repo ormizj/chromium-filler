@@ -9,6 +9,11 @@ export type FieldKey =
   | 'firstName'
   | 'lastName'
   | 'fullName'
+  // The same three in Latin letters, for a user whose name is written in another
+  // script — what an English form wants (`shared/nameScript.ts`).
+  | 'firstNameLatin'
+  | 'lastNameLatin'
+  | 'fullNameLatin'
   | 'email'
   | 'phone'
   | 'phoneLocal'
@@ -84,13 +89,17 @@ export interface CvFile {
 }
 
 /**
- * A field the user defined themselves, for the questions the built-in eighteen do
+ * A field the user defined themselves, for the questions the built-in twenty-one do
  * not cover — "Years of experience", "Do you need sponsorship?", a salary figure.
  *
  * It is matched by its `keywords`: whole phrases compared against what an input
  * asks (`shared/questionText.ts`), the user's own wording rather than a regex. The
- * label counts as a keyword too, so a field named "Notice period" answers a box
- * labelled "Notice period" with nothing else configured.
+ * label of a field the user made counts as a keyword too, so a field named "Notice
+ * period" answers a box labelled "Notice period" with nothing else configured.
+ *
+ * A field can also be an answer the extension *remembered* from a page (`learned`):
+ * the user answered a question nothing else held, and the answer was kept for that
+ * question (`learning.ts`). Its lessons say which questions it fills.
  */
 export interface CustomField {
   /** `c_` + random — never a `FieldKey`, so the two id spaces cannot meet. */
@@ -105,6 +114,16 @@ export interface CustomField {
   value: string;
   /** Extra question wordings this field answers, beyond its label. */
   keywords: string[];
+  /**
+   * Remembered from an answer on a page, not made in Options. Its `label` is the
+   * question it was learned from — a name, **never a wording**: a remembered answer
+   * called "Name" must not fill every box that says "name" (`keywordMatch`). It fills
+   * the questions its lessons name, and its value follows the latest answer typed
+   * over it — unlike a field the user made, which a page never changes.
+   */
+  learned?: true;
+  /** When it was added — Options lists answers newest first. Absent on older fields. */
+  createdAt?: number;
 }
 
 export type CustomFieldKind = 'text' | 'longText' | 'yesNo';
@@ -172,27 +191,17 @@ export interface Lesson {
 }
 
 /**
- * An answer the user typed that none of their fields holds — counted, never filled.
- * Options → "Answers you've typed" lists them, most used first, so the user can
- * save the ones they keep giving as a value (`typedAnswers.ts`).
- *
- * Kept on this browser only (`chrome.storage.local` → `typedAnswers`, unstamped,
- * not in the sync snapshot): a count is not a last-writer-wins register, and this
- * is a record of what was typed on arbitrary sites.
+ * What the extension just learned from an answer, as the pill and the card name it
+ * for a moment, with an Undo beside it: an answer remembered (or a question linked to
+ * one of the user's values), an answer it had remembered updated, or a question left
+ * to the user. Worded in `labels.ts`.
  */
-export interface TypedAnswer {
-  /** `normalizeAnswer(value)` — the record's identity. */
-  key: string;
-  /** As the user last typed it. */
-  value: string;
-  kind: InputKind;
-  count: number;
-  /** The questions it answered, as the pages worded them — most recent first, a few at most. */
-  questions: string[];
-  /** The field it was typed over, when it replaced one of our fills. */
-  field?: FieldId;
-  firstAt: number;
-  lastAt: number;
+export type LearnVerb = 'remembered' | 'updated' | 'wontFill';
+
+export interface LearnNote {
+  verb: LearnVerb;
+  /** The answer's name — or, for `wontFill`, the question's. */
+  label: string;
 }
 
 export type MatchConfidence = 'high' | 'low' | 'none';
@@ -251,6 +260,11 @@ export interface FieldMatch {
    * the same file again, and again. Counts as done.
    */
   attachedOnce?: boolean;
+  /**
+   * …because the page already showed the document by name when we went to attach it
+   * — the site had it before us (`settings.skipFilesOnForm`). Set with `attachedOnce`.
+   */
+  shownOnForm?: boolean;
   /** A lesson says to leave this question alone. Stays in place, needs nothing. */
   ignored?: boolean;
 }
@@ -332,23 +346,12 @@ export interface Settings {
    */
   fillAutomatically: boolean;
   /**
-   * When the user answers a question with a value their profile already holds,
-   * remember that the question is that field — on every site. See `learning.ts`.
-   */
-  learnFromTyping: boolean;
-  /**
-   * Count the answers the user types that no profile field holds, for Options →
-   * "Answers you've typed". A record is never filled; it waits for the user to save
-   * it as a value.
-   */
-  rememberTypedAnswers: boolean;
-  /**
-   * A detail the profile has nothing for takes the first answer the user types into a
-   * box confidently recognised as it. Never a detail that holds a value: a saved
-   * detail is never overwritten from a page. The card offers Undo for a moment. See
+   * Remember what the user answers: next time, the same question gets what they left
+   * in it — one of their values, or an answer kept for that question. A saved detail
+   * is never overwritten from a page; an empty one takes the first answer. See
    * `learning.ts`.
    */
-  fillEmptyDetails: boolean;
+  learnFromTyping: boolean;
   /**
    * Clicking into a box offers a small field chip beside it — "Phone (local) ▾",
    * "Set field ▾" — whose menu says what fills that box: one of the values the user
@@ -362,6 +365,21 @@ export interface Settings {
    * as before. Read in one place: the Controller's `splitPhones`.
    */
   splitPhoneNumbers: boolean;
+  /**
+   * A box that just says "First name" (or last, or full) and asks in Latin letters
+   * takes the Latin spelling of the name, when the profile keeps one; a box asked in
+   * another script takes the name as written. Off, such a box always takes the name
+   * as written. Read in one place: the Controller's `latinNames`.
+   */
+  preferLatinNames: boolean;
+  /**
+   * Before attaching the CV or the cover letter, look for its file name on the page:
+   * a page that shows it already has it — a draft the site kept, a page reloaded after
+   * the upload, a file attached by hand — and no box on it gets it again, nor after
+   * the user removes it. Off, only what this page load attached itself counts. Read in
+   * one place: the Controller's `skipFilesOnForm`.
+   */
+  skipFilesOnForm: boolean;
   /**
    * Keep the pill on every page while the extension is on, so the user can always
    * see that it is filling and learning — not only once something was filled.
@@ -397,13 +415,6 @@ export interface Settings {
    * `background/session.ts`.
    */
   queueTurnsOn: boolean;
-  /**
-   * "Add to queue" queues the pasted links on the one press and says what it added
-   * on a line beside the button, with an Undo that stays until the next add. Off,
-   * the old dialog opens instead and has to be closed. Read in one place:
-   * `addFromPaste` in `options/options.ts`.
-   */
-  addLinksInOnePress: boolean;
   /**
    * Where the review card sits, and how big it is, on desktop.
    *

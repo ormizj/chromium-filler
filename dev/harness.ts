@@ -66,10 +66,15 @@ async function bootPage(name: 'popup' | 'options'): Promise<void> {
   // extension itself uses, so the harness lands where a real link would.
   const deepLinks: Record<string, string> = {
     profile: 'profile',
+    // Your answers: the ones the user made and the ones remembered from forms.
+    answers: 'profile&at=custom-section',
     'custom-fields': 'profile&at=custom-section',
-    learned: 'profile&at=learned-section',
-    typed: 'profile&at=typed-section',
-    wordings: 'profile&at=wordings',
+    // The other questions the built-in details fill, under the details form.
+    'also-asked': 'profile&at=also-asked',
+    // The questions set aside, with Fill again.
+    'wont-fill': 'profile&at=wontfill-section',
+    // The two stored documents: the seeded cover letter with Preview · Download, no CV.
+    documents: 'profile&at=cv-section',
     // The Sync tab, at its "What syncs" lists.
     sync: 'sync&at=sync-scope-heading',
   };
@@ -78,17 +83,12 @@ async function bootPage(name: 'popup' | 'options'): Promise<void> {
   await import(/* @vite-ignore */ `${base}/${name}.ts`);
 
   // The Queue tab right after one press of "Add to queue", over the list the links
-  // just joined: the line beside the button with its Undo (`queue-added`), or —
-  // with "Add links in one press" off — the dialog (`queue-added-dialog`). The
-  // setting is written each time, because the mock's store outlives the visit.
-  if (state === 'queue-added' || state === 'queue-added-dialog') {
+  // just joined: the line beside the button with its Undo. It goes on its own
+  // after ADD_RESULT_MS — hover it to keep it for a screenshot.
+  if (state === 'queue-added') {
     const add = async () => {
       const paste = document.getElementById('urls-paste') as HTMLTextAreaElement | null;
       if (!paste) return;
-      const { settings } = await chrome.storage.local.get('settings');
-      await chrome.storage.local.set({
-        settings: { ...(settings as object), addLinksInOnePress: state === 'queue-added' },
-      });
       paste.value = [
         'Saw these today: https://jobs.acme.test/postings/2001 and',
         'https://careers.widget.dev/postings/2002, plus https://boards.example/postings/1000 again.',
@@ -101,13 +101,6 @@ async function bootPage(name: 'popup' | 'options'): Promise<void> {
       obs.disconnect();
       void add();
     }).observe(document.body, { attributes: true, attributeFilter: ['data-ready'] });
-  }
-
-  // A closed <details> is a state a screenshot cannot reach: opening it takes a
-  // click, and the whole point of the harness is that it does not.
-  if (state === 'wordings') {
-    const panel = document.getElementById('wordings') as HTMLDetailsElement | null;
-    if (panel) panel.open = true;
   }
 
   // Help → Setting up sync, reached the way a user reaches it: the Sync tab's
@@ -249,26 +242,32 @@ const MODAL_STATES: Record<string, Partial<ModalData>> = {
       match('City', 'city', 'high', false, { kind: 'text', kept: true, valueToFill: 'London' }),
     ],
   },
-  // What typing does to the report: a question learned from the user's answer, one
-  // they answered that is not one of their details, and one set aside because they
-  // typed over our fill with something unrelated.
+  // What answering does to the report: a question linked to one of the user's
+  // details, a new answer remembered under its own question, a long answer that was
+  // not kept, one set aside because they emptied our fill, and a first answer saved
+  // into an empty detail.
   learned: {
     matches: [
-      match('How did you hear about us?', undefined, 'none', false, { answered: true }),
+      match('Tell us why you want this job', undefined, 'none', false, { kind: 'textarea', answered: true }),
       match('Where are you based?', 'city', 'high', false, { source: 'lesson', learned: true, answered: true, valueToFill: 'London' }),
+      match('Notice period', 'c_notice', 'high', false, { source: 'lesson', learned: true, answered: true, fieldLabel: 'Notice period', valueToFill: '1 month' }),
       match('Last employer', undefined, 'none', false, { learned: true, ignored: true, answered: true }),
-      match('LinkedIn profile', 'linkedin', 'high', false, { kind: 'url', answered: true, saved: true, valueToFill: 'linkedin.com/in/ada' }),
+      match('LinkedIn profile', 'linkedin', 'high', false, { kind: 'url', answered: true, saved: true, fieldLabel: 'LinkedIn', valueToFill: 'linkedin.com/in/ada' }),
       ...REPORT.slice(2),
     ],
   },
   // The always-on pill on a page with nothing to fill: "On · learning". Folded,
   // because that is how every page shows it.
   watching: { matches: [] },
-  // The pill naming a field it just learned, for the moment it does.
-  'just-learned': { flash: { learned: 'City' } },
-  // A first answer just saved into an empty detail: the pill names it, with Undo
-  // beside it. `&open=1` shows the same note in the open card's footer.
-  saved: { flash: { saved: 'LinkedIn', undo: true } },
+  // What an answer just taught, named on the pill with Undo beside it — a new answer
+  // remembered, a remembered answer updated, a question left to the user. `&open=1`
+  // shows the same note in the open card's footer.
+  remembered: { flash: { learn: { verb: 'remembered', label: 'Notice period' }, undo: true } },
+  updated: { flash: { learn: { verb: 'updated', label: 'Notice period' }, undo: true } },
+  'wont-fill': { flash: { learn: { verb: 'wontFill', label: 'Expected salary' }, undo: true } },
+  // A choice from the field chip, named for a moment — no Undo: the menu is where
+  // it is changed.
+  'just-learned': { flash: { learn: { verb: 'remembered', label: 'City' } } },
   // The card's switch just turned the extension off: the pill says so, then goes.
   paused: { on: false, flash: { paused: true } },
   // Fields that arrived after the first sweep — the form behind "Apply now".
@@ -318,9 +317,10 @@ function bootModal(): void {
   let modal: FillerModal;
   modal = new FillerModal(modalCallbacks(() => modal));
   // The pill states are the folded card; the rest open on the report.
-  // `saved` is a pill state too, unless `&open=1` asks for the open card's note.
+  // The learning notes are pill states too, unless `&open=1` asks for the open card's note.
   const pillStates = ['pill-only', 'watching', 'just-learned', 'paused'];
-  if (pillStates.includes(state) || (state === 'saved' && params.get('open') !== '1')) modal.minimize();
+  const noteStates = ['remembered', 'updated', 'wont-fill'];
+  if (pillStates.includes(state) || (noteStates.includes(state) && params.get('open') !== '1')) modal.minimize();
 
   modal.render({
     ...BASE_MODAL,

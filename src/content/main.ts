@@ -17,22 +17,25 @@
  * does that, on the site, when they are ready.
  */
 
-import type { FieldId, FieldMatch, InputSignature, Lesson, LessonTarget, ModalLayout, Profile, Settings } from '../shared/types';
+import type {
+  FieldId, FieldMatch, InputSignature, LearnNote, LearnVerb, Lesson, LessonTarget, ModalLayout, Profile, Settings,
+} from '../shared/types';
 import { DEFAULT_PROFILE, DEFAULT_SETTINGS } from '../shared/defaults';
-import { getState, mutateLessons, mutateProfile, mutateTypedAnswers, setFillingOn } from '../shared/storage';
+import { getState, mutateLessons, mutateProfile, setFillingOn } from '../shared/storage';
 import { BUILD_ID } from '../shared/buildId';
 import { getDoc, cvFileToFile } from '../shared/cvStore';
-import { fieldLabel, fieldValue, isDerivedField, setFieldValue } from '../shared/profileFields';
+import {
+  fieldLabel, fieldValue, isDerivedField, isLearnedField, newCustomField, setFieldValue,
+} from '../shared/profileFields';
 import { isPhoneField } from '../shared/phoneParts';
-import { newLessonId, recordHits, teach } from '../shared/lessons';
-import { uniqueSignature } from '../shared/inputSignature';
-import { decideLearning, learningPolicy, normalizeAnswer } from '../shared/learning';
-import { recordAnswer } from '../shared/typedAnswers';
+import { newLessonId, recordHits, sameSignature, teach } from '../shared/lessons';
+import { narrowSignature, uniqueSignature } from '../shared/inputSignature';
+import { answerName, decideLearning, learningPolicy, normalizeAnswer, type Decision } from '../shared/learning';
 import { bindChoices } from '../shared/binding';
 import { BIND_TEXT } from '../shared/labels';
 import { hostOf } from '../shared/url';
 import { MSG, type Message, type QueueTabState, type StatusResponse } from '../shared/messages';
-import { FillEngine, type FocusInfo, type UserAnswer } from './fillEngine';
+import { FillEngine, type FocusInfo, type RowState, type UserAnswer } from './fillEngine';
 import type { Candidate } from './fieldDetect';
 import { fieldsAnswering } from './answer';
 import { clearHighlights, optionFor, radioFor } from './fill';
@@ -50,9 +53,9 @@ const DOC_KEYS = ['cv', 'coverLetterFile'];
 /** How long after load the page asks a second time whether the queue opened it. */
 const QUEUE_RECHECK_MS = 1_500;
 
-/** How long the pill names a field it just learned. */
+/** How long the pill names a field the user chose from the field chip. */
 const LEARNED_FLASH_MS = 2_500;
-/** How long a saved first answer is named, with its Undo — long enough to reach for it. */
+/** How long what was learned from an answer is named, with its Undo — long enough to reach for it. */
 const UNDO_FLASH_MS = 6_000;
 /** How long the pill says "Paused" after the card's switch, before it goes. */
 const PAUSED_FLASH_MS = 4_000;
@@ -61,6 +64,36 @@ const FRAME_REPORT_MS = 250;
 
 /** Only the top frame draws. A subframe fills, learns and reports upward. */
 const IS_TOP = window === window.top;
+
+/**
+ * What was just learned from an answer — kept by the frame that learned it, because
+ * only that frame holds the input. Undo puts every part of it back.
+ */
+interface LearnEvent {
+  token: string;
+  rowId: string;
+  cand: Candidate;
+  /** The row as it was just before — what the card shows again after Undo. */
+  row: RowState;
+  /** The lesson this learning stored, and the signature it went under. */
+  lessonId?: string;
+  signature?: InputSignature;
+  /** The lesson that question had before, put back by Undo. Absent: it had none. */
+  lessonBefore?: Lesson;
+  /** An answer this learning created — Undo deletes it. */
+  created?: FieldId;
+  /** A value this learning wrote — Undo puts `previous` back, if the field still holds `next`. */
+  wrote?: { field: FieldId; previous?: string; next: string };
+  /**
+   * A question it did not know before (or a box it took for an empty detail): Undo
+   * also leaves it to the user, so the next form does not learn it all over again.
+   */
+  setAsideOnUndo: boolean;
+  /** …under a narrow signature, when what it overrode was a built-in's recognition. */
+  narrowAside?: boolean;
+}
+
+const newToken = (): string => Math.random().toString(36).slice(2, 10);
 
 class Controller {
   private profile: Profile = DEFAULT_PROFILE;
@@ -94,27 +127,18 @@ class Controller {
   private hitsTimer?: ReturnType<typeof setTimeout>;
   /** Answers are learned one at a time: each is a read-modify-write of storage. */
   private learning: Promise<void> = Promise.resolve();
-  /** The last answer recorded per input — a box counts once per value per page. */
-  private recorded = new WeakMap<Element, string>();
+  /** Inputs whose learning the user undid — on this page they are theirs, and teach nothing. */
+  private undone = new WeakSet<Element>();
   /** Embedded forms' rows, by `frameId:doc`, in the order they first reported. */
   private frameRows = new Map<string, FieldMatch[]>();
   /** This document, as the top frame tells a frame's successive pages apart. */
   private readonly doc = Math.random().toString(36).slice(2, 10);
   private frameTimer?: ReturnType<typeof setTimeout>;
-  /** A field just learned in this frame, for the top frame's pill. */
-  private learnedForTop?: string;
-  /** A first answer just saved in this frame, for the top frame's pill and its Undo. */
-  private savedForTop?: { label: string; token: string };
-  /**
-   * The last first answer this frame saved to the profile — what Undo empties. Kept
-   * by the frame that saved it, because only that frame holds the input whose
-   * lesson Undo writes.
-   */
-  private lastSave?: {
-    token: string; rowId: string; cand: Candidate; lessonId?: string;
-    field: FieldId; previous?: string; next: string;
-  };
-  /** The top frame: the save the pill's Undo is offered for, wherever it was saved. */
+  /** What this frame just learned, for the top frame's pill (with its Undo, when it has a token). */
+  private learnForTop?: LearnNote & { token?: string };
+  /** The last thing this frame learned from an answer — what the pill's Undo takes back. */
+  private lastLearn?: LearnEvent;
+  /** The top frame: the learning the pill's Undo is offered for, wherever it happened. */
   private undoToken?: string;
 
   constructor() {
@@ -128,6 +152,10 @@ class Controller {
       onFocusInput: (info) => this.onFocusInput(info),
       // The one reader of `splitPhoneNumbers`.
       splitPhones: () => this.settings.splitPhoneNumbers,
+      // The one reader of `preferLatinNames`.
+      latinNames: () => this.settings.preferLatinNames,
+      // The one reader of `skipFilesOnForm`.
+      skipFilesOnForm: () => this.settings.skipFilesOnForm,
     });
   }
 
@@ -246,67 +274,123 @@ class Controller {
   }
 
   /**
-   * The user committed an answer. `decideLearning` says what it means: a lesson
-   * linking the question to the profile field it equals, a "leave it alone" when
-   * they replaced our fill with something unrelated, a first answer for a detail the
-   * profile has nothing for, a record of an answer no field holds — or nothing. The
-   * box is never written: it holds the user's answer. Nor is a saved detail.
+   * The user committed an answer. One rule (`decideLearning`): next time, the same
+   * question gets what they left in it — one of their values (a link), an empty
+   * detail's first answer (a save), an answer it remembered taking the new value (an
+   * update), a new answer kept for the question (create), or, emptied, nothing (set
+   * aside). Each is named on the pill with an Undo. The box is never written: it holds
+   * the user's answer. Nor is a saved detail.
    */
   private async learn(a: UserAnswer): Promise<void> {
+    if (this.undone.has(a.cand.el)) return;
     const matches = fieldsAnswering(this.profile, a.cand, { cv: this.cvFile, cover: this.coverFile });
     // A part of a phone number is never "empty" for a first answer to fill: it is read
     // off the numbers the user keeps, and is never written.
     const fieldEmpty = !!a.before.field && !isDerivedField(a.before.field)
       && fieldValue(this.profile, a.before.field) === undefined;
-    const decision = decideLearning(
-      { kind: a.cand.kind, value: a.answer, matches, fieldEmpty, before: a.before },
+    const d = decideLearning(
+      { kind: a.cand.kind, value: a.answer, matches, fieldEmpty, onForm: a.onForm, before: a.before },
       learningPolicy(this.settings),
     );
+    // A question nothing knew: Undo leaves it to the user rather than back to unknown.
+    const wasNew = !a.before.field;
 
-    if (decision.lesson) {
-      const target = decision.lesson;
-      const learned = await this.teachAt(a.cand, a.rowId, a.lessonId, target);
-      if (learned && 'field' in target) this.announceLearned(fieldLabel(this.profile, target.field));
-    }
-
-    if (decision.save) await this.saveFirstAnswer(a, decision.save.field);
-
-    if (decision.record) {
-      const key = normalizeAnswer(a.answer);
-      if (this.recorded.get(a.cand.el) !== key) {
-        this.recorded.set(a.cand.el, key);
-        await mutateTypedAnswers((list) => recordAnswer(list, {
-          value: a.answer,
-          question: a.cand.question,
-          kind: a.cand.kind,
-          field: decision.record!.field,
-        }, Date.now()));
-      }
+    if (d.link) {
+      await this.remember(a, { field: d.link }, {
+        verb: 'remembered', label: fieldLabel(this.profile, d.link), setAsideOnUndo: wasNew,
+      });
+    } else if (d.ignore) {
+      await this.remember(a, { ignore: true }, {
+        verb: 'wontFill', label: answerName(a.cand.question) || 'This box', narrow: d.narrow, setAsideOnUndo: false,
+      });
+    } else if (d.save) {
+      await this.saveFirstAnswer(a, d.save);
+    } else if (d.update) {
+      await this.updateAnswer(a, d.update);
+    } else if (d.create) {
+      await this.createAnswer(a, d.create, !!d.narrow);
     }
   }
 
   /**
-   * A lesson for this input, shown on its row. A row a lesson decided keeps that
-   * lesson's signature, so the new target replaces the old one — a fresh, less
-   * specific signature would sit beside it and the old, more specific lesson would
-   * keep winning.
+   * Store a lesson for this input, show it on its row, and name it on the pill with
+   * an Undo. A row a lesson decided keeps that lesson's signature, so the new target
+   * replaces the old one — a fresh, less specific signature would sit beside it and
+   * the old, more specific lesson would keep winning.
    */
-  private async teachAt(cand: Candidate, rowId: string, lessonId: string | undefined, target: LessonTarget): Promise<boolean> {
-    const signature = this.signatureFor(cand, lessonId);
+  private async remember(
+    a: UserAnswer,
+    target: LessonTarget,
+    o: {
+      verb: LearnVerb; label: string; setAsideOnUndo: boolean; narrow?: boolean;
+      signature?: InputSignature; created?: FieldId;
+    },
+  ): Promise<boolean> {
+    const signature = o.signature ?? this.signatureFor(a.cand, a.lessonId, o.narrow);
     if (!signature) return false;
+    const row = this.engine.rowState(a.rowId);
+    if (!row) return false;
+    const lessonBefore = this.lessons.find((l) => sameSignature(l.signature, signature));
     const id = newLessonId();
-    await this.storeLesson(cand, signature, target, id);
-    this.engine.learned(rowId, target, id);
+    await this.storeLesson(a.cand, signature, target, id);
+    this.engine.learned(a.rowId, target, id);
+    this.announce({ verb: o.verb, label: o.label }, {
+      token: newToken(), rowId: a.rowId, cand: a.cand, row, lessonId: id, signature, lessonBefore,
+      created: o.created, setAsideOnUndo: o.setAsideOnUndo, narrowAside: o.narrow,
+    });
     return true;
   }
 
-  /** The signature a lesson for this input goes under: the deciding lesson's, else one unique on this page. */
-  private signatureFor(cand: Candidate, lessonId: string | undefined): InputSignature | undefined {
+  /**
+   * A new answer, kept for this question: a field of the user's own, named after the
+   * question and marked `learned` — its name is never a wording, and its value follows
+   * the next answer typed over it. The lesson is what makes it fill the question.
+   */
+  private async createAnswer(a: UserAnswer, create: NonNullable<Decision['create']>, narrow: boolean): Promise<void> {
+    const signature = this.signatureFor(a.cand, a.lessonId, narrow);
+    if (!signature) return;
+    const name = answerName(a.cand.question) || `Unlabelled box on ${hostOf(location.href)}`;
+    const field = { ...newCustomField(name, create.kind, create.value), learned: true as const };
+    this.profile = await mutateProfile((p) => ({ ...p, customFields: [...(p.customFields ?? []), field] }));
+    await this.remember(a, { field: field.id }, {
+      verb: 'remembered', label: field.label, signature, created: field.id, narrow,
+      setAsideOnUndo: !a.before.field,
+    });
+  }
+
+  /**
+   * An answer it remembered from a page takes the new value — every question it fills
+   * follows. Only a `learned` field: one the user made, or a built-in, never changes
+   * from a page (read again inside the mutation, in case Options changed it meanwhile).
+   */
+  private async updateAnswer(a: UserAnswer, field: FieldId): Promise<void> {
+    const row = this.engine.rowState(a.rowId);
+    if (!row) return;
+    const previous = fieldValue(this.profile, field);
+    const next = a.answer.trim();
+    let wrote = false;
+    this.profile = await mutateProfile((p) => {
+      if (!isLearnedField(p, field)) return p;
+      wrote = true;
+      return setFieldValue(p, field, next);
+    });
+    if (!wrote) return;
+    this.engine.learned(a.rowId, { field }, a.lessonId);
+    this.announce({ verb: 'updated', label: fieldLabel(this.profile, field) }, {
+      token: newToken(), rowId: a.rowId, cand: a.cand, row, wrote: { field, previous, next }, setAsideOnUndo: false,
+    });
+  }
+
+  /** The signature a lesson for this input goes under: the deciding lesson's, else one built on this page. */
+  private signatureFor(cand: Candidate, lessonId: string | undefined, narrow = false): InputSignature | undefined {
     const previous = lessonId ? this.lessons.find((l) => l.id === lessonId) : undefined;
     if (previous) return previous.signature;
     const all = this.engine.allCandidates();
     const index = all.findIndex((c) => c.el === cand.el);
-    return index >= 0 ? uniqueSignature(all.map((c) => c.parts), index, hostOf(location.href)) : undefined;
+    if (index < 0) return undefined;
+    const parts = all.map((c) => c.parts);
+    const host = hostOf(location.href);
+    return narrow ? narrowSignature(parts, index, host) : uniqueSignature(parts, index, host);
   }
 
   private async storeLesson(cand: Candidate, signature: InputSignature, target: LessonTarget, id: string): Promise<void> {
@@ -378,7 +462,9 @@ class Controller {
     if (!signature) return;
     const id = newLessonId();
     this.engine.bind(now.el, target, id);
-    if ('field' in target) this.announceLearned(fieldLabel(this.profile, target.field));
+    // Named on the pill, without an Undo: the choice was made in the menu, and the
+    // menu is where it is changed.
+    if ('field' in target) this.nameChoice({ verb: 'remembered', label: fieldLabel(this.profile, target.field) });
     this.learning = this.learning
       .then(() => this.storeLesson(now.cand, signature, target, id))
       .catch((e) => console.warn(LOG, 'could not remember the field chosen', e));
@@ -386,13 +472,14 @@ class Controller {
 
   /**
    * A first answer: the box was recognised as a detail the profile has nothing for,
-   * and the detail takes what the user typed (stamped, so it syncs). The pill names it
-   * and offers Undo for a moment. A detail that holds a value is never written here —
-   * read again inside the mutation, because another tab may have saved it meanwhile.
+   * and the detail takes what the user typed (stamped, so it syncs). A detail that
+   * holds a value is never written here — read again inside the mutation, because
+   * another tab may have saved it meanwhile. Undo empties it again and leaves the box
+   * to the user: it was not that detail (a referee's name saved as yours).
    */
   private async saveFirstAnswer(a: UserAnswer, field: FieldId): Promise<void> {
-    const previous = fieldValue(this.profile, field);
-    if (previous !== undefined) return;
+    const row = this.engine.rowState(a.rowId);
+    if (!row || fieldValue(this.profile, field) !== undefined) return;
     let wrote = false;
     this.profile = await mutateProfile((p) => {
       if (fieldValue(p, field) !== undefined) return p;
@@ -401,22 +488,33 @@ class Controller {
     });
     if (!wrote) return;
     this.engine.saved(a.rowId, field, a.answer);
-    const token = Math.random().toString(36).slice(2, 10);
-    this.lastSave = { token, rowId: a.rowId, cand: a.cand, lessonId: a.lessonId, field, previous, next: a.answer };
-    const label = fieldLabel(this.profile, field);
-    if (IS_TOP) this.offerUndo(label, token);
-    else { this.savedForTop = { label, token }; this.onReport(); }
+    this.announce({ verb: 'remembered', label: fieldLabel(this.profile, field) }, {
+      token: newToken(), rowId: a.rowId, cand: a.cand, row, wrote: { field, next: a.answer },
+      setAsideOnUndo: true, narrowAside: a.before.source !== 'lesson',
+    });
   }
 
-  private offerUndo(label: string, token: string): void {
+  private nameChoice(note: LearnNote): void {
+    if (IS_TOP) this.setFlash({ learn: note }, LEARNED_FLASH_MS);
+    else { this.learnForTop = note; this.onReport(); }
+  }
+
+  /** Name what was just learned on the pill, with its Undo — in this frame's card, or the top frame's. */
+  private announce(note: LearnNote, ev: LearnEvent): void {
+    this.lastLearn = ev;
+    if (IS_TOP) this.offerUndo(note, ev.token);
+    else { this.learnForTop = { ...note, token: ev.token }; this.onReport(); }
+  }
+
+  private offerUndo(note: LearnNote, token: string): void {
     this.undoToken = token;
-    this.setFlash({ saved: label, undo: true }, UNDO_FLASH_MS, () => {
+    this.setFlash({ learn: note, undo: true }, UNDO_FLASH_MS, () => {
       if (this.undoToken === token) this.undoToken = undefined;
       this.render();
     });
   }
 
-  /** The pill's Undo, in the top frame: the frame that saved the answer undoes it. */
+  /** The pill's Undo, in the top frame: the frame that learned it undoes it. */
   private undo(): void {
     const token = this.undoToken;
     if (!token) return;
@@ -425,34 +523,53 @@ class Controller {
     this.flashTimer = undefined;
     this.flash = undefined;
     this.render();
-    if (this.lastSave?.token === token) this.undoSave(token);
+    if (this.lastLearn?.token === token) this.undoLearn(token);
     else chrome.runtime.sendMessage({ type: MSG.UNDO_TAB, token }).catch(() => {});
   }
 
   /**
-   * Empty the detail again — unless it has changed since — and stop filling the box
-   * it was typed into: a first answer undone says the box was not that detail (a
-   * referee's name saved as yours).
+   * Take back what an answer taught, every part of it: a created answer goes, a
+   * written value goes back (only if nothing changed it since), the question's old
+   * lesson comes back, and its row reads as it did. A question it did not know before
+   * is then left to the user. The box keeps the user's answer, and teaches nothing
+   * more on this page.
    */
-  private undoSave(token: string): void {
-    const save = this.lastSave;
-    if (!save || save.token !== token) return;
-    this.lastSave = undefined;
+  private undoLearn(token: string): void {
+    const ev = this.lastLearn;
+    if (!ev || ev.token !== token) return;
+    this.lastLearn = undefined;
+    this.undone.add(ev.cand.el);
     this.learning = this.learning
       .then(async () => {
-        this.profile = await mutateProfile((p) =>
-          normalizeAnswer(fieldValue(p, save.field) ?? '') === normalizeAnswer(save.next)
-            ? setFieldValue(p, save.field, save.previous ?? '')
-            : p);
-        await this.teachAt(save.cand, save.rowId, save.lessonId, { ignore: true });
+        const { wrote, created } = ev;
+        if (wrote || created) {
+          this.profile = await mutateProfile((p) => {
+            let next = p;
+            if (wrote && normalizeAnswer(fieldValue(next, wrote.field) ?? '') === normalizeAnswer(wrote.next)) {
+              next = setFieldValue(next, wrote.field, wrote.previous ?? '');
+            }
+            if (created) next = { ...next, customFields: (next.customFields ?? []).filter((f) => f.id !== created) };
+            return next;
+          });
+        }
+        if (ev.lessonId && ev.signature) {
+          const signature = ev.signature;
+          this.lessons = await mutateLessons((list) => {
+            const rest = list.filter((l) => l.id !== ev.lessonId);
+            return ev.lessonBefore
+              ? [...rest.filter((l) => !sameSignature(l.signature, signature)), ev.lessonBefore]
+              : rest;
+          });
+        }
+        this.engine.restoreRow(ev.rowId, ev.row);
+        if (!ev.setAsideOnUndo) return;
+        const signature = ev.signature ?? this.signatureFor(ev.cand, ev.row.lessonId, ev.narrowAside);
+        if (!signature) return;
+        const id = newLessonId();
+        await this.storeLesson(ev.cand, signature, { ignore: true }, id);
+        this.engine.learned(ev.rowId, { ignore: true }, id);
       })
       .catch((e) => console.warn(LOG, 'could not undo', e));
-  }
-
-  /** "Learned · Email" on the pill — in this frame's card, or the top frame's. */
-  private announceLearned(label: string): void {
-    if (IS_TOP) this.setFlash({ learned: label }, LEARNED_FLASH_MS);
-    else { this.learnedForTop = label; this.onReport(); }
   }
 
   private setFlash(flash: ModalData['flash'], ms: number, then?: () => void): void {
@@ -508,8 +625,8 @@ class Controller {
       case MSG.FRAME_REPORT:
         if (IS_TOP) this.takeFrameReport(msg);
         return false;
-      case MSG.UNDO_SAVE:
-        this.undoSave(msg.token);
+      case MSG.UNDO_LEARN:
+        this.undoLearn(msg.token);
         return false;
       default:
         return false;
@@ -520,8 +637,9 @@ class Controller {
   private takeFrameReport(msg: Extract<Message, { type: typeof MSG.FRAME_REPORT }>): void {
     const key = `${msg.frameId ?? 0}:${msg.doc}`;
     this.frameRows.set(key, msg.rows.map((r) => ({ ...r, id: `${key}:${r.id}` })));
-    if (msg.saved) this.offerUndo(msg.saved.label, msg.saved.token);
-    else if (msg.learned) this.setFlash({ learned: msg.learned }, LEARNED_FLASH_MS);
+    const learn = msg.learn;
+    if (learn?.token) this.offerUndo({ verb: learn.verb, label: learn.label }, learn.token);
+    else if (learn) this.setFlash({ learn: { verb: learn.verb, label: learn.label } }, LEARNED_FLASH_MS);
     else this.render();
   }
 
@@ -560,16 +678,13 @@ class Controller {
     if (this.frameTimer) return;
     this.frameTimer = setTimeout(() => {
       this.frameTimer = undefined;
-      const learned = this.learnedForTop;
-      const saved = this.savedForTop;
-      this.learnedForTop = undefined;
-      this.savedForTop = undefined;
+      const learn = this.learnForTop;
+      this.learnForTop = undefined;
       chrome.runtime.sendMessage({
         type: MSG.FRAME_REPORT,
         doc: this.doc,
         rows: this.engine.rows,
-        ...(learned ? { learned } : {}),
-        ...(saved ? { saved } : {}),
+        ...(learn ? { learn } : {}),
       }).catch(() => {});
     }, FRAME_REPORT_MS);
   }

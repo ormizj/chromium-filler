@@ -98,6 +98,27 @@ export function uniqueSignature(all: SignatureParts[], target: number, host: str
   return sig;
 }
 
+/**
+ * The most specific signature for `all[target]` — every part it has — for a lesson
+ * that overrides what a built-in or a wording recognised (the user replaced or emptied
+ * a value we filled from our own knowledge of the question). `uniqueSignature` stops at
+ * the first form unique on *this* page, which for a lone "Name" box on a referee step is
+ * just "name": global, and so every "Name" box on the web would take the referee. Here
+ * the lesson keeps every part, and one with nothing beyond its question belongs to the
+ * site it was learned on. It fails closed: elsewhere the built-in fills as before.
+ */
+export function narrowSignature(all: SignatureParts[], target: number, host: string): InputSignature {
+  const t = all[target];
+  const sig: InputSignature = { question: t.question, kind: t.kind };
+  for (const key of LADDER) {
+    if (t[key] !== undefined) sig[key] = t[key] as never;
+  }
+  if (!LADDER.some((key) => sig[key] !== undefined)) sig.host = host;
+  const same = all.map((p, i) => (signatureMatches(sig, p, host) ? i : -1)).filter((i) => i >= 0);
+  if (same.length > 1) sig.index = same.indexOf(target);
+  return sig;
+}
+
 /** How many parts a signature pins down — the more specific lesson wins. */
 function specificity(sig: InputSignature): number {
   return Object.values(sig).filter((v) => v !== undefined && v !== '').length;

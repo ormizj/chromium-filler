@@ -20,9 +20,13 @@ vi.mock('./fill', async (importOriginal) => {
   const real = await importOriginal<typeof import('./fill')>();
   return {
     ...real,
-    fillFileInput: (input: HTMLInputElement, file: File) => {
-      Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    // The real contract (`fill.test.ts`): the file is handed over, the attach is on
+    // record, and only then does the site hear of it — whatever it does next.
+    fillFileInput: (input: HTMLInputElement, file: File, onHanded?: () => void) => {
+      Object.defineProperty(input, 'files', { value: [file], configurable: true, writable: true });
+      onHanded?.();
       attaches.push({ id: input.id, name: file.name });
+      input.dispatchEvent(new Event('change', { bubbles: true }));
       return true;
     },
   };
@@ -33,12 +37,13 @@ let lessons: Lesson[];
 let pageChanged: () => void;
 
 const CV = new File(['%PDF'], 'cv.pdf', { type: 'application/pdf' });
+const LETTER = new File(['%PDF'], 'letter.pdf', { type: 'application/pdf' });
 
 function engine(over: Partial<EngineDeps> = {}): FillEngine {
   return new FillEngine({
     profile: () => profile,
     lessons: () => lessons,
-    docs: () => ({ cv: CV, cover: null }),
+    docs: () => ({ cv: CV, cover: LETTER }),
     onReport: () => {},
     visible: isDisplayed,
     watch: (cb) => { pageChanged = cb; return () => {}; },
@@ -131,5 +136,97 @@ describe('FillEngine — each document is attached once per page', () => {
     expect(attaches).toHaveLength(1);
     e.bind(document.getElementById('other')!, { field: 'resume' }, 'l9');
     expect(attaches.map((a) => a.id)).toEqual(['cv1', 'other']);
+  });
+
+  it('a site that empties its box after taking the file is not sent it again', () => {
+    // What many widgets do: take the file, show its name, empty the box for the next one.
+    document.getElementById('cv1')!.addEventListener('change', (ev) => {
+      Object.defineProperty(ev.target as HTMLInputElement, 'files', { value: [], configurable: true });
+    });
+    const e = engine();
+    e.sweep();
+    expect(attaches).toHaveLength(1);
+    expect(e.rows[0]).toMatchObject({ field: 'resume', filled: true });
+
+    // A lesson learned elsewhere, the card's Fill again, the box re-drawn: none of
+    // them is a reason to send it again.
+    e.reconsider();
+    e.sweep();
+    redraw('cv2');
+    e.sweep();
+    e.reconsider();
+    expect(attaches).toHaveLength(1);
+  });
+
+  describe('a page that already shows the file', () => {
+    function shown(name = 'cv.pdf'): void {
+      document.body.insertAdjacentHTML('afterbegin', `<p class="files"><span>${name}</span> <button type="button" aria-label="Remove ${name}">✕</button></p>`);
+    }
+
+    it('is not sent it: the site already has it', () => {
+      shown();
+      const e = engine();
+      e.sweep();
+      expect(attaches).toHaveLength(0);
+      expect(e.rows[0]).toMatchObject({ field: 'resume', filled: false, attachedOnce: true, shownOnForm: true });
+    });
+
+    it('a name only in a "Remove cv.pdf" label counts too', () => {
+      document.body.insertAdjacentHTML('afterbegin', '<button type="button" aria-label="Remove cv.pdf">✕</button>');
+      engine().sweep();
+      expect(attaches).toHaveLength(0);
+    });
+
+    it('no other upload box on the page gets it either, later or at once', () => {
+      shown();
+      lessons = [{
+        id: 'l2', signature: { question: 'upload your cv', kind: 'file' }, target: { field: 'resume' },
+        label: 'Upload your CV', createdAt: 0, hits: 0,
+      }];
+      const e = engine();
+      e.sweep();
+      document.body.insertAdjacentHTML('beforeend', '<label for="again">Upload your CV</label><input id="again" type="file">');
+      e.sweep();
+      expect(attaches).toHaveLength(0);
+    });
+
+    it('removing it does not bring it back: the page had it', () => {
+      shown();
+      const e = engine();
+      e.sweep();
+      document.querySelector('.files')!.remove();
+      redraw('cv2');
+      e.sweep();
+      e.reconsider();
+      expect(attaches).toHaveLength(0);
+    });
+
+    it('another document still goes into its own box', () => {
+      shown();
+      document.body.insertAdjacentHTML('beforeend', '<label for="cl">Cover letter</label><input id="cl" type="file" name="cover_letter">');
+      engine().sweep();
+      expect(attaches).toEqual([{ id: 'cl', name: 'letter.pdf' }]);
+    });
+
+    it('another file whose name only contains it is not it', () => {
+      shown('my_cv.pdf');
+      engine().sweep();
+      expect(attaches).toHaveLength(1);
+    });
+
+    it('with the setting off, the box gets the file', () => {
+      shown();
+      engine({ skipFilesOnForm: () => false }).sweep();
+      expect(attaches).toHaveLength(1);
+    });
+
+    it('the field menu still attaches it: it is the user\'s word', () => {
+      shown();
+      const e = engine();
+      e.sweep();
+      e.bind(document.getElementById('cv1')!, { field: 'resume' }, 'l9');
+      expect(attaches.map((a) => a.id)).toEqual(['cv1']);
+      expect(e.rows[0]).toMatchObject({ filled: true, attachedOnce: false, shownOnForm: false });
+    });
   });
 });

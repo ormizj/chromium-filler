@@ -90,6 +90,20 @@ export const SCENARIOS = [
     expect: 'the CV is uploaded once, not once per re-draw; pressing Remove leaves the box empty',
   },
   {
+    id: 'upload-clears',
+    flow: 'fill',
+    title: 'UploadKit — an upload box the site empties after taking the file',
+    url: site(HOSTS.board, 'upload-widget', '?clear=1'),
+    expect: 'the CV is uploaded once — not again when the page is looked at again, nor on Fill again',
+  },
+  {
+    id: 'upload-draft',
+    flow: 'fill',
+    title: 'UploadKit — the page already holds the CV (a kept draft, a reload)',
+    url: site(HOSTS.board, 'upload-widget', '?draft=1'),
+    expect: 'nothing is uploaded; the card says cv.pdf is already on this page',
+  },
+  {
     id: 'phone-code',
     flow: 'fill',
     title: 'DialCode — the phone number as a dial-code list and the rest',
@@ -109,6 +123,13 @@ export const SCENARIOS = [
     title: 'ThreeBox — a US number in three boxes',
     url: site(HOSTS.board, 'phone-us'),
     expect: 'with a US number: 555 · 123 · 4567; with numbers that do not split that way, all three are left empty',
+  },
+  {
+    id: 'latin-names',
+    flow: 'fill',
+    title: 'TwoScripts — the name in English and in Hebrew',
+    url: site(HOSTS.board, 'latin-names'),
+    expect: 'with a Latin and a Hebrew name kept: the English boxes hold Ada · Lovelace, the Hebrew ones אדה · לאבלייס',
   },
   {
     id: 'ats-form',
