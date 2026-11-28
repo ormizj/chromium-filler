@@ -22,7 +22,7 @@ import { ACTION_LABELS, PILL_ARIA, STATUS_TEXT, SWITCH_ARIA, learnText, pillText
 import { flowBanner } from '../../shared/flowState';
 import { fingerprint } from '../../shared/questionText';
 import { CONCEPT_HELP } from '../../shared/help';
-import { helpButton, helpPanel } from '../../ui/help';
+import { helpButton, helpPanel, trailHelp } from '../../ui/help';
 import { summaryLine } from '../../ui/summaryLine';
 import { Sheet, type SheetCallbacks, type SheetData } from '../sheet';
 import modalCss from './modal.css?inline';
@@ -237,7 +237,7 @@ export class FillerModal extends Sheet<ModalData> {
     detail.textContent = flow.detail;
     head.append(titleLine, detail);
     if (flow.help) {
-      titleLine.append(helpButton(flow.title, this.helpOpen, (open) => { this.helpOpen = open; this.repaint(); }));
+      trailHelp(title, helpButton(flow.title, this.helpOpen, (open) => { this.helpOpen = open; this.repaint(); }));
     }
     box.append(head);
     if (flow.help && this.helpOpen) box.append(helpPanel(CONCEPT_HELP[flow.help]));

@@ -38,6 +38,34 @@ export function helpButton(label: string, open: boolean, onToggle: (open: boolea
   return b;
 }
 
+/**
+ * Puts a `?` after the last word of the text it explains — the one way every
+ * surface places one. It is bound to that word (`.cf-help-tail`, `nowrap`), so a
+ * title that wraps carries the `?` onto its last line beside the word, rather than
+ * leaving it stranded on a line of its own or centred on a two-line block at the
+ * far edge. The words reach into the anchor's descendants (a settings row's text
+ * block holds its `h5`), and the text reads the same afterwards: only split.
+ */
+export function trailHelp(anchor: HTMLElement, button: HTMLElement): void {
+  const walker = document.createTreeWalker(anchor, NodeFilter.SHOW_TEXT);
+  let last: Text | null = null;
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (n.textContent?.trim()) last = n as Text;
+  }
+  const tail = document.createElement('span');
+  tail.className = 'cf-help-tail';
+  if (last) {
+    const text = last.data.replace(/\s+$/, '');
+    const cut = text.search(/\S+$/);
+    last.data = text.slice(0, cut);
+    tail.textContent = text.slice(cut);
+    last.after(tail);
+  } else {
+    anchor.append(tail);
+  }
+  tail.append(button);
+}
+
 /** The disclosed panel: title, body, per-row lines, "When:", and an example. */
 export function helpPanel(entry: HelpEntry | GroupHelp): HTMLElement {
   const box = document.createElement('div');

@@ -1398,6 +1398,68 @@ test('Options: the `?` is a circle on a mouse, not a 28×44 pill', async () => {
   }
 });
 
+test('Options: every `?` sits on the line of the words it explains, the same distance from them', async () => {
+  // "Tabs at once ?" had the button in a plain inline span: it stood on the text
+  // baseline, rode above the words, and its height pushed the words below the
+  // middle of the input beside them. Headings and settings rows centred it with
+  // flex instead — and there, a title that wrapped on a phone left the `?` at the
+  // block's far edge, between two lines. Now every `?` is bound to its last word
+  // (`trailHelp`). Layout, so only a browser sees it — every tab and every view,
+  // at a desktop width and a phone's.
+  const page = await context.newPage();
+  try {
+    for (const width of [1100, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`chrome-extension://${extId}/src/options/options.html`);
+      await page.waitForFunction(() => document.body.dataset.ready === '1');
+      const seen: Array<{ where: string; dy: number; gap: number }> = [];
+      for (const tab of ['queue', 'profile', 'questions', 'settings', 'sync', 'help']) {
+        await page.locator(`#tab-${tab}`).click();
+        const views = page.locator(`#panel-${tab} .seg-btn`);
+        for (let v = 0; v < Math.max(1, await views.count()); v++) {
+          if (await views.count()) await views.nth(v).click();
+          seen.push(...await page.evaluate((where) => {
+            const out: Array<{ where: string; dy: number; gap: number }> = [];
+            for (const btn of document.querySelectorAll<HTMLElement>('.cf-help-btn')) {
+              const b = btn.getBoundingClientRect();
+              if (!b.width || !btn.checkVisibility()) continue;
+              // The word the `?` is bound to (`trailHelp`), as the browser laid it out.
+              const tail = btn.parentElement!;
+              if (!tail.classList.contains('cf-help-tail')) {
+                out.push({ where: `${where}: a \`?\` outside .cf-help-tail`, dy: 99, gap: 99 });
+                continue;
+              }
+              const range = document.createRange();
+              range.setStart(tail, 0);
+              range.setEndBefore(btn);
+              const rects = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+              if (!rects.length) continue;
+              const word = rects[rects.length - 1];
+              const [top, bottom, right] = [word.top, word.bottom, word.right];
+              const anchor = tail.closest('h2, h3, h5, p, span:not(.cf-help-tail), label') ?? tail;
+              out.push({
+                where: `${where}: ${anchor.textContent?.trim().slice(0, 40)}`,
+                dy: Math.round(((top + bottom) / 2 - (b.top + b.height / 2)) * 10) / 10,
+                // To the glyph (18px, centred in the button), not the button's edge.
+                gap: Math.round((b.left + (b.width - 18) / 2 - right) * 10) / 10,
+              });
+            }
+            return out;
+          }, `${width}px ${tab} view ${v}`));
+        }
+      }
+      expect(seen.length, 'found the page\'s `?` buttons').toBeGreaterThan(5);
+      for (const s of seen) expect(Math.abs(s.dy), `${s.where} — centred on its words`).toBeLessThanOrEqual(2);
+      const gaps = seen.map((s) => s.gap);
+      for (const s of seen) {
+        expect(Math.abs(s.gap - gaps[0]), `${s.where} — gap ${s.gap} vs ${gaps[0]}`).toBeLessThanOrEqual(1.5);
+      }
+    }
+  } finally {
+    await page.close();
+  }
+});
+
 test('Modal: the header\'s close button is one tap tall', async () => {
   // `--tap` on every pointer, like every other button — the header's icon button
   // kept the pre-reskin 26px on a mouse once. Layout, so only a browser sees it.

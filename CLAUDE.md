@@ -595,6 +595,13 @@ The `none` dot is a neutral grey **question mark** (`--icon-teach`, `--muted-2`)
 not the red ✕ it was: a page of red crosses beside new questions read as a page
 of failures.
 
+A `<select>` draws the page's chevron, not Chrome's arrow (which ignores padding and
+sat 4px from the border): `--select-chevron` in tokens.css is the one coloured copy
+of `--icon-chevron` (a `background-image` cannot be masked), one per scheme in
+`--muted`, at the `--space-5` inset every other chevron has — `designSystem.test.ts`
+holds all three. A select's background is set with `background-color`, never the
+shorthand, which would wipe the chevron.
+
 `src/ui/palette.ts` is the **one** legitimate copy of the token colours, for the
 two marks drawn on the *host* page (the field highlight in `fill.ts`, the name
 chips beside it in `fieldTags.ts`) —
@@ -656,8 +663,16 @@ bug. `help.test.ts` also refuses any entry that promises to send ("press Apply")
 the shadow root and the light-DOM pages. **`richText` renders backticks and
 nothing else** — a `**word**` ships as literal asterisks. Disclosure, never
 `title=` tooltips — a hover tooltip does not exist on a phone. The `?` is a masked
-icon (`--icon-help`) placed **immediately after the text it explains**, never
-pushed to an edge, and never inside a heading. A settings row's caption is a line
+icon (`--icon-help`) placed **on the last word of the text it explains**, never
+pushed to an edge: every surface places it with `trailHelp`, which binds the
+button and that word in a `nowrap` `.cf-help-tail`, drawn inline and centred on
+the line (`vertical-align: middle`, negative block margins so the line box does
+not grow). Never a flex row of text + `?` — a title that wrapped on a phone left the
+`?` at the block's far edge, between two lines. The E2E measures every `?` on
+every Options view at desktop and phone width. A settings row's title is rendered
+from `SETTINGS_HELP` (the `<h5>`s in options.html are empty), and must stand on
+its own; its `short` caption is a sentence of its own — capital, full stop
+(`help.test.ts`) — never the title's second half. A settings row's caption is a line
 of the *row* (so the control sits on the title line); a `.setrow.stacked` must
 carry `flex-wrap: nowrap` and reset its children to `flex: 0 0 auto`, or the
 disclosure wraps into a second column and hangs off the card.

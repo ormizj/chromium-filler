@@ -46,7 +46,7 @@ export interface GroupHelp extends HelpEntry {
 export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
   fillAutomatically: {
     title: 'Fill and learn on this browser',
-    short: 'Fill every page as it loads, and learn from what you type',
+    short: 'Every page is filled as it loads, and what you type is learned.',
     body: 'Every input on every page goes past the extension. The ones it recognises are '
       + 'filled as the page loads — and when more appear, because you pressed “Apply now” '
       + 'or moved to the next page of a form, those are filled too. A box that already '
@@ -57,7 +57,7 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
   },
   learnFromTyping: {
     title: 'Remember what you answer',
-    short: 'Next time a question is asked, it gets the answer you gave it',
+    short: 'Next time a question is asked, it gets the answer you gave it.',
     body: 'When you answer a question on a form and leave the box, the answer is remembered '
       + 'for that question, on every site: one of your details if it is one (your email in '
       + '“Preferred contact”), or a new answer of its own (“1 month” for “Notice period”). The '
@@ -71,8 +71,8 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
     when: 'Turn it off to keep it from remembering anything new.',
   },
   offerFieldMenu: {
-    title: 'Offer a field menu in the box you are in',
-    short: 'Click into a box to choose what fills it',
+    title: 'Show a field menu in the box you click',
+    short: 'A chip beside the box lets you pick which of your details goes in it.',
     body: 'When you click into a box on a form, a small chip appears beside it saying what '
       + 'fills it — “Phone (local) ▾”, or “Set field ▾” for a question it did not know. '
       + 'Press it to choose one of your details for that box, or “Don’t fill this box”. '
@@ -84,7 +84,7 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
   },
   splitPhoneNumbers: {
     title: 'Fill phone numbers split across boxes',
-    short: 'A dial code, a prefix or an area code in its own box gets just that part',
+    short: 'A dial code, a prefix or an area code in its own box gets just that part.',
     body: 'Some forms ask for your number in pieces: a list of dial codes and then the '
       + 'number, a prefix like 054 and then the rest, or three boxes for 555 · 123 · 4567. '
       + 'Each box gets its part, read off the two numbers in your profile — nothing extra '
@@ -97,7 +97,7 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
   },
   preferLatinNames: {
     title: 'Use your Latin name on English forms',
-    short: 'A box that just says “First name” gets the spelling that matches the form',
+    short: 'A box that just says “First name” gets the spelling that matches the form.',
     body: 'If you keep your name in Latin letters as well as in its own script, a box that '
       + 'just says “First name”, “Last name” or “Full name” gets the Latin spelling when the '
       + 'question is in Latin letters, and your name as written when it is in another script. '
@@ -106,8 +106,8 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
     when: 'Turn it off if English forms should get your name as written.',
   },
   skipFilesOnForm: {
-    title: 'Leave a file the page already has',
-    short: 'A CV the page already shows by name is not attached again',
+    title: 'Don’t attach a file twice',
+    short: 'If the page already shows your CV or cover letter by name, it is not attached again.',
     body: 'Your CV and cover letter go into an upload at most once per page: once one is in, '
       + 'no other box on the page gets it, and if you remove it, it is not put back. With this '
       + 'on, the page itself is asked first — if it already shows your file by name, as a site '
@@ -118,8 +118,8 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
       + 'upload is left empty.',
   },
   showActivePill: {
-    title: 'Show that it is on',
-    short: 'Keep the small pill on every page while filling is on',
+    title: 'Show the pill on every page',
+    short: 'A small pill in the corner says filling is on, even where nothing was filled.',
     body: 'While the extension is on, a small pill sits in the corner of every page saying '
       + 'so — “On · learning” — and how much it filled. Press it to see the report, or to '
       + 'turn the extension off. With this off, the pill appears only on pages where '
@@ -128,7 +128,7 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
   },
   openCardWhenFilled: {
     title: 'Open the review when a page is filled',
-    short: 'Show the full card, not just the pill, wherever something was filled',
+    short: 'The full card opens, not just the pill, wherever something was filled.',
     body: 'When the extension fills something on a page, the review card opens by itself, '
       + 'listing every question and what went in. With this off it waits folded to a '
       + 'small pill in the corner — press it to see the same card. Pages where nothing '
@@ -137,7 +137,7 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
   },
   keepInBrowser: {
     title: 'Keep queued links in the browser',
-    short: 'Never let a queued link open a phone app',
+    short: 'A queued link never opens a phone app.',
     body: 'Some job links are app links rather than web links, and opening one hands the '
       + 'posting to a phone app, where nothing can be filled. With this on, a link that '
       + 'has a web address hidden inside it is opened at that address instead, and one '
@@ -145,8 +145,8 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
     when: 'Turn it off only if you would rather finish those applications in the app.',
   },
   queueTurnsOn: {
-    title: 'Turn on for the queue',
-    short: 'Starting a queue while paused turns filling on until the queue is over',
+    title: 'Turn filling on for a queue',
+    short: 'Starting a queue while filling is paused turns it on until the queue is over.',
     body: 'If the on/off switch is off when you start a queue, starting it turns the switch '
       + 'on, so the queue’s tabs are filled. Once the queue is over — it ran out, or you '
       + 'stopped it and closed its last tab — the switch goes back off. If it was already on, '
@@ -168,7 +168,7 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
   },
   syncEnabled: {
     title: 'Sync this browser',
-    short: 'Keep this browser and your others the same — everything listed under “What syncs”',
+    short: 'This browser and your others stay the same — everything listed under “What syncs”.',
     body: 'Keeps the whole extension the same in two browsers: your job list, your '
       + 'details, your answers and the questions they fill, your CV and cover letter, and '
       + 'your settings — all of it listed under “What syncs”, along with the few things '
@@ -182,7 +182,7 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
   },
   syncAutomatically: {
     title: 'Sync automatically',
-    short: 'Sync a few seconds after a change here, and when Options opens',
+    short: 'It syncs a few seconds after a change here, and when Options opens.',
     body: 'A few seconds after anything that syncs changes on this browser — a profile '
       + 'value, a setting, a lesson, your CV, a posting finished — it syncs by itself, and '
       + 'it syncs again when you open Options, so the other browser’s changes come in. '

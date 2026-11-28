@@ -45,14 +45,9 @@ h3 {
   margin: var(--space-7) 0 var(--space-3);
 }
 
-/* A heading that carries a `?` is a row, not a line of text — otherwise the
-   button sits on the text baseline and reads as punctuation after the word. */
-h2:has(> .cf-help-btn),
-h3:has(> .cf-help-btn) {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
+/* A `?` is placed in its words by `trailHelp` (ui/help.ts) and drawn inline by
+   `.cf-help-tail` (primitives.css) — headings, hints and labels alike, so this
+   page has no rules of its own for it. */
 
 .hint {
   color: var(--muted);
@@ -67,14 +62,9 @@ h3:has(> .cf-help-btn) {
 }
 
 /* A caption under a subsection heading (Name) introduces a grid, not a section:
-   it sits close to both. Its `?` stays inline, right after the last word — as a
-   flex row the wrapped text took the width and pushed the `?` to the edge. */
+   it sits close to both. */
 h3 + .hint {
   margin: calc(-1 * var(--space-2)) 0 var(--space-3);
-}
-.hint > .cf-help-btn {
-  vertical-align: middle;
-  margin-left: var(--space-1);
 }
 
 /* ---------------- Tabs ---------------- */
@@ -347,7 +337,8 @@ select {
   width: 100%;
   font: inherit;
   color: var(--fg);
-  background: var(--bg);
+  /* The colour only: a select's chevron is its `background-image` (primitives.css). */
+  background-color: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: var(--space-3) var(--space-4);
@@ -362,7 +353,7 @@ select {
 .session-panel input,
 .urls li input,
 .urls li select {
-  background: var(--surface);
+  background-color: var(--surface);
 }
 /**
  * A file input is a button plus a filename, and those sit on the *first* line
@@ -614,11 +605,9 @@ label.check input {
   height: 100%;
 }
 
-/* Title and its `?`, and nothing else — the caption is a line of the row now.
-   `nowrap` because the only thing that may wrap here is the title's own text: let
-   the `?` drop to a line of its own and the text block is two lines tall again,
-   which puts the toggle back below the title on a narrow screen. `min-width: 0`
-   on the title is what lets it shrink far enough for that to hold. */
+/* The title, with its `?` on the last word — the caption is a line of the row.
+   `min-width: 0` on the title is what lets it wrap beside the control rather than
+   push the control onto a line of its own. */
 .setrow-text {
   flex: 1;
   min-width: 0;
@@ -635,15 +624,9 @@ label.check input {
   min-width: 0;
   font-size: var(--text-md);
   font-weight: 600;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
+  /* Text, not a flex row: the `?` is inline at the end of the title's last line. */
+  display: block;
 }
-/* The row's `?` trails its title, and nothing pushes it anywhere. It used to
-   carry `margin-left: auto` so it landed at the same x on every row — which
-   works on a half-width card and is absurd on a full-width one, where it flew to
-   the far edge with 600px of nothing between it and the title it explains. A `?`
-   is only legible as belonging to the words immediately before it. */
 /* The caption is a sibling of the text block, not a child of it — `flex: 1 0 100%`
    puts it on its own line of the `.setrow`. Inside the text block it made that
    block two lines tall, and `align-items: center` then centred the toggle against
@@ -2008,10 +1991,6 @@ label.fld.inline input {
 }
 
 /* A `?` next to a checkbox label must not stretch the row it sits in. */
-label.check .cf-help-btn {
-  margin-left: var(--space-2);
-}
-
 /* A column field's caption, so its `?` sits on the label line rather than
    under the input. */
 .fld-label {

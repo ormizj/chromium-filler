@@ -94,6 +94,13 @@
      looked like a control. */
   --icon-chevron: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9.5l6 6 6-6'/></svg>");
 
+  /* The same chevron for a `<select>`, already in `--muted` ink. A select draws its
+     mark as a `background-image`, which cannot be masked, so this is the one
+     coloured copy — one per scheme, held to `--icon-chevron` and `--muted` by
+     designSystem.test.ts. Chrome's own arrow ignored the box's padding and sat
+     4px from its border, where every other chevron here sits `--space-5` in. */
+  --select-chevron: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236f6a61' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9.5l6 6 6-6'/></svg>");
+
   /* The setup panel's way back out of the wizard, in the header. The same chevron
      turned a quarter, and drawn rather than typeset for the same reason as that
      one: `‹` is a quotation mark, sized by the font rather than by the box, and
@@ -176,6 +183,7 @@
     --surface-2: #24211d;
     --fg: #f3efe8;
     --muted: #b3aca0;
+    --select-chevron: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23b3aca0' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9.5l6 6 6-6'/></svg>");
     --muted-2: #807a6f;
     --border: #37322b;
     --border-strong: #453f37;

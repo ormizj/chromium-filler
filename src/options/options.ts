@@ -54,7 +54,7 @@ import {
   CONCEPT_HELP, DEVICE_ONLY_TEXT, LOCAL_SCOPE_TEXT, SETTINGS_HELP, SYNC_SCOPE_TEXT, SYNC_SETUP_STEPS,
   SYNC_TROUBLESHOOTING, type GuideStep, type HelpEntry, type ScopeLine,
 } from '../shared/help';
-import { helpButton, helpPanel, richText } from '../ui/help';
+import { helpButton, helpPanel, richText, trailHelp } from '../ui/help';
 import { setLimitAttrs } from '../ui/limits';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -1029,7 +1029,7 @@ function attachHelp(
   place: (panel: HTMLElement) => void = (panel) => anchor.after(panel),
 ): void {
   let panel: HTMLElement | undefined;
-  anchor.append(helpButton(entry.title, false, (open) => {
+  trailHelp(anchor, helpButton(entry.title, false, (open) => {
     panel?.remove();
     panel = undefined;
     if (open) {
@@ -1052,10 +1052,14 @@ function attachHelp(
 function attachRowHelp(control: HTMLElement, entry: HelpEntry): void {
   const row = control.closest('.setrow') as HTMLElement;
   const text = row.querySelector('.setrow-text') as HTMLElement;
-  // The `?` goes in the text block, so it rides at the end of the title it
-  // explains. Anchoring it inside the `h5` — which is what this did — drove a
-  // control through the middle of a text block; the caption is no longer in
-  // there at all, so nothing runs through anything now.
+  // The title is the catalog's, so the row, its `?` panel and the Sync tab's
+  // "What syncs" list all name the setting the same way. It was written out in
+  // options.html as well, and the two copies had started to differ.
+  const title = text.querySelector('h5');
+  if (title) title.textContent = entry.title;
+  // The `?` lands on the title's last word (`trailHelp` reaches into the `h5`),
+  // so a title that wraps on a phone carries it to its last line. Beside the `h5`,
+  // as a flex sibling, it sat at the block's far edge, centred between two lines.
   attachHelp(text, entry, (panel) => {
     panel.classList.add('setrow-help');
     row.append(panel);

@@ -305,3 +305,41 @@ describe('design system — the host-page palette mirrors the tokens', () => {
     check(DARK_PALETTE, (t) => valueIn(darkBlock, t) ?? valueIn(lightBlock, t), 'dark');
   });
 });
+
+/**
+ * A `<select>`'s chevron is a `background-image`, which cannot be masked and so
+ * cannot take `var(--muted)` the way every other drawn chevron does — tokens.css
+ * holds one coloured copy per scheme. This keeps that copy the page's chevron, in
+ * the page's muted ink: the native arrow it replaced ignored the box's padding and
+ * sat 4px from the border.
+ */
+describe('design system — the select chevron is the page chevron', () => {
+  const darkStart = tokensCss.indexOf('@media (prefers-color-scheme: dark)');
+  const lightBlock = tokensCss.slice(0, darkStart);
+  const darkBlock = tokensCss.slice(darkStart);
+  const decl = (block: string, token: string): string | undefined =>
+    // A data URL has a `;` of its own (`svg+xml;utf8`), so a url() is read whole.
+    block.match(new RegExp(`${token}\\s*:\\s*(url\\("[^"]*"\\)|[^;]+);`))?.[1];
+  const muted = (block: string) => decl(block, '--muted')?.trim().toLowerCase();
+  const path = (svg: string | undefined) => svg?.match(/<path d='([^']+)'/)?.[1];
+  const stroke = (svg: string | undefined) => svg?.match(/stroke='%23([0-9a-fA-F]{3,8})'/)?.[1]?.toLowerCase();
+
+  it('draws the --icon-chevron path in each scheme', () => {
+    const chevron = path(decl(lightBlock, '--icon-chevron'));
+    expect(chevron).toBeTruthy();
+    expect(path(decl(lightBlock, '--select-chevron')), 'light').toBe(chevron);
+    expect(path(decl(darkBlock, '--select-chevron')), 'dark').toBe(chevron);
+  });
+
+  it('strokes it in that scheme\'s --muted', () => {
+    expect(`#${stroke(decl(lightBlock, '--select-chevron'))}`, 'light').toBe(muted(lightBlock));
+    expect(`#${stroke(decl(darkBlock, '--select-chevron'))}`, 'dark').toBe(muted(darkBlock));
+  });
+
+  it('every select draws it at its own padding', () => {
+    expect(primitivesCss).toMatch(/select[^{,]*\{[^}]*appearance:\s*none/);
+    expect(primitivesCss).toMatch(/select[^{,]*\{[^}]*background-image:\s*var\(--select-chevron\)/);
+    // The inset the page's other chevrons have (a folded card, a navigation row).
+    expect(primitivesCss).toMatch(/select[^{,]*\{[^}]*background-position:\s*right var\(--space-5\) center/);
+  });
+});

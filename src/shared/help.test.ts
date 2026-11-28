@@ -28,6 +28,17 @@ describe('help catalog', () => {
     }
   });
 
+  // A settings caption sits under its title as a line of its own. Without a
+  // capital and a full stop it read as the title's second half — "Leave a file the
+  // page already has / A CV the page already shows…" — so each is a sentence.
+  it('words every settings caption as a sentence of its own', () => {
+    for (const [key, entry] of Object.entries(SETTINGS_HELP)) {
+      if (!entry.short) continue;
+      expect(entry.short, key).toMatch(/^[A-Z]/);
+      expect(entry.short, key).toMatch(/\.$/);
+    }
+  });
+
   it('gives the card\'s key concepts a one-line form', () => {
     for (const key of ['dots', 'learning', 'customFields'] as const) {
       const short = CONCEPT_HELP[key].short;

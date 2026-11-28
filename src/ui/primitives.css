@@ -205,6 +205,24 @@ button.cf-btn.primary[aria-disabled='true'] {
   opacity: 1;
 }
 
+/* A select's chevron is drawn, at the inset every other chevron here has. Chrome's
+   own arrow ignores `padding` and sat 4px from the border; the page's drawn
+   chevrons (a folded card's caret, a navigation row, a disclosure) all sit
+   `--space-5` in from their edge, and so does this one. The right padding is that
+   inset, the 16px mark and a gap, so a long option never runs under it. A
+   surface's own `background` shorthand on a select would wipe the image — use
+   `background-color` there. `:not([multiple])` is the specificity that beats a
+   page's bare `input, textarea, select { padding }` (options.css loads after this
+   file) — and a list box has no chevron to draw anyway. */
+select:not([multiple]) {
+  appearance: none;
+  background-image: var(--select-chevron);
+  background-repeat: no-repeat;
+  background-size: 16px;
+  background-position: right var(--space-5) center;
+  padding-right: calc(var(--space-5) + 16px + var(--space-2));
+}
+
 /* Every control is a full 44px target (`.btn`/`button.cf-btn` set it above; this
    extends the floor to the other native controls on touch). The reference sizes
    its buttons at one comfortable height everywhere, so desktop no longer drops to
@@ -449,13 +467,9 @@ button.cf-btn.primary[aria-disabled='true'] {
   grid-column: 2;
 }
 
-/* The title and its `?` on one line, so the disclosure reads as belonging to
-   those words rather than to the banner. `align-items: baseline` would drop the
-   28px button below the 1.35 line box; centred, it rides on it. */
+/* The title, its `?` on the last word (`trailHelp`), so the disclosure reads as
+   belonging to those words rather than to the banner. */
 .cf-flow-titleline {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -1021,6 +1035,33 @@ button.cf-btn.primary[aria-disabled='true'] {
   .cf-help-btn {
     width: var(--tap);
     height: var(--tap);
+  }
+}
+
+/**
+ * Where a `?` stands: after the last word of the text it explains, bound to that
+ * word (`trailHelp` in ui/help.ts wraps the two) so a wrap carries both to the
+ * next line together — never a `?` alone on a line, and never one centred on a
+ * two-line title at the far edge of its block, which is where a flex row put it.
+ * One rule for headings, hints, labels and the card's banner alike.
+ *
+ * `middle` centres the button on the words' line. The negative block margins
+ * take the button's height out of the line box (down to 12px, whatever the
+ * target): a 28px or 44px button would otherwise make its line taller than the
+ * text's other lines and push the words off the middle of a control beside them.
+ */
+.cf-help-tail {
+  white-space: nowrap;
+}
+.cf-help-tail > .cf-help-btn {
+  display: inline-flex;
+  vertical-align: middle;
+  margin-left: var(--space-2);
+  margin-block: -8px;
+}
+@media (pointer: coarse) {
+  .cf-help-tail > .cf-help-btn {
+    margin-block: calc((12px - var(--tap)) / 2);
   }
 }
 
