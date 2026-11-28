@@ -180,6 +180,11 @@ async function answer(box: Locator, value: string): Promise<void> {
   await box.press('Tab');
 }
 
+/** Show the view of its tab's section switch that holds `sectionId`, as a user does. */
+async function showSection(page: Page, sectionId: string): Promise<void> {
+  await page.locator(`.seg-btn[data-sections~="${sectionId}"]`).click();
+}
+
 async function setLessons(lessons: unknown[]): Promise<void> {
   await onExtensionPage((p) => p.evaluate(async (l) => { await chrome.storage.local.set({ lessons: l }); }, lessons));
 }
@@ -1156,7 +1161,8 @@ test('Options: a settings row keeps its disclosure inside the card', async () =>
     await page.waitForFunction(() => document.body.dataset.ready === '1');
     await page.locator('#tab-settings').click();
 
-    for (const id of ['open-card-filled', 'keep-in-browser']) {
+    for (const [id, section] of [['open-card-filled', 'settings-section'], ['keep-in-browser', 'queue-settings-section']]) {
+      await showSection(page, section);
       const row = page.locator(`#${id}`).locator('xpath=ancestor::*[contains(@class,"setrow")][1]');
       await row.locator('.cf-help-btn').click();
       const panel = row.locator('.cf-help');
@@ -1218,6 +1224,7 @@ test('Options: resizing the window leaves the configured layout and its ratios a
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`chrome-extension://${extId}/src/options/options.html`);
     await page.locator('#tab-settings').click();
+    await showSection(page, 'panels-section');
     // A visible card is not a measured frame. `paint` runs at the initial
     // `scale = 1`, so the card carries a full-size inline box — and passes
     // `toBeVisible()` — while `measure` has still not given the frame a height:
@@ -1375,12 +1382,16 @@ test('Options: the `?` is a circle on a mouse, not a 28×44 pill', async () => {
   try {
     await page.setViewportSize({ width: 1100, height: 900 });
     await page.goto(`chrome-extension://${extId}/src/options/options.html#settings`);
-    const help = page.locator('#panel-settings .cf-help-btn');
-    await expect(help.first()).toBeVisible({ timeout: 20_000 });
-
-    for (let i = 0; i < await help.count(); i++) {
-      const box = (await help.nth(i).boundingBox())!;
-      expect(box.height, `help button ${i} is square`).toBeCloseTo(box.width, 0);
+    await page.waitForFunction(() => document.body.dataset.ready === '1');
+    // Every view of the tab's section switch, so no `?` is missed for being hidden.
+    for (const section of ['settings-section', 'queue-settings-section', 'panels-section']) {
+      await showSection(page, section);
+      const help = page.locator(`#${section} .cf-help-btn`);
+      await expect(help.first()).toBeVisible({ timeout: 20_000 });
+      for (let i = 0; i < await help.count(); i++) {
+        const box = (await help.nth(i).boundingBox())!;
+        expect(box.height, `${section}: help button ${i} is square`).toBeCloseTo(box.width, 0);
+      }
     }
   } finally {
     await page.close();
@@ -1550,6 +1561,7 @@ test('Sync: a backup file carries everything that syncs, and combines rather tha
 
     const text = await onExtensionPage(async (page) => {
       await page.click('#tab-sync');
+      await showSection(page, 'backup-section');
       return downloadedText(page, 'sync-export');
     });
     const snapshot = JSON.parse(text);
@@ -1631,6 +1643,7 @@ test('Sync: turning the switch off hides the Google controls, not the list or th
       await expect(page.locator(id), id).toBeHidden();
     }
     await expect(page.locator('#sync-scope-heading')).toBeVisible();
+    await showSection(page, 'backup-section');
     await expect(page.locator('#sync-export')).toBeVisible();
 
     // A reload reads the stored switch, and back on brings it all back.
@@ -1769,6 +1782,8 @@ test('Options: the postings list shows ten, newest first, and Show more adds ten
 
   await onExtensionPage(async (page) => {
     await page.click('#tab-queue');
+    await showSection(page, 'postings-section');
+    await expect(page.locator('#seg-n-postings')).toHaveText('25');
     await expect(page.locator('#urls-list li')).toHaveCount(10);
     // The last one added is at the top.
     await expect(page.locator('#urls-list li a').first()).toHaveText('many.example/jobs/24');
@@ -1781,6 +1796,7 @@ test('Options: the postings list shows ten, newest first, and Show more adds ten
 test('Options: the stored CV says when it was uploaded', async () => {
   await onExtensionPage(async (page) => {
     await page.click('#tab-profile');
+    await page.click('.seg-btn:has-text("Documents")');
     await page.setInputFiles('#cv-input', {
       name: 'dated-cv.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 dated'),
     });
@@ -1792,6 +1808,7 @@ test('Options: the stored CV says when it was uploaded', async () => {
 test('Options: a stored CV can be downloaded and previewed', async () => {
   await onExtensionPage(async (page) => {
     await page.click('#tab-profile');
+    await page.click('.seg-btn:has-text("Documents")');
     // Nothing stored, nothing to open.
     await page.click('#clear-cv');
     await expect(page.locator('#cv-actions')).toBeHidden();
@@ -1835,6 +1852,7 @@ test('Options: the queue filters and searches, and Remove can be undone', async 
 
   await onExtensionPage(async (page) => {
     await page.click('#tab-queue');
+    await showSection(page, 'postings-section');
     await expect(page.locator('#urls-list li')).toHaveCount(2);
 
     // Filter chips carry their own counts, so the filter is legible before it
@@ -1866,6 +1884,7 @@ test('Options: Clear all confirms, then tombstones rather than emptying the list
 
   await onExtensionPage(async (page) => {
     await page.click('#tab-queue');
+    await showSection(page, 'postings-section');
     await page.click('#clear-urls');
     // Named count — this one is not undoable.
     await expect(page.locator('#clear-confirm-label')).toContainText('2');
@@ -1958,9 +1977,137 @@ test('Options: the profile saves, and only the fields it owns', async () => {
   }));
 });
 
+test('Options: six tabs fit one row on a 360px phone, and each lines up with its panel', async () => {
+  await onExtensionPage(async (page) => {
+    await page.setViewportSize({ width: 360, height: 700 });
+    const strip = await page.evaluate(() => {
+      const tabs = document.querySelector<HTMLElement>('.tabs')!;
+      const all = [...tabs.querySelectorAll<HTMLElement>('.tab')];
+      return {
+        count: all.length,
+        overflow: tabs.scrollWidth - tabs.clientWidth,
+        rows: new Set(all.map((t) => t.offsetTop)).size,
+        clipped: all.filter((t) => t.scrollWidth > t.clientWidth).map((t) => t.textContent),
+      };
+    });
+    expect(strip).toEqual({ count: 6, overflow: 0, rows: 1, clipped: [] });
+    // The strip spans the panel: the first tab stands on the panel's corner.
+    await page.click('#tab-questions');
+    const [tab, panel] = await page.evaluate(() => [
+      document.querySelector('.tabs')!.getBoundingClientRect().left,
+      document.querySelector('#also-section')!.getBoundingClientRect().left,
+    ]);
+    expect(Math.abs(tab - panel)).toBeLessThanOrEqual(1);
+  });
+});
+
+test('Options: the section switch goes there and back, deep links pick the view, and the open tab pressed again goes to the top', async () => {
+  await setLessons([
+    ...Array.from({ length: 14 }, (_, i) => ({
+      id: `l${i}`, signature: { question: `asked ${i}`, kind: 'text' }, target: { field: 'email' },
+      label: `Asked ${i}`, taughtOn: 'jobs.example', createdAt: Date.now() + i, hits: 0,
+    })),
+    {
+      id: 'lx', signature: { question: 'expected salary', kind: 'text' }, target: { ignore: true },
+      label: 'Expected salary', taughtOn: 'jobs.example', createdAt: Date.now(), hits: 0,
+    },
+  ]);
+  await onExtensionPage(async (page) => {
+    await page.setViewportSize({ width: 360, height: 600 });
+    await page.click('#tab-questions');
+    const also = page.getByRole('tab', { name: /Also asked as/ });
+    const wont = page.getByRole('tab', { name: /Won’t fill/ });
+    await expect(also).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('#seg-n-also')).toHaveText('14');
+    await expect(page.locator('#seg-n-wontfill')).toHaveText('1');
+    // Every button of both switches on one line at 360px, none clipped.
+    for (const tab of ['questions', 'profile'] as const) {
+      await page.click(`#tab-${tab}`);
+      const fit = await page.evaluate((id) => {
+        const btns = [...document.querySelectorAll<HTMLElement>(`#panel-${id} .seg-btn`)];
+        return { rows: new Set(btns.map((b) => b.offsetTop)).size, clipped: btns.filter((b) => b.scrollWidth > b.clientWidth).length };
+      }, tab);
+      expect(fit, tab).toEqual({ rows: 1, clipped: 0 });
+    }
+    await page.click('#tab-questions');
+
+    // There, and back: one press each way, and only one section shown.
+    await wont.click();
+    await expect(page.locator('#wontfill-section')).toBeVisible();
+    await expect(page.locator('#also-section')).toBeHidden();
+    await expect(wont).toHaveAttribute('aria-selected', 'true');
+    await also.click();
+    await expect(page.locator('#also-section')).toBeVisible();
+    await expect(page.locator('#wontfill-section')).toBeHidden();
+
+    // Down a long open card, the open tab pressed again is the way to the top.
+    await page.locator('#also-list .also-card .also-head').first().click();
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+    await page.click('#tab-questions');
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+
+    // The way across picks the view it names on the other tab, and back.
+    await page.click('#tab-profile');
+    await page.getByRole('button', { name: /^Questions Other ways sites ask/ }).click();
+    await expect(page.locator('#tab-questions')).toHaveAttribute('aria-selected', 'true');
+    await expect(also).toHaveAttribute('aria-selected', 'true');
+    await page.getByRole('button', { name: /^Your answers Answers to the questions/ }).click();
+    await expect(page.locator('#tab-profile')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tab', { name: /Answers/ })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('#custom-section')).toBeVisible();
+
+    // A deep link to a section in another view shows that view. (Via a blank page:
+    // the same page with a new hash is not a load, and the link is read at boot.)
+    await page.goto('about:blank');
+    await page.goto(`chrome-extension://${extId}/src/options/options.html#questions&at=wontfill-section`);
+    await page.waitForFunction(() => document.body.dataset.ready === '1');
+    await expect(page.locator('#wontfill-section')).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Won’t fill/ })).toHaveAttribute('aria-selected', 'true');
+  });
+  await setLessons([]);
+});
+
+test('Options: a long list shows ten, Show more adds ten, and its search finds one', async () => {
+  const before = await readProfile();
+  await onExtensionPage((p) => p.evaluate(async () => {
+    const { profile } = await chrome.storage.local.get('profile');
+    profile.customFields = Array.from({ length: 25 }, (_, i) => ({
+      id: `c_${i}`, label: `Question ${i}`, kind: 'text', value: i === 7 ? 'Grace Hopper' : `answer ${i}`,
+      keywords: [], learned: true, createdAt: 1000 + i,
+    }));
+    await chrome.storage.local.set({ profile });
+  }));
+  try {
+    await onExtensionPage(async (page) => {
+      await page.click('#tab-profile');
+      await expect(page.locator('#seg-n-answers')).toHaveText('25');
+      await page.click('.seg-btn:has-text("Answers")');
+      await expect(page.locator('#custom-fields .custom-card')).toHaveCount(10);
+      await page.click('#custom-more');
+      await expect(page.locator('#custom-fields .custom-card')).toHaveCount(20);
+      await expect(page.locator('#custom-more')).toContainText('5 left');
+
+      // By its answer, not only its name.
+      await page.fill('#custom-search', 'hopper');
+      await expect(page.locator('#custom-fields .custom-card')).toHaveCount(1);
+      await expect(page.locator('#custom-fields .custom-name')).toHaveValue('Question 7');
+      await expect(page.locator('#custom-more')).toBeHidden();
+      await page.fill('#custom-search', 'nothing like this');
+      await expect(page.locator('#custom-nomatch')).toBeVisible();
+    });
+  } finally {
+    await onExtensionPage((p) => p.evaluate(async (prev) => {
+      const { profile } = await chrome.storage.local.get('profile');
+      await chrome.storage.local.set({ profile: { ...profile, customFields: prev } });
+    }, before.customFields ?? []));
+  }
+});
+
 test('Options: an answer of your own is added, answered, and worded — at the top', async () => {
   await onExtensionPage(async (page) => {
     await page.click('#tab-profile');
+    await page.click('.seg-btn:has-text("Answers")');
     const before = await page.locator('#custom-fields .custom-card').count();
     await page.click('#custom-add');
     // Newest first.
@@ -1987,7 +2134,7 @@ test('Options: an answer of your own is added, answered, and worded — at the t
   });
 });
 
-test('Options: the questions your details fill are listed under them, and Won\'t fill gives a question back', async () => {
+test('Options: the Questions tab lists what your details also fill, and Won\'t fill gives a question back', async () => {
   await setLessons([
     {
       id: 'l1', signature: { question: 'preferred contact', kind: 'text' }, target: { field: 'email' },
@@ -1999,18 +2146,24 @@ test('Options: the questions your details fill are listed under them, and Won\'t
     },
   ]);
   await onExtensionPage(async (page) => {
-    await page.click('#tab-profile');
+    await page.click('#tab-questions');
     const card = page.locator('#also-list .also-card', { hasText: 'Email' });
+    // Folded: the detail, its value and how many questions — one press opens it.
+    await expect(card.locator('.also-count')).toHaveText('1 question');
+    await expect(card.locator('.chip-learned')).toBeHidden();
+    await card.locator('.also-head').click();
     await expect(card.locator('.chip-learned')).toContainText('“Preferred contact”');
     await card.getByRole('button', { name: /Stop filling “Preferred contact”/ }).click();
     await expect(page.locator('#also-list .also-card')).toHaveCount(0);
 
+    await page.getByRole('tab', { name: /Won’t fill/ }).click();
     const set = page.locator('#wontfill-list .learned-row', { hasText: 'Expected salary' });
     await expect(set).toContainText('on jobs.example only');
     await set.getByRole('button', { name: /Fill “Expected salary” again/ }).click();
     await expect(page.locator('#wontfill-empty')).toBeVisible();
 
-    // A wording added to any detail gets its card.
+    // A wording added to any detail gets its card, opened to show where it went.
+    await page.getByRole('tab', { name: /Also asked as/ }).click();
     await page.locator('#wording-field').selectOption('firstName');
     await page.locator('#wording-text').fill('Christian name');
     await page.click('#wording-add');

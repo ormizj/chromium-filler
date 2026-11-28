@@ -50,8 +50,11 @@ store.
   `&state=closed` (a recognised box), `open` (its menu, local → international),
   `new` ("Set field", dashed), `ignored` ("Not filled here") and `empty` (nothing
   in the profile fits). Reachable on a real page only by clicking into a box.
-- **`page=options`** takes `&state=profile|answers|also-asked|wont-fill` (the
-  Profile tab's sections, via the same `#tab&at=` deep links the extension uses),
+- **`page=options`** takes `&state=profile|answers|questions|also-asked|wont-fill`
+  (the Profile and Questions tabs' sections, via the same `#tab&at=` deep links the
+  extension uses), `answers-long` and `questions-long` (a seed of their own,
+  `long-v1`: thirty answers, a dozen details each asked many ways, twenty set aside —
+  the lists past one page, with Show more, search and folded cards),
   `sync` (the Sync tab at its "What syncs" lists), `documents` (the seeded
   cover-letter file with Preview · Download beside an empty CV), `sync-guide`, `queue-added`
   (one press of "Add to queue" — the result line with its Undo; it goes after ten
@@ -324,16 +327,23 @@ of the page (`undone`). A subframe's Undo: `MSG.UNDO_TAB` → background →
 `lessons.ts` — one per signature, replacing), and `engine.learned` updates the row in
 place without writing; its tag reads **Remembered**.
 
-Lessons and custom fields **sync**, like the profile (see Syncing). Options → Profile
-shows them as **one card per answer**: under the details form, **"Also asked as"** —
-a card for each built-in that fills other questions (its wordings, editable, and the
-questions remembered for it, quoted, each with ×; `lessonNote` writes "in “reference
-1”", "on site.com only", "by position" beside a lesson tied to more than its words)
-and one "Add a wording" row for any detail; **"Your answers"** (`#custom-section`) —
-the user's own and the learned ones, newest first (`createdAt`), each with its answer
-and "Fills questions like" (wordings plus learned questions), a learned one marked;
-and **"Won't fill"** — the `ignore` lessons, each with Fill again. The page redraws
-them when lessons or custom fields change elsewhere, unless focus is inside one.
+Lessons and custom fields **sync**, like the profile (see Syncing). Options splits
+them by what they are. **Profile** holds values: beside the details form, **"Your
+answers"** (`#custom-section`) — the user's own and the learned ones, newest first
+(`createdAt`), each with its answer and "Fills questions like" (wordings plus learned
+questions), a learned one marked. **Questions** holds which questions get filled:
+**"Also asked as"** (`#also-section`) — a card for each built-in that fills other
+questions, **folded** to its name, value and question count (`openAlso` keeps the open
+ones across a redraw; a search opens what it matched), open showing its wordings,
+editable, and the questions remembered for it, quoted, each with ×; `lessonNote`
+writes "in “reference 1”", "on site.com only", "by position" beside a lesson tied to
+more than its words — and one "Add a wording" row for any detail; then **"Won't
+fill"** (`#wontfill-section`) — the `ignore` lessons, each with Fill again. All three
+lists grow by themselves, so each shows `PAGE_SIZE` at a time with Show more and a
+search box once it is longer than a page (`listViews`/`pageView` in `options.ts`,
+`shared/listSearch.ts` — every word, any order, diacritics ignored); the query and the
+count survive a redraw. The page redraws them when lessons or custom fields change
+elsewhere, unless focus is inside one.
 
 ### Names in two scripts
 A name written in another script (Hebrew, Cyrillic…) is kept twice: `firstName`/
@@ -478,17 +488,39 @@ count a posting finished in another tab without a reload.
   detail line once something was filled; the session card with Skip enabled only
   on a queue tab. Queue deep-links to the URL importer. The footer carries the
   sync line (below) once an account is connected.
-- **Options** — five tabs: Queue · Profile · Settings · Sync · Help, following the
-  `tab-`/`panel-` id convention (deep-linking comes free: `#tab&at=<section>&focus=<selector>`).
-  At ≤640px the five tabs stay one row at a tighter padding. The Queue tab is, in
+- **Options** — six tabs: Queue · Profile · Questions · Settings · Sync · Help,
+  following the `tab-`/`panel-` id convention (deep-linking comes free:
+  `#tab&at=<section>&focus=<selector>`). At ≤640px the six stay one row down to a
+  360px screen (2px padding floor — the tabs share the rest; the E2E measures it), and
+  the strip spans exactly the panel (`.topbar` has no side padding of its own). **Easy
+  in and out of a long tab**: every tab opens on a **section switch** (`.seg`, a
+  `role=tablist` of `.seg-btn`s spanning the section) that shows **one view at a
+  time** — Queue: Queue (stats, session, Add to the queue, and the Getting started
+  card under the switch) · Postings n; Profile: Details · Documents · Answers n;
+  Questions: Also asked as n · Won't fill n; Settings: Behavior · Queue tabs · Review
+  card; Sync: Sync · Backup; Help: How it works · Setting up sync —
+  so the way back is the same one press as the way there — a jump row that only went
+  down was tried and dropped. Each button's `data-sections` lists its view; the switch
+  moves into the view's first section so the folder still joins its tab.
+  `revealSection` shows the view holding its target (`showViewOf`), so every deep link
+  and the checklist's Go → keep working. The tab strip is sticky, and **pressing the
+  open tab again scrolls to its top**. The way to the other tab is a **navigation row**
+  (`button.nav-row[data-tab][data-at]`: title, one-line description, the page's
+  `--icon-chevron` turned to point on, the whole row one target; no paper and a
+  **dashed accent outline** — the field chip's dashed "Set field" edge — so it never
+  passes for one of the solid cards above it, accent-weak on hover) at the foot of
+  Details and of Also asked as — not a secondary button, which reads as an action
+  here, and not an inline link. An E2E that presses or measures something outside a
+  tab's first view picks that view first (`showSection(page, id)`). A view's sections
+  are hidden with `hidden`, so no other code may toggle `hidden` on a section inside
+  a view — the checklist is a `div` for that reason. The Queue view is, in
   order: Job queue (stats + session panel) → **Add to the queue** (`#import-section`:
   paste, **one press** of `#add-urls`, and `#add-result` beside the button says
   "Added 10 links to the queue" with an **Undo**, which tombstones exactly those —
   there is no dialog. The line goes after `ADD_RESULT_MS` (10s), on the next add, or
   when the box is typed in; the clock stops while the pointer is on the line or focus
-  is in it, so the Undo never vanishes from under the hand reaching for it) →
-  Postings, newest first
-  (`lastAddedAt`), ten at a time (`PAGE_SIZE`).
+  is in it, so the Undo never vanishes from under the hand reaching for it); the
+  Postings view is newest first (`lastAddedAt`), ten at a time (`PAGE_SIZE`).
 - **The sync badge** — a `.chip` in the Options top bar (every tab; a link to the
   Sync tab) and a line in the popup footer: "Synced · 2 min ago", "Syncing…",
   "Sync failed", "Confirm sync", "Not synced yet". `shared/syncBadge.ts` decides

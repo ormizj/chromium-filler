@@ -30,6 +30,7 @@
         <div class="tabs" role="tablist" aria-label="Sections">
           <button class="tab" role="tab" id="tab-queue" aria-controls="panel-queue" aria-selected="true">Queue</button>
           <button class="tab" role="tab" id="tab-profile" aria-controls="panel-profile" aria-selected="false">Profile</button>
+          <button class="tab" role="tab" id="tab-questions" aria-controls="panel-questions" aria-selected="false">Questions</button>
           <button class="tab" role="tab" id="tab-settings" aria-controls="panel-settings" aria-selected="false">Settings</button>
           <button class="tab" role="tab" id="tab-sync" aria-controls="panel-sync" aria-selected="false">Sync</button>
           <button class="tab" role="tab" id="tab-help" aria-controls="panel-help" aria-selected="false">Help</button>
@@ -40,20 +41,24 @@
     <main>
       <!-- ---------------- Queue ---------------- -->
       <div id="panel-queue" role="tabpanel" aria-labelledby="tab-queue">
-        <!-- First-run checklist. Built by options.ts because every step's tick
-             is read from storage — a static list would lie the moment one of
-             them is done. -->
-        <section id="start-section" hidden>
-          <div class="startcard">
-            <div class="startcard-head">
-              <h2>Getting started</h2>
-              <button id="start-dismiss" class="btn-ghost" aria-label="Dismiss the getting-started checklist">×</button>
-            </div>
-            <ol id="start-steps" class="startsteps"></ol>
-          </div>
-        </section>
-
         <section id="urls-section">
+          <div class="seg" role="tablist" aria-label="Queue sections">
+            <button type="button" class="seg-btn" role="tab" aria-selected="true" data-sections="urls-section import-section">Queue</button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-sections="postings-section">Postings <span class="seg-n" id="seg-n-postings"></span></button>
+          </div>
+          <!-- First-run checklist. Built by options.ts because every step's tick
+               is read from storage — a static list would lie the moment one of
+               them is done. Inside the Queue view, under the tab's section switch,
+               so the switch is the first thing under every tab. -->
+          <div id="start-section" hidden>
+            <div class="startcard">
+              <div class="startcard-head">
+                <h2>Getting started</h2>
+                <button id="start-dismiss" class="btn-ghost" aria-label="Dismiss the getting-started checklist">×</button>
+              </div>
+              <ol id="start-steps" class="startsteps"></ol>
+            </div>
+          </div>
           <h2 id="urls-heading">Job queue</h2>
           <!-- Filled from CONCEPT_HELP.sessions by options.ts, with the full
                explanation behind the `?` on the heading. Written out here it was
@@ -99,7 +104,7 @@
           </div>
         </section>
 
-        <section id="postings-section">
+        <section id="postings-section" hidden>
           <h2>Postings</h2>
           <div class="filters" id="url-filters" role="group" aria-label="Filter by status"></div>
           <input type="search" id="url-search" class="search" placeholder="Search by host or path…" />
@@ -124,6 +129,16 @@
       <!-- ---------------- Profile ---------------- -->
       <div id="panel-profile" role="tabpanel" aria-labelledby="tab-profile" hidden>
         <section id="profile-section">
+          <!-- The tab's section switch: one section at a time, so going from one to
+               another and back is a press each way, never a scroll. One element per
+               tab; options.ts moves it into the first section of the view it shows,
+               so the folder still joins its tab. `data-sections` is what each view
+               shows. -->
+          <div class="seg" role="tablist" aria-label="Profile sections">
+            <button type="button" class="seg-btn" role="tab" aria-selected="true" data-sections="profile-section">Details</button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-sections="cv-section cover-section">Documents</button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-sections="custom-section">Answers <span class="seg-n" id="seg-n-answers"></span></button>
+          </div>
           <h2>Your details</h2>
           <p class="hint">What the extension fills in for you. Leave a field blank to skip it.</p>
           <!-- One form, one Save: the names and the numbers sit under headings of
@@ -143,38 +158,19 @@
             <button id="save-profile" class="primary">Save profile</button>
           </div>
           <p id="profile-status" class="status" role="status" aria-live="polite"></p>
-          <!-- The questions your details fill beyond the ones the extension already
-               knows: the wordings you gave them, and the questions it remembered from
-               your answers. Only the details that have any — two dozen empty editors
-               would bury the form above — and one row to add a wording to any detail. -->
-          <div id="also-asked" class="also-asked">
-            <h3 id="also-heading">Also asked as</h3>
-            <p class="hint">Other questions your details fill — the ones it remembered from your answers, and wordings you add. Remove one and that question is left for you again.</p>
-            <div id="also-list" class="custom-list"></div>
-            <div class="row add-wording">
-              <select id="wording-field" aria-label="Which detail the wording is for"></select>
-              <input type="text" id="wording-text" placeholder="Add a wording, e.g. Christian name" aria-label="The wording a site uses" />
-              <button id="wording-add" type="button">Add</button>
-            </div>
-            <p id="wordings-status" class="status" role="status" aria-live="polite"></p>
-          </div>
+          <!-- The way across to the other tab: a navigation row — where it goes, what
+               is there, and a chevron — the whole row one press. Not a button: it does
+               nothing here, it takes you somewhere. -->
+          <button type="button" class="nav-row" data-tab="questions" data-at="also-section">
+            <span class="nav-row-text">
+              <span class="nav-row-title">Questions</span>
+              <span class="nav-row-sub">Other ways sites ask for these details, and the questions it leaves to you</span>
+            </span>
+            <span class="nav-row-chevron" aria-hidden="true"></span>
+          </button>
         </section>
 
-        <!-- The questions the built-in fields do not cover — added here, or
-             remembered from the user's answers on forms. Each is a card: its name, its
-             answer, and the questions it fills. Newest first. -->
-        <section id="custom-section">
-          <h2 id="custom-heading">Your answers</h2>
-          <p class="hint">Answers to the questions your details do not cover — the ones it remembered from your answers on forms, and any you add. These save as you change them.</p>
-          <div id="custom-fields" class="custom-list"></div>
-          <p id="custom-empty" class="hint empty-note">No answers yet. Answer a question on a form and it is remembered here — or add one yourself.</p>
-          <div class="row">
-            <button id="custom-add" class="btn">+ Add an answer</button>
-            <span id="custom-status" class="status" role="status" aria-live="polite"></span>
-          </div>
-        </section>
-
-        <section id="cv-section">
+        <section id="cv-section" hidden>
           <h2>CV / Résumé</h2>
           <p class="hint">Stored on-device (chrome.storage.local). Attached to file inputs during fill.</p>
           <!-- The two controls on one line — pick a file, or remove the one that
@@ -201,7 +197,7 @@
              cover letter as prose or as an upload, and which one it wants is not
              something the user can know in advance. Both are offered; whichever
              fits the control found on the page is the one used. -->
-        <section id="cover-section">
+        <section id="cover-section" hidden>
           <h2>Cover letter</h2>
           <p class="hint"></p>
           <label class="fld" for="cover-text">
@@ -235,19 +231,83 @@
           </div>
         </section>
 
+        <!-- The questions the built-in fields do not cover — added here, or
+             remembered from the user's answers on forms. Each is a card: its name, its
+             answer, and the questions it fills. Newest first. -->
+        <section id="custom-section" hidden>
+          <h2 id="custom-heading">Your answers</h2>
+          <p class="hint">Answers to the questions your details do not cover — the ones it remembered from your answers on forms, and any you add. These save as you change them.</p>
+          <input type="search" id="custom-search" class="search list-search" placeholder="Find an answer…" aria-label="Find an answer" hidden />
+          <div id="custom-fields" class="custom-list"></div>
+          <p id="custom-empty" class="hint empty-note">No answers yet. Answer a question on a form and it is remembered here — or add one yourself.</p>
+          <p id="custom-nomatch" class="hint empty-note" hidden>No answer matches.</p>
+          <div class="more-row"><button id="custom-more" hidden>Show more</button></div>
+          <div class="row">
+            <button id="custom-add" class="btn">+ Add an answer</button>
+            <span id="custom-status" class="status" role="status" aria-live="polite"></span>
+          </div>
+        </section>
+
+      </div>
+
+      <!-- ---------------- Questions ---------------- -->
+      <!-- Which questions get filled, beyond the ones the extension knows: what
+           the details also answer, and what it was told to leave alone. Its own tab
+           because both grow by themselves from forms, while the Profile tab holds
+           what the user entered. -->
+      <div id="panel-questions" role="tabpanel" aria-labelledby="tab-questions" hidden>
+        <!-- The questions the details fill beyond the ones the extension already
+             knows: the wordings the user gave them, and the questions it remembered
+             from their answers. Only the details that have any — two dozen empty
+             editors would bury the list — and one row to add a wording to any detail. -->
+        <section id="also-section">
+          <div class="seg" role="tablist" aria-label="Questions sections">
+            <button type="button" class="seg-btn" role="tab" aria-selected="true" data-sections="also-section">Also asked as <span class="seg-n" id="seg-n-also"></span></button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-sections="wontfill-section">Won’t fill <span class="seg-n" id="seg-n-wontfill"></span></button>
+          </div>
+          <h2 id="also-heading">Also asked as</h2>
+          <p class="hint">Other questions your details fill — the ones it remembered from your answers, and wordings you add. Remove one and that question is left for you again.</p>
+          <input type="search" id="also-search" class="search list-search" placeholder="Find a question or a detail…" aria-label="Find a question or a detail" hidden />
+          <div id="also-list" class="custom-list"></div>
+          <p id="also-empty" class="hint empty-note">Nothing yet. Answer a question with one of your details and it is remembered here — or add a wording below.</p>
+          <p id="also-nomatch" class="hint empty-note" hidden>No question matches.</p>
+          <div class="more-row"><button id="also-more" hidden>Show more</button></div>
+          <div class="row add-wording">
+            <select id="wording-field" aria-label="Which detail the wording is for"></select>
+            <input type="text" id="wording-text" placeholder="Add a wording, e.g. Christian name" aria-label="The wording a site uses" />
+            <button id="wording-add" type="button">Add</button>
+          </div>
+          <p id="wordings-status" class="status" role="status" aria-live="polite"></p>
+          <button type="button" class="nav-row" data-tab="profile" data-at="custom-section">
+            <span class="nav-row-text">
+              <span class="nav-row-title">Your answers</span>
+              <span class="nav-row-sub">Answers to the questions your details do not cover, on the Profile tab</span>
+            </span>
+            <span class="nav-row-chevron" aria-hidden="true"></span>
+          </button>
+        </section>
+
         <!-- The questions it was told to leave alone: a box the user emptied, or a
-             learning they undid. Last: a record to check, not a form to fill in. -->
-        <section id="wontfill-section">
+             learning they undid. A record to check, not a form to fill in. -->
+        <section id="wontfill-section" hidden>
           <h2 id="wontfill-heading">Won’t fill</h2>
           <p class="hint">Questions it leaves to you — a box you emptied after it filled it, or something you undid. Fill again and it answers that question as before.</p>
+          <input type="search" id="wontfill-search" class="search list-search" placeholder="Find a question…" aria-label="Find a question set aside" hidden />
           <div id="wontfill-list" class="learned"></div>
           <p id="wontfill-empty" class="hint empty-note">Nothing set aside.</p>
+          <p id="wontfill-nomatch" class="hint empty-note" hidden>No question matches.</p>
+          <div class="more-row"><button id="wontfill-more" hidden>Show more</button></div>
         </section>
       </div>
 
       <!-- ---------------- Settings ---------------- -->
       <div id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
         <section id="settings-section">
+          <div class="seg" role="tablist" aria-label="Settings sections">
+            <button type="button" class="seg-btn" role="tab" aria-selected="true" data-sections="settings-section">Behavior</button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-sections="queue-settings-section">Queue tabs</button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-sections="panels-section">Review card</button>
+          </div>
           <h2>Behavior</h2>
           <p class="hint">These save as soon as you change them.</p>
           <!-- Each row's caption is rendered from `SETTINGS_HELP[…].short` by
@@ -289,8 +349,10 @@
             </div>
           </div>
           <p id="settings-status" class="status" role="status" aria-live="polite"></p>
+        </section>
 
-          <h3 id="queue-settings-heading">Queue tabs</h3>
+        <section id="queue-settings-section" hidden>
+          <h2 id="queue-settings-heading">Queue tabs</h2>
           <div class="settings-list">
             <div class="setrow">
               <div class="setrow-text"><h5>Keep queued links in the browser</h5></div>
@@ -302,7 +364,10 @@
             </div>
           </div>
 
-          <h3 id="panels-heading">Review card — size &amp; position</h3>
+        </section>
+
+        <section id="panels-section" hidden>
+          <h2 id="panels-heading">Review card — size &amp; position</h2>
           <p class="hint">
             Drag the card to move it; drag its top-left corner to resize, or its left
             or top edge to resize one direction only. Edges snap to the screen edge
@@ -375,6 +440,10 @@
            past a screen and a half of drag-and-resize UI. -->
       <div id="panel-sync" role="tabpanel" aria-labelledby="tab-sync" hidden>
         <section id="sync-section">
+          <div class="seg" role="tablist" aria-label="Sync sections">
+            <button type="button" class="seg-btn" role="tab" aria-selected="true" data-sections="sync-section">Sync</button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-sections="backup-section">Backup</button>
+          </div>
           <h2 id="sync-heading">Sync</h2>
           <!-- No section hint here on purpose. This section is one setting, and
                that setting's row already carries the one-line form as its caption
@@ -478,7 +547,12 @@
             <p id="sync-client-status" class="status" role="status" aria-live="polite"></p>
           </div>
 
-          <h3>Backup file</h3>
+        </section>
+
+        <!-- Its own view: the backup works without a Google account at all, and
+             below the OAuth client it sat where nobody without one would look. -->
+        <section id="backup-section" hidden>
+          <h2>Backup file</h2>
           <p class="hint">
             Everything listed under “What syncs”, as one file you can keep or move
             yourself — no Google account needed. Importing combines it with what is
@@ -496,6 +570,10 @@
       <!-- ---------------- Help ---------------- -->
       <div id="panel-help" role="tabpanel" aria-labelledby="tab-help" hidden>
         <section id="help-section">
+          <div class="seg" role="tablist" aria-label="Help sections">
+            <button type="button" class="seg-btn" role="tab" aria-selected="true" data-sections="help-section">How it works</button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-sections="sync-guide-section">Setting up sync</button>
+          </div>
           <h2>How this works</h2>
           <p class="hint">
             Everything here is also available where you need it — the
@@ -518,7 +596,7 @@
              followed with Google Cloud open beside it. The steps, links and errors
              are all SYNC_SETUP_STEPS / SYNC_TROUBLESHOOTING; the Sync tab's “Setup
              guide” button deep-links here instead of carrying a second copy. -->
-        <section id="sync-guide-section">
+        <section id="sync-guide-section" hidden>
           <h2 id="sync-guide-heading">Setting up sync</h2>
           <p class="hint">
             Sync keeps the same job list in two browsers through your own Google

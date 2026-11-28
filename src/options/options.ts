@@ -48,6 +48,7 @@ import {
 import { SYNCED_SETTINGS, SYNC_DOMAINS } from '../shared/syncUnits';
 import { getCv, getDoc, setDoc, clearDoc } from '../shared/cvStore';
 import { previewType } from '../shared/docPreview';
+import { matchesQuery, pageOf } from '../shared/listSearch';
 import { readSyncClient } from '../shared/syncConfig';
 import {
   CONCEPT_HELP, DEVICE_ONLY_TEXT, LOCAL_SCOPE_TEXT, SETTINGS_HELP, SYNC_SCOPE_TEXT, SYNC_SETUP_STEPS,
@@ -76,7 +77,7 @@ function setStatus(el: HTMLElement, text: string, kind: 'ok' | 'err' | '' = ''):
 
 /* ---------------- Tabs ---------------- */
 
-const TABS = ['queue', 'profile', 'settings', 'sync', 'help'] as const;
+const TABS = ['queue', 'profile', 'questions', 'settings', 'sync', 'help'] as const;
 type TabName = (typeof TABS)[number];
 
 function selectTab(name: TabName, pushHash = true): void {
@@ -129,6 +130,9 @@ function flashSection(el: HTMLElement): void {
  */
 function revealSection(id: string, focus?: string): void {
   const el = $(id);
+  // A section in a view the tab's switch is not showing is shown first, like the
+  // disclosure below — and the switch says so.
+  showViewOf(el);
   // A section inside a folded disclosure is not there to be seen until it is
   // opened — and it has no height to scroll to either, so open it first.
   const fold = el.closest('details');
@@ -162,7 +166,27 @@ function parseHash(): { tab?: TabName; at?: string; focus?: string } {
 
 function initTabs(): void {
   for (const tab of TABS) {
-    $(`tab-${tab}`).addEventListener('click', () => selectTab(tab));
+    $(`tab-${tab}`).addEventListener('click', () => {
+      // The open tab, pressed again, is the way back to its top — the strip is
+      // sticky, so from anywhere down a long list the way out is one press.
+      if ($(`tab-${tab}`).getAttribute('aria-selected') === 'true') {
+        const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' });
+        return;
+      }
+      selectTab(tab);
+    });
+  }
+  initSectionSwitches();
+  // "Open Questions ›" and its way back: to another tab and the section it names,
+  // the way the Sync tab's "Open the setup guide ›" and the checklist's Go do.
+  for (const button of document.querySelectorAll<HTMLButtonElement>('button[data-tab]')) {
+    button.addEventListener('click', () => {
+      const tab = TABS.find((t) => t === button.dataset.tab);
+      if (!tab) return;
+      selectTab(tab);
+      if (button.dataset.at) revealSection(button.dataset.at);
+    });
   }
   // Arrow-key movement between tabs, as a tablist is expected to support.
   $('tab-queue').parentElement!.addEventListener('keydown', (e) => {
@@ -173,6 +197,61 @@ function initTabs(): void {
     selectTab(TABS[next]);
     $(`tab-${TABS[next]}`).focus();
   });
+}
+
+/* ---------------- Section switch ---------------- */
+
+/**
+ * The switch at the top of Profile and Questions: one section at a time, so moving
+ * between Your answers and the documents, or Also asked as and Won't fill, is one
+ * press each way and never a long scroll down and back. Each button's
+ * `data-sections` lists what its view shows; every other section of the tab is
+ * hidden. The switch moves into the first section of the view it shows — inside a
+ * section, the folder tab still joins the sheet below it.
+ */
+function initSectionSwitches(): void {
+  for (const seg of document.querySelectorAll<HTMLElement>('.seg')) {
+    const buttons = [...seg.querySelectorAll<HTMLButtonElement>('.seg-btn')];
+    for (const button of buttons) {
+      button.setAttribute('aria-controls', viewSections(button)[0]);
+      button.addEventListener('click', () => showView(button));
+    }
+    seg.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.stopPropagation();
+      const at = buttons.findIndex((b) => b.getAttribute('aria-selected') === 'true');
+      const next = buttons[(at + (e.key === 'ArrowRight' ? 1 : buttons.length - 1)) % buttons.length];
+      showView(next);
+      next.focus();
+    });
+    // Roving focus from the start: Tab lands on the shown view's button only.
+    showView(buttons.find((b) => b.getAttribute('aria-selected') === 'true') ?? buttons[0]);
+  }
+}
+
+function viewSections(button: HTMLElement): string[] {
+  return (button.dataset.sections ?? '').split(' ').filter(Boolean);
+}
+
+function showView(chosen: HTMLButtonElement): void {
+  const seg = chosen.closest<HTMLElement>('.seg')!;
+  for (const button of seg.querySelectorAll<HTMLButtonElement>('.seg-btn')) {
+    const on = button === chosen;
+    button.setAttribute('aria-selected', String(on));
+    button.tabIndex = on ? 0 : -1;
+    for (const id of viewSections(button)) $(id).hidden = !on;
+  }
+  const first = $(viewSections(chosen)[0]);
+  if (seg.parentElement !== first) first.prepend(seg);
+}
+
+/** Show the view holding `el`, if a section switch has it hidden. */
+function showViewOf(el: HTMLElement): void {
+  const section = el.closest('section');
+  if (!section?.hidden || !section.id) return;
+  const button = [...document.querySelectorAll<HTMLButtonElement>('.seg-btn')]
+    .find((b) => viewSections(b).includes(section.id));
+  if (button) showView(button);
 }
 
 /**
@@ -430,6 +509,63 @@ function chipEditor(
   return wrap;
 }
 
+/* ---------------- Long lists ---------------- */
+
+/**
+ * Your answers, Also asked as and Won't fill grow by themselves with every form
+ * answered, so each is shown like the Postings: ten at a time, Show more for the
+ * rest, and a search box once there is more than a page. The query and the count
+ * live here, outside the DOM, so a redraw (an answer remembered in another tab)
+ * keeps the user's place.
+ */
+type ListKey = 'custom' | 'also' | 'wontfill';
+const listViews: Record<ListKey, { query: string; shown: number }> = {
+  custom: { query: '', shown: PAGE_SIZE },
+  also: { query: '', shown: PAGE_SIZE },
+  wontfill: { query: '', shown: PAGE_SIZE },
+};
+
+function initListView(key: ListKey, render: () => Promise<void>): void {
+  const view = listViews[key];
+  $<HTMLInputElement>(`${key}-search`).addEventListener('input', (e) => {
+    view.query = (e.target as HTMLInputElement).value;
+    view.shown = PAGE_SIZE;
+    void render();
+  });
+  $(`${key}-more`).addEventListener('click', () => {
+    view.shown += PAGE_SIZE;
+    void render();
+  });
+}
+
+/** Forget a list's search — so the entry just added is on the page to be seen. */
+function clearListQuery(key: ListKey): void {
+  listViews[key].query = '';
+  $<HTMLInputElement>(`${key}-search`).value = '';
+}
+
+/**
+ * The page of `all` to draw: filtered by the list's search, cut to its count, with
+ * the search box, Show more and "No … matches" set to match. The search box stays
+ * hidden on a list that fits one page, unless a query is still in it.
+ */
+function pageView<T>(key: ListKey, all: T[], texts: (item: T) => Array<string | undefined>): T[] {
+  const view = listViews[key];
+  $(`${key}-search`).hidden = all.length <= PAGE_SIZE && !view.query;
+  const hits = view.query.trim() ? all.filter((item) => matchesQuery(texts(item), view.query)) : all;
+  const { page, left } = pageOf(hits, view.shown);
+  const more = $<HTMLButtonElement>(`${key}-more`);
+  more.hidden = left === 0;
+  more.textContent = `Show more (${left} left)`;
+  $(`${key}-nomatch`).hidden = !(all.length > 0 && hits.length === 0);
+  return page;
+}
+
+/** The count on a section switch's button — nothing at all for an empty list. */
+function setSegCount(id: string, n: number): void {
+  $(id).textContent = n ? String(n) : '';
+}
+
 /* ---------------- The questions a field fills ---------------- */
 
 /** What ties a learned question to more than its wording, said beside it — never as a tooltip. */
@@ -472,29 +608,69 @@ async function renderAnswers(): Promise<void> {
  */
 async function renderAlsoAsked(): Promise<void> {
   const [profile, lessons] = await Promise.all([getProfile(), getLessons()]);
-  const shown = fieldChoices(profile)
+  const all = fieldChoices(profile)
     .filter((c) => c.group === 'builtIn')
-    .filter((c) => (profile.keywords?.[c.id as FieldKey]?.length ?? 0) > 0 || lessonsFor(lessons, c.id).length > 0);
-  $('also-list').replaceChildren(...shown.map((c) => alsoCard(profile, lessons, c.id as FieldKey)));
+    .map((c) => c.id as FieldKey)
+    .filter((f) => (profile.keywords?.[f]?.length ?? 0) > 0 || lessonsFor(lessons, f).length > 0);
+  const page = pageView('also', all, (f) => [
+    fieldLabel(profile, f), fieldValue(profile, f),
+    ...(profile.keywords?.[f] ?? []), ...lessonsFor(lessons, f).map((l) => l.label),
+  ]);
+  // A search opens every card it found: the match is usually one question inside.
+  const searching = !!listViews.also.query.trim();
+  $('also-list').replaceChildren(...page.map((f) => alsoCard(profile, lessons, f, searching || openAlso.has(f))));
+  $('also-empty').hidden = all.length > 0;
+  // Counted in questions, like Won't fill beside it — not in cards.
+  setSegCount('seg-n-also', all.reduce((n, f) =>
+    n + (profile.keywords?.[f]?.length ?? 0) + lessonsFor(lessons, f).length, 0));
 }
 
-function alsoCard(profile: Profile, lessons: Lesson[], field: FieldKey): HTMLElement {
+/**
+ * The Also asked as cards that are open. Folded is the resting state — one detail
+ * can gather dozens of remembered questions, and ten open cards were a wall — and a
+ * redraw must not fold the one the user is working in.
+ */
+const openAlso = new Set<FieldKey>();
+
+function alsoCard(profile: Profile, lessons: Lesson[], field: FieldKey, open: boolean): HTMLElement {
   const card = document.createElement('div');
   card.className = 'custom-card also-card';
   card.dataset.field = field;
-  const head = document.createElement('div');
+  const label = fieldLabel(profile, field);
+  const editor = chipEditor(profile.keywords?.[field] ?? [], 'Add a wording…', `Other wordings for ${label}`, (next) => {
+    void mutateProfile((p) => ({ ...p, keywords: { ...p.keywords, [field]: next } }))
+      .then(() => setStatus($('wordings-status'), 'Saved', 'ok'));
+  }, learnedChips(lessons, field));
+  editor.id = `also-body-${field}`;
+  editor.hidden = !open;
+
+  // The whole head is the one control: a press anywhere on the line opens it.
+  const head = document.createElement('button');
+  head.type = 'button';
   head.className = 'also-head';
+  head.setAttribute('aria-expanded', String(open));
+  head.setAttribute('aria-controls', editor.id);
   const name = document.createElement('b');
-  name.textContent = fieldLabel(profile, field);
+  name.textContent = label;
   const value = document.createElement('span');
   value.className = 'also-value';
   value.textContent = fieldValue(profile, field) ?? '';
-  head.append(name, value);
-  const label = fieldLabel(profile, field);
-  card.append(head, chipEditor(profile.keywords?.[field] ?? [], 'Add a wording…', `Other wordings for ${label}`, (next) => {
-    void mutateProfile((p) => ({ ...p, keywords: { ...p.keywords, [field]: next } }))
-      .then(() => setStatus($('wordings-status'), 'Saved', 'ok'));
-  }, learnedChips(lessons, field)));
+  const n = (profile.keywords?.[field]?.length ?? 0) + lessonsFor(lessons, field).length;
+  const count = document.createElement('span');
+  count.className = 'also-count';
+  count.textContent = `${n} ${n === 1 ? 'question' : 'questions'}`;
+  const caret = document.createElement('span');
+  caret.className = 'also-caret';
+  caret.setAttribute('aria-hidden', 'true');
+  head.append(name, value, count, caret);
+  head.addEventListener('click', () => {
+    const now = editor.hidden;
+    editor.hidden = !now;
+    head.setAttribute('aria-expanded', String(now));
+    if (now) openAlso.add(field); else openAlso.delete(field);
+  });
+
+  card.append(head, editor);
   return card;
 }
 
@@ -517,8 +693,11 @@ function initAlsoAsked(): Promise<void> {
     text.value = '';
     select.value = '';
     setStatus($('wordings-status'), `Saved — “${words.join('”, “')}” fills ${FIELD_LABELS[field]}`, 'ok');
+    // Show where it went: that detail's card, open.
+    openAlso.add(field);
     await renderAlsoAsked();
   };
+  initListView('also', renderAlsoAsked);
   $('wording-add').addEventListener('click', () => void add());
   text.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); void add(); }
@@ -653,18 +832,24 @@ function newestFirst(fields: CustomField[]): CustomField[] {
 
 async function renderCustomFields(): Promise<void> {
   const [profile, lessons] = await Promise.all([getProfile(), getLessons()]);
-  const list = $('custom-fields');
   const fields = newestFirst(profile.customFields ?? []);
-  list.replaceChildren(...fields.map((f) => customCard(f, lessons)));
+  const page = pageView('custom', fields, (f) => [
+    f.label, f.value, ...f.keywords, ...lessonsFor(lessons, f.id).map((l) => l.label),
+  ]);
+  $('custom-fields').replaceChildren(...page.map((f) => customCard(f, lessons)));
   $('custom-empty').hidden = fields.length > 0;
+  setSegCount('seg-n-answers', fields.length);
 }
 
 function initCustomFields(): Promise<void> {
   attachHelp($('custom-heading'), CONCEPT_HELP.customFields);
+  initListView('custom', renderCustomFields);
   $('custom-add').addEventListener('click', async () => {
     const field = newCustomField('', 'text');
     field.label = 'New answer';
     await mutateProfile((p) => ({ ...p, customFields: [...(p.customFields ?? []), field] }));
+    // Newest first, so it is the top card — unless a search would hide it.
+    clearListQuery('custom');
     await renderCustomFields();
     const name = document.querySelector<HTMLInputElement>(`.custom-card[data-field="${field.id}"] .custom-name`);
     name?.focus();
@@ -680,10 +865,12 @@ function initCustomFields(): Promise<void> {
  * learning they undid — newest first, each with the one way back: Fill again.
  */
 async function renderWontFill(): Promise<void> {
-  const lessons = (await getLessons())
+  const all = (await getLessons())
     .filter((l) => !targetField(l))
     .sort((a, b) => b.createdAt - a.createdAt);
-  $('wontfill-empty').hidden = lessons.length > 0;
+  $('wontfill-empty').hidden = all.length > 0;
+  setSegCount('seg-n-wontfill', all.length);
+  const lessons = pageView('wontfill', all, (l) => [l.label, l.taughtOn, l.signature.host, l.signature.section]);
   const box = $('wontfill-list');
   if (!lessons.length) { box.replaceChildren(); return; }
   const group = document.createElement('div');
@@ -716,6 +903,7 @@ async function renderWontFill(): Promise<void> {
 
 function initWontFill(): Promise<void> {
   attachHelp($('wontfill-heading'), CONCEPT_HELP.learning);
+  initListView('wontfill', renderWontFill);
   return renderWontFill();
 }
 
@@ -1584,6 +1772,7 @@ async function renderQueue(): Promise<void> {
   renderFilters(list);
   await renderSession(list);
 
+  setSegCount('seg-n-postings', visibleUrls(list).length);
   const shown = visibleEntries(list);
   const page = shown.slice(0, shownCount);
   const ul = $('urls-list');

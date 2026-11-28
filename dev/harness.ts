@@ -62,17 +62,22 @@ async function bootPage(name: 'popup' | 'options'): Promise<void> {
   // options.ts run exactly once — via the dynamic import below).
   document.body.innerHTML = doc.body.innerHTML;
 
-  // The Profile tab's newer sections, by deep link — the same `#tab&at=` routes the
+  // The Profile and Questions tabs' sections, by deep link — the same `#tab&at=` routes the
   // extension itself uses, so the harness lands where a real link would.
   const deepLinks: Record<string, string> = {
     profile: 'profile',
     // Your answers: the ones the user made and the ones remembered from forms.
     answers: 'profile&at=custom-section',
     'custom-fields': 'profile&at=custom-section',
-    // The other questions the built-in details fill, under the details form.
-    'also-asked': 'profile&at=also-asked',
+    // The Questions tab: the other questions the built-in details fill, folded.
+    questions: 'questions',
+    'also-asked': 'questions&at=also-section',
     // The questions set aside, with Fill again.
-    'wont-fill': 'profile&at=wontfill-section',
+    'wont-fill': 'questions&at=wontfill-section',
+    // Months of applying in (a seed of its own, see mock-chrome.ts): each list past
+    // one page — ten shown, Show more, the search box.
+    'questions-long': 'questions',
+    'answers-long': 'profile&at=custom-section',
     // The two stored documents: the seeded cover letter with Preview · Download, no CV.
     documents: 'profile&at=cv-section',
     // The Sync tab, at its "What syncs" lists.

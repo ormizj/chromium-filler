@@ -65,8 +65,9 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
       + 'answer, but one you have saved is never changed from a page — typing over it gives '
       + 'that question its own answer instead. An answer it remembered follows the next one '
       + 'you give. Long text and tick boxes are never kept, and neither is anything typed on '
-      + 'a page where it recognised nothing. Everything it remembered is under Profile → Your '
-      + 'answers.',
+      + 'a page where it recognised nothing. New answers it remembered are under Profile → Your '
+      + 'answers; the questions it linked to your details, and the ones it leaves to you, are on '
+      + 'the Questions tab.',
     when: 'Turn it off to keep it from remembering anything new.',
   },
   offerFieldMenu: {
@@ -211,7 +212,7 @@ export interface ScopeLine {
 export const SYNC_SCOPE_TEXT: Record<SyncDomain, ScopeLine> = {
   jobs: { title: 'Your job list', detail: 'Every posting, and whether it is new or done.' },
   profile: { title: 'Your details', detail: 'Everything filled in under Profile → Your details.' },
-  wordings: { title: 'Other ways sites ask', detail: 'The extra wordings you gave the built-in fields.' },
+  wordings: { title: 'Other ways sites ask', detail: 'The extra wordings you gave your details, on the Questions tab.' },
   customFields: { title: 'Your answers', detail: 'The ones you added and the ones it remembered, with their wordings.' },
   lessons: { title: 'The questions they fill', detail: 'Which answer each question gets — and the ones left to you.' },
   resume: { title: 'Your CV', detail: 'The file itself.' },
@@ -429,19 +430,20 @@ export const CONCEPT_HELP: Record<ConceptKey, HelpEntry> = {
     body: 'There is nothing to teach. When you answer a question and leave the box, the next '
       + 'form that asks the same question — on any site — gets what you left in it. If your '
       + 'answer is one of your details (your email in “Preferred contact”), the question is '
-      + 'linked to that detail; if it is something new (“1 month” for “Notice period”, “Yes” '
+      + 'linked to that detail (see Questions → Also asked as); if it is something new (“1 month” for “Notice period”, “Yes” '
       + 'for “Are you over 18?”), it is kept as an answer of its own, under Profile → Your '
       + 'answers. The pill says what it remembered, with an Undo for a few seconds. A detail you '
       + 'have saved is never changed from a page — typing over it gives that question its own '
       + 'answer, and a detail you left empty takes your first one. An answer it remembered '
       + 'follows the next one you give (“Updated · Notice period”). Empty a box it filled, and '
-      + 'it stops filling that question. To say what a box is yourself, click into it and press '
+      + 'it stops filling that question (Questions → Won’t fill). To say what a box is yourself, click into it and press '
       + 'the chip beside it.',
     when: 'Long text and tick boxes are never kept — a paragraph written for one employer is '
       + 'wrong for the next, and one “Yes” would tick every consent box. Nor is anything typed '
       + 'on a page where it recognised nothing. Undo takes back what it just learned; a '
-      + 'question it had never seen is then left to you. Every answer, and every question it '
-      + 'fills, is under Profile, where any of it can be changed or removed.',
+      + 'question it had never seen is then left to you. Every answer is under Profile, and every '
+      + 'question it fills or leaves alone is on the Questions tab, where any of it can be '
+      + 'changed or removed.',
   },
   fieldMenu: {
     title: 'Choosing what fills a box',

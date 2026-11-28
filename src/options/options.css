@@ -95,7 +95,10 @@ h3 + .hint {
   top: 0;
   z-index: 10;
   background: var(--canvas);
-  padding: var(--space-5) var(--space-6) 0;
+  /* No side padding: `.topbar-inner` carries `main`'s, and the two stacked put the
+     strip 16px inside the panel on any window under ~850px — the first and last
+     tabs then stood on no corner, and six tabs lost the 32px they need on a phone. */
+  padding: var(--space-5) 0 0;
 }
 
 /**
@@ -484,7 +487,7 @@ button.primary:hover {
  * simulator's accent handles all paint their own background, and several of them
  * do it at a specificity this would otherwise outrank.
  */
-button:not(.primary, .tab, .filter, .chip, .sim-handle, .sim-grip):hover {
+button:not(.primary, .tab, .filter, .seg-btn, .also-head, .nav-row, .chip, .sim-handle, .sim-grip):hover {
   /* Half a step off the paper, not a full one: a hover that lands exactly on the
      recessed body's own tone makes the button look like a hole in it. */
   background: var(--surface-2);
@@ -500,7 +503,7 @@ button:disabled {
 }
 /* Same exclusions as the hover rule above: a tab, a filter and a chip are not
    this shape of button and must not be repainted as one. */
-button:not(.tab, .filter, .chip, .sim-handle, .sim-grip):disabled {
+button:not(.tab, .filter, .seg-btn, .also-head, .chip, .sim-handle, .sim-grip):disabled {
   background: var(--surface);
   border-color: var(--border);
   color: var(--muted-2);
@@ -876,6 +879,121 @@ label.fld.inline input {
   margin-top: var(--space-4);
 }
 
+/* ---------------- Section switch ---------------- */
+
+/* One section of a long tab at a time (Profile, Questions), so the way back is the
+   same single press as the way there. A paper track on the section's recessed body;
+   the shown view takes the accent-weak fill the page's other pressable chips use
+   when chosen (`.chip-btn[aria-pressed]`), and its words go full strength. The
+   buttons share the track equally and never wrap or scroll: a hidden choice is a
+   section nobody finds. Measured at 360px in the E2E. */
+.seg {
+  display: flex;
+  gap: 2px;
+  margin-bottom: var(--space-5);
+  padding: 3px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+}
+.seg-btn {
+  flex: 1 1 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: calc(var(--tap) - 8px);
+  padding: 0 var(--space-3);
+  border: none;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--muted);
+  font: 500 var(--text-sm) / 1.2 var(--font);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.seg-btn:hover {
+  background: var(--surface-2);
+  color: var(--fg);
+}
+.seg-btn[aria-selected='true'] {
+  background: var(--accent-weak);
+  color: var(--accent);
+}
+.seg-n {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.seg-btn[aria-selected='true'] .seg-n {
+  color: inherit;
+  opacity: 0.75;
+}
+.seg-n:empty {
+  display: none;
+}
+@media (max-width: 640px) {
+  .seg-btn {
+    padding: 0 var(--space-1);
+  }
+}
+
+/* The way to the other tab, at the foot of a section: a navigation row — where it
+   goes, what is there, and a chevron pointing on, the whole row one target. Drawn
+   as a way *out*, not as one more thing here: no paper (the section's recessed tone
+   shows through) and a dashed accent outline — the dashed edge the field chip's
+   "Set field" uses for "not filled in yet, go and choose" — so it can never pass
+   for one of the solid cards above it. Hover takes the accent-weak fill the
+   switch's chosen segment uses. */
+.nav-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  width: 100%;
+  margin-top: var(--space-6);
+  padding: var(--space-4) var(--space-5);
+  border: 1px dashed var(--accent);
+  border-radius: var(--radius-card);
+  background: transparent;
+  text-align: left;
+  font-weight: 400;
+}
+.nav-row:hover {
+  background: var(--accent-weak);
+}
+.nav-row-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.nav-row-title {
+  color: var(--accent);
+  font-weight: 500;
+}
+.nav-row-sub {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+/* The disclosure chevron the page already draws, turned to point on. */
+.nav-row-chevron {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background: var(--accent);
+  -webkit-mask: var(--icon-chevron) center / contain no-repeat;
+  mask: var(--icon-chevron) center / contain no-repeat;
+  transform: rotate(-90deg);
+}
+
+/* A list's search box sits between its hint and its first card. */
+.list-search {
+  margin: 0 0 var(--space-4);
+}
+.list-search[hidden] {
+  display: none;
+}
+
 /* ---------------- URL list ---------------- */
 
 .urls {
@@ -983,14 +1101,18 @@ label.fld.inline input {
     display: none;
   }
   /**
-   * Five one-word tabs on one line, at a tighter padding. Six did not fit a 390px
-   * screen and wrapped onto a 3-column grid, which broke the folder metaphor; with
-   * the Sites tab gone the strip fits whole, so the folder survives on a phone too.
-   * The padding is what has to give: at the desktop's, "Settings" alone ate the
-   * share of two of its neighbours.
+   * Six one-word tabs on one line, down to a 360px Android screen. Wrapped onto a
+   * grid they broke the folder metaphor, and scrolled, the last ones are tabs nobody
+   * finds. The padding is what has to give — at the desktop's, "Settings" alone ate
+   * the share of two of its neighbours — and almost all of it can: the tabs are
+   * `flex: 1 1 0`, so whatever the words leave is shared out between them anyway.
+   * The padding here is only the floor. The E2E measures the strip at 360px.
    */
+  .tabs {
+    gap: 2px;
+  }
   .tab {
-    padding: 0 var(--space-2);
+    padding: 0 2px;
   }
 }
 @media (min-width: 641px) {
@@ -2050,17 +2172,65 @@ input.chipedit-input:focus {
 
 /* ---------------- Also asked as ---------------- */
 
-/* Under the details form, inside the same section: a sub-head and the cards of
-   the details that fill other questions — the name, the value it fills them with,
-   and the questions — then one row to add a wording to any detail. */
-.also-asked {
-  margin-top: var(--space-5);
-}
+/* The Questions tab's first section: a card for each detail that fills other
+   questions — folded to its name, the value it fills them with and how many; open,
+   the questions themselves — then one row to add a wording to any detail. */
+/* The card's head is its one control — folded, it is the whole card. Not a
+   secondary button: it keeps the card's paper and only says it is pressable by
+   its caret and a half-step hover. */
 .also-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-3);
+  width: 100%;
+  min-height: var(--tap);
+  margin: calc(-1 * var(--space-2)) 0;
+  padding: var(--space-2) 0;
+  border: none;
+  background: none;
+  color: var(--fg);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.also-head:hover b {
+  color: var(--accent);
+}
+/* On a phone the value takes the second line, so the name, the count and the caret
+   share the first and the caret stays at the end whatever the detail is called. */
+@media (max-width: 640px) {
+  .also-head .also-value {
+    order: 3;
+    flex-basis: 100%;
+  }
+}
+.also-count {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+/* The page's one disclosure chevron (`.reference > summary`), not a second one. */
+.also-caret {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background: var(--muted);
+  -webkit-mask: var(--icon-chevron) center / contain no-repeat;
+  mask: var(--icon-chevron) center / contain no-repeat;
+  transition: transform 120ms ease;
+}
+.also-head[aria-expanded='true'] .also-caret {
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .also-caret {
+    transition: none;
+  }
+}
+.chipedit[hidden] {
+  display: none;
 }
 .also-value {
   min-width: 0;

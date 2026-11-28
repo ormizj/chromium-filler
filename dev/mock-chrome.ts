@@ -19,7 +19,7 @@ import {
 } from '../src/shared/messages';
 import { clientProblem, normalizeClient, type SyncClient } from '../src/shared/syncConfig';
 import { DEFAULT_SETTINGS } from '../src/shared/defaults';
-import type { JobUrlEntry, Lesson } from '../src/shared/types';
+import type { FieldKey, JobUrlEntry, Lesson } from '../src/shared/types';
 import { applyStatus, makeEntry } from '../src/shared/jobUrls';
 import { nextBatch, queueProgress } from '../src/shared/queue';
 
@@ -44,17 +44,26 @@ function writeAll(obj: Record<string, unknown>): void {
  */
 const FRESH = new URLSearchParams(location.search).get('state') === 'fresh';
 
+/**
+ * `?state=questions-long` / `answers-long` — a store some months of applying in:
+ * thirty answers, a dozen details each asked a dozen ways, twenty questions set
+ * aside. The lists past one page — Show more, the search box, the folded cards —
+ * exist only there.
+ */
+const LONG = ['questions-long', 'answers-long'].includes(new URLSearchParams(location.search).get('state') ?? '');
+
 /** Seed realistic data on first run so the UI isn't empty. */
 function seedIfEmpty(): void {
   const all = readAll();
   // Versioned: bump it whenever the seed's shape changes, or a browser that ran the
   // harness before keeps the old store and shows none of the new data.
-  const mode = FRESH ? 'fresh' : 'full-v8';
+  const mode = FRESH ? 'fresh' : LONG ? 'long-v1' : 'full-v8';
   // Keyed on the mode, not on a bare flag: the two share one localStorage, so
   // `?state=fresh` would otherwise inherit whatever the last page seeded — and
   // the page after it would inherit the empty store.
   if (all.__seeded === mode) return;
   if (FRESH) { writeAll({ __seeded: mode }); return; }
+  if (LONG) { writeAll({ __seeded: mode, ...longSeed() }); return; }
   writeAll({
     __seeded: mode,
     profile: {
@@ -113,6 +122,49 @@ function seedLessons(): Lesson[] {
     { id: 'l10', signature: { question: 'preferred contact', kind: 'text' }, target: { field: 'email' }, label: 'Preferred contact', taughtOn: 'jobs.acme.test', createdAt: at, hits: 2 },
     { id: 'l11', signature: { question: 'expected salary', kind: 'text', host: 'jobs.acme.test' }, target: { ignore: true }, label: 'Expected salary', taughtOn: 'jobs.acme.test', createdAt: at + 1, hits: 0 },
   ];
+}
+
+function longSeed(): Record<string, unknown> {
+  const at = Date.now() - 30 * 86_400_000;
+  const topics = ['Notice period', 'Salary expectation', 'Years with React', 'Years with Python', 'Willing to relocate',
+    'Earliest start date', 'Driving licence', 'Security clearance', 'Preferred pronouns', 'Highest degree',
+    'University', 'Graduation year', 'Languages spoken', 'Portfolio', 'GitHub', 'Remote preference',
+    'Travel percentage', 'Current employer', 'Current title', 'Referral', 'Visa status', 'Military service',
+    'Hours per week', 'Shift preference', 'Certifications', 'Management experience', 'Team size managed',
+    'Industry', 'Reason for leaving', 'Over 18'];
+  const customFields = topics.map((label, i) => ({
+    id: `c_${i}`, label, kind: label === 'Over 18' || label === 'Driving licence' ? 'yesNo' : 'text',
+    value: label === 'Over 18' || label === 'Driving licence' ? 'Yes' : `Answer ${i + 1}`,
+    keywords: [], learned: i % 3 !== 0, createdAt: at + i * 86_400_000,
+  }));
+  const details = ['firstName', 'lastName', 'fullName', 'email', 'phone', 'phoneLocal', 'city', 'country',
+    'linkedin', 'website', 'address', 'zip'];
+  const lessons: Lesson[] = [];
+  details.forEach((field, d) => {
+    for (let q = 0; q < 4 + (d % 4) * 3; q++) {
+      lessons.push({ id: `la${d}_${q}`, signature: { question: `${field} question ${q}`, kind: 'text' },
+        target: { field: field as FieldKey }, label: `${field.replace(/([A-Z])/g, ' $1').toLowerCase()} — asked way ${q + 1}`,
+        taughtOn: 'jobs.acme.test', createdAt: at + q, hits: q });
+    }
+  });
+  customFields.forEach((f, i) => lessons.push({ id: `lc${i}`, signature: { question: f.label.toLowerCase(), kind: 'text' },
+    target: { field: f.id }, label: f.label, taughtOn: 'careers.widget.dev', createdAt: f.createdAt, hits: 1 }));
+  for (let i = 0; i < 20; i++) {
+    lessons.push({ id: `li${i}`, signature: { question: `set aside ${i}`, kind: 'text', host: i % 2 ? 'jobs.acme.test' : undefined },
+      target: { ignore: true }, label: `Set-aside question number ${i + 1}`, taughtOn: 'boards.example', createdAt: at + i * 3_600_000, hits: 0 });
+  }
+  return {
+    profile: {
+      values: { firstName: 'Ada', lastName: 'Lovelace', fullName: 'Ada Lovelace', email: 'ada@example.com',
+        phone: '+1 555 123 4567', phoneLocal: '(555) 123-4567', city: 'London', country: 'United Kingdom',
+        linkedin: 'linkedin.com/in/ada', website: 'ada.dev', address: '12 St James’s Square', zip: 'SW1Y 4JH' },
+      keywords: { firstName: ['christian name', 'forename'], email: ['e-mail address'] },
+      customFields,
+    },
+    lessons,
+    jobUrls: seedJobUrls(),
+    settings: DEFAULT_SETTINGS,
+  };
 }
 
 function seedJobUrls(): JobUrlEntry[] {
