@@ -30,7 +30,7 @@ assertion. New MCP servers load on Claude Code restart.
 For UI work also start `npm run dev` and open `http://localhost:5173/dev/`, which
 renders every surface against a mocked `chrome.*`, including a **390px phone
 frame**. `dev/frame.html?page=…` takes `popup`, `options`, `modal` and `chip`.
-The mock's seed is versioned (`full-v8` in `dev/mock-chrome.ts`): bump it
+The mock's seed is versioned (`full-v10` in `dev/mock-chrome.ts`): bump it
 whenever its shape changes, or a browser that ran the harness before keeps the old
 store.
 
@@ -58,12 +58,14 @@ store.
   `sync` (the Sync tab at its "What syncs" lists), `documents` (the seeded
   cover-letter file with Preview · Download beside an empty CV), `sync-guide`, `queue-added`
   (one press of "Add to queue" — the result line with its Undo; it goes after ten
-  seconds, so hover it to keep it), and `fresh` (an
+  seconds, so hover it to keep it), `postings` (the Postings view: All · New · Done ·
+  Stale with their count badges, Remove stale), and `fresh` (an
   empty store — the getting-started checklist).
-- **`&sync=synced|running|failed|confirm|never`** (on `page=options` or
+- **`&sync=synced|running|failed|mismatch|never`** (on `page=options` or
   `page=popup`) makes the mock's account connected in that state — the Options
-  top bar's sync badge and the popup's footer line. Without it the harness is
-  never connected.
+  top bar's sync badge and the popup's footer line; `mismatch` (with
+  `&state=sync`) is the refused email check with its Combine anyway. Without it
+  the harness is never connected.
 
 Add a state whenever a surface gains a distinct rendering — **and link it from
 `dev/index.html`**, or it is a state nobody looks at.
@@ -520,10 +522,17 @@ count a posting finished in another tab without a reload.
   there is no dialog. The line goes after `ADD_RESULT_MS` (10s), on the next add, or
   when the box is typed in; the clock stops while the pointer is on the line or focus
   is in it, so the Undo never vanishes from under the hand reaching for it); the
-  Postings view is newest first (`lastAddedAt`), ten at a time (`PAGE_SIZE`).
+  Postings view is newest first (`lastAddedAt`), ten at a time (`PAGE_SIZE`), with
+  the filters All · New · Done · Stale (All leaves Stale out) and **Remove stale**
+  (one press, one Undo) — see Stale, under Job-URL database.
+- **Counts** beside a label — the section switch's "Postings 413", "Won't fill 2",
+  the filter chips' "All 9" — are the shared soft badge `.cf-count`
+  (primitives.css): an inset pill with a hairline and tabular figures, turning to
+  paper with accent figures inside a chosen control (`[aria-selected]`/
+  `[aria-pressed]`). A new count uses it rather than plain text.
 - **The sync badge** — a `.chip` in the Options top bar (every tab; a link to the
   Sync tab) and a line in the popup footer: "Synced · 2 min ago", "Syncing…",
-  "Sync failed", "Confirm sync", "Not synced yet". `shared/syncBadge.ts` decides
+  "Sync failed", "Not synced yet". `shared/syncBadge.ts` decides
   the state (`syncBadgeState`, pure) and `labels.SYNC_BADGE_TEXT` words it; shown
   only with sync on and an account connected. Its dot uses `.cf-dot.idle` (a grey
   dash) for the two neutral states.
@@ -863,6 +872,19 @@ events the mapping made identical collapse but different consecutive ones stay.
 tie-break for two events in one millisecond, and `ALL_JOB_STATUSES` is derived
 from it.
 
+**Stale is a view of `done`, never a status** (`jobView`, `JOB_VIEW_LABELS`). A
+fresh queue session draws a line (`setQueueBatchStart`, `queueBatch` in storage):
+postings finished at or after it are this batch's Done, earlier ones Stale.
+Nothing is written to a posting, so `done` stays the user's word and no timer
+assigns anything; before any queue has started nothing is stale. The line is one
+synced unit, `queue.batchStartedAt` (domain `jobs`, stamps in `queueStamps`), so
+both browsers draw it where the latest queue — on either — started; a peer that
+does not know the unit carries it. `staleSince` is the one reader of
+`settings.markStalePostings` (off: no line). When a posting was finished is
+`finishedAt`: its latest move into `done`, passing over a `done` logged straight
+after a `deleted` — that is an Undo of a removal, not a finish, so Remove stale's
+Undo brings postings back stale and a restored row does not read "done today".
+
 ### Syncing
 Two browser profiles on different Google accounts, one state: **everything**,
 except the card's `modalLayout` (a rectangle measured
@@ -935,9 +957,17 @@ Things that follow, each with a test:
   snapshot (`applySnapshot` returns the merged `state`, not one rebuilt from
   storage). `parseSnapshot` refuses an unknown `schema` outright: merging is
   all-or-nothing, so a stale peer can be *blocked* but must never corrupt.
-- **The first merge asks** (`pending`: postings, profile fields and lessons on
-  each side), because connecting the wrong account would fold a stranger's
-  profile into this one.
+- **Two different profile emails never merge** (`shared/syncIdentity.ts`
+  `emailMismatch`, checked in `runSync` on every pass before anything is
+  written), because connecting the wrong account would fold a stranger's profile
+  into this one. A side with no email merges with anything (a fresh browser, a
+  fresh file); case and spaces are ignored. Refused, the run writes nothing at
+  either end and records `lastError` + `emailMismatch`; the Sync tab shows both
+  emails with **Combine anyway** (`syncNow(true)`), the only way past it — an
+  automatic sync never passes it. After that the newer email wins on both ends,
+  so nothing more is remembered. This replaced a "Combine?" toast before the first
+  merge (`awaitingConfirm`, now dropped on read): missed, it left sync waiting for
+  ever with nothing saying why.
 - **After a sync or import, the options page reloads** if anything besides the
   job list changed (`showArrived` compares values, not stamps), carrying its
   status line across in `sessionStorage` — a dozen sections read storage once at
@@ -969,8 +999,8 @@ a synced unit changes — never for a local setting, a hit count, `syncStatus` o
 `syncAuth`) and debounces `AUTO_SYNC_DELAY_MS` (5s, a plain `setTimeout`: storage
 events keep the worker alive). The run goes through **`syncIfReady(reason)`**, the
 one gate for every sync nobody pressed and the one reader of `syncAutomatically`:
-sync on, client + account present, **never while `awaitingConfirm`** (an automatic
-sync never confirms the first merge), `open` throttled to once a minute
+sync on, client + account present, **never `combineAnyway`** (an automatic sync
+never merges past an email mismatch), `open` throttled to once a minute
 (`MSG.SYNC_AUTO`, sent by Options at boot), `startup` regardless of the setting.
 
 Three things keep it from feeding itself, each with a test:
@@ -1082,7 +1112,7 @@ deep-links there rather than carrying a copy, and `CONCEPT_HELP.syncClient` says
 - **The report holds still.** Rows are ordered once and later arrivals are
   appended; statuses change in place, rows never move.
 - **Two statuses: `new` and `done`.** Do not add more without asking; `done` is
-  only ever the user's word. On a posting already done the card retires Skip
+  only ever the user's word. Stale is a *view* of done (`jobView`), never stored. On a posting already done the card retires Skip
   (`aria-disabled`, never the `disabled` property, so the press can still explain
   itself) and `skipPosting` refuses.
 - **Closing a queue tab only ever moves `new` → `done`** (`finishOnClose`). A

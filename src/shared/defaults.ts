@@ -32,6 +32,8 @@ export const DEFAULT_SETTINGS: Settings = {
   sessionBatchSize: 2,
   // On: a queue started with the switch off would open tabs that fill nothing.
   queueTurnsOn: true,
+  // On: a list of every posting ever finished buries this batch's.
+  markStalePostings: true,
   modalLayout: DEFAULT_MODAL_LAYOUT,
   // On: it does nothing at all until a client is entered and an account
   // connected, so the first request is still one the user asked for.

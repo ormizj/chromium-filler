@@ -113,7 +113,7 @@ chrome.runtime.onMessage.addListener((msg: Message, sender, sendResponse) => {
     return true;
   }
   if (msg.type === MSG.SYNC_NOW) {
-    syncNow(msg.confirmed).then(sendResponse).catch((e) => sendResponse({ error: (e as Error).message }));
+    syncNow(msg.combineAnyway).then(sendResponse).catch((e) => sendResponse({ error: (e as Error).message }));
     return true;
   }
   // Options opened. Answered at once — the page learns the outcome the way it

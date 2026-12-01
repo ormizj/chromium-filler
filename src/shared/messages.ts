@@ -5,7 +5,7 @@
 
 import type { FieldMatch, LearnNote } from './types';
 import type { QueueProgress } from './queue';
-import type { SnapshotSummary } from './syncSnapshot';
+import type { EmailMismatch } from './syncIdentity';
 
 export const MSG = {
   /**
@@ -133,13 +133,11 @@ export interface SyncState {
   lastError?: string;
   /** A sync is running right now — the badge's "Syncing…". */
   running?: boolean;
-  /** Connected, but the first merge is waiting for the user's Combine. */
-  awaitingConfirm?: boolean;
-  /** What is held here and on the far side — the first-merge confirmation. */
-  pending?: {
-    local: SnapshotSummary;
-    remote: SnapshotSummary;
-  };
+  /**
+   * The last run stopped: the two sides name different profile emails, and
+   * nothing was combined. The Sync tab's Combine anyway answers it.
+   */
+  emailMismatch?: EmailMismatch;
 }
 
 export type Message =
@@ -176,10 +174,9 @@ export type Message =
   | { type: typeof MSG.SHOW_REPORT }
   | { type: typeof MSG.SYNC_CONNECT }
   | { type: typeof MSG.SYNC_DISCONNECT }
-  // `confirmed` is the answer to the count prompt shown before the first merge:
-  // connecting the wrong Google account would union a stranger's job list into
-  // this one, and that is worth one look before it happens.
-  | { type: typeof MSG.SYNC_NOW; confirmed?: boolean }
+  // `combineAnyway` is the Sync tab's answer to a refused run: the two sides
+  // name different profile emails, and the user says it is them all the same.
+  | { type: typeof MSG.SYNC_NOW; combineAnyway?: boolean }
   | { type: typeof MSG.SYNC_STATE }
   | { type: typeof MSG.SYNC_AUTO }
   | { type: typeof MSG.SYNC_SET_CLIENT; clientId: string; clientSecret: string };

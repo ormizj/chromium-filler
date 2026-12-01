@@ -39,6 +39,12 @@ export interface DeviceState {
   lessons: Lesson[];
   settings: Settings;
   docs: Partial<Record<DocKind, StoredDoc>>;
+  /**
+   * When the latest queue session started, on whichever browser — the line
+   * between this batch's done postings and stale ones (`jobView`). 0 or absent:
+   * no queue has started, nothing is stale.
+   */
+  queueBatch?: number;
 }
 
 /**
@@ -82,6 +88,8 @@ const FIELD = 'customField.';
 const LESSON = 'lesson.';
 const SETTING = 'settings.';
 const DOC = 'doc.';
+/** One unit: the newest start wins the register, which is the latest queue's. */
+export const QUEUE_BATCH_UNIT = 'queue.batchStartedAt';
 
 export function unitDomain(key: string): SyncDomain | undefined {
   if (key.startsWith(VALUE)) return 'profile';
@@ -89,6 +97,8 @@ export function unitDomain(key: string): SyncDomain | undefined {
   if (key.startsWith(FIELD)) return 'customFields';
   if (key.startsWith(LESSON)) return 'lessons';
   if (key.startsWith(SETTING)) return 'settings';
+  // The batch line belongs with the postings it divides.
+  if (key === QUEUE_BATCH_UNIT) return 'jobs';
   if (key === `${DOC}resume`) return 'resume';
   if (key === `${DOC}coverLetter`) return 'coverLetter';
   return undefined;
@@ -141,6 +151,10 @@ export function docUnits(docs: DeviceState['docs']): Record<string, unknown> {
   return out;
 }
 
+export function queueUnits(queueBatch: number | undefined): Record<string, unknown> {
+  return queueBatch ? { [QUEUE_BATCH_UNIT]: queueBatch } : {};
+}
+
 /** Every unit a device holds, as plain values. */
 export function deviceUnits(state: DeviceState): Record<string, unknown> {
   return {
@@ -148,6 +162,7 @@ export function deviceUnits(state: DeviceState): Record<string, unknown> {
     ...lessonUnits(state.lessons),
     ...settingsUnits(state.settings),
     ...docUnits(state.docs),
+    ...queueUnits(state.queueBatch),
   };
 }
 
@@ -252,6 +267,7 @@ export function fromUnits(units: UnitMap, local: DeviceState): { state: DeviceSt
   const settings = { ...local.settings } as Settings & Record<string, unknown>;
   for (const k of SYNCED_SETTINGS) (settings as Record<string, unknown>)[k] = DEFAULT_SETTINGS[k];
   const docs: DeviceState['docs'] = {};
+  let queueBatch = 0;
   const stamps: Stamps = {};
 
   for (const [key, { at, value }] of Object.entries(units)) {
@@ -268,6 +284,7 @@ export function fromUnits(units: UnitMap, local: DeviceState): { state: DeviceSt
       // A setting this build has never heard of is a newer peer's; it is not ours to store.
       if ((SYNCED_SETTINGS as string[]).includes(k)) settings[k] = value;
     } else if (key.startsWith(DOC)) docs[key.slice(DOC.length) as DocKind] = value as StoredDoc;
+    else if (key === QUEUE_BATCH_UNIT && typeof value === 'number') queueBatch = value;
   }
 
   return {
@@ -280,6 +297,7 @@ export function fromUnits(units: UnitMap, local: DeviceState): { state: DeviceSt
       lessons: ordered(local.lessons, lessons, (l) => signatureKey(l.signature)),
       settings,
       docs,
+      queueBatch,
     },
     stamps,
   };

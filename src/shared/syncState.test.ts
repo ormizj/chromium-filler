@@ -153,6 +153,13 @@ describe('mergeSnapshots — the rest of the state', () => {
     expect(mergeSnapshots(b, a).state['profile.values.email'].value).toBe('new@x');
   });
 
+  it('keeps the latest queue start, whichever browser started it', () => {
+    const a = snap([], { 'queue.batchStartedAt': { at: T, value: T } });
+    const b = snap([], { 'queue.batchStartedAt': { at: T + 60_000, value: T + 60_000 } });
+    expect(mergeSnapshots(a, b).state['queue.batchStartedAt'].value).toBe(T + 60_000);
+    expect(mergeSnapshots(b, a).state['queue.batchStartedAt'].value).toBe(T + 60_000);
+  });
+
   it('keeps both devices\' changes to different units', () => {
     const a = snap([], { 'profile.values.email': { at: T, value: 'me@x' } });
     const b = snap([], { 'settings.sessionBatchSize': { at: T, value: 4 } });

@@ -80,6 +80,8 @@ async function bootPage(name: 'popup' | 'options'): Promise<void> {
     'answers-long': 'profile&at=custom-section',
     // The two stored documents: the seeded cover letter with Preview · Download, no CV.
     documents: 'profile&at=cv-section',
+    // The Postings view: New · Done · Stale chips, the Stale tile, Remove stale.
+    postings: 'queue&at=postings-section',
     // The Sync tab, at its "What syncs" lists.
     sync: 'sync&at=sync-scope-heading',
   };

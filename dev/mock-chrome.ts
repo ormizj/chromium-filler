@@ -57,7 +57,7 @@ function seedIfEmpty(): void {
   const all = readAll();
   // Versioned: bump it whenever the seed's shape changes, or a browser that ran the
   // harness before keeps the old store and shows none of the new data.
-  const mode = FRESH ? 'fresh' : LONG ? 'long-v1' : 'full-v8';
+  const mode = FRESH ? 'fresh' : LONG ? 'long-v1' : 'full-v10';
   // Keyed on the mode, not on a bare flag: the two share one localStorage, so
   // `?state=fresh` would otherwise inherit whatever the last page seeded — and
   // the page after it would inherit the empty store.
@@ -93,6 +93,7 @@ function seedIfEmpty(): void {
     // A queue with something in it: an empty one hides every session control,
     // which is the part of the UI most worth iterating on.
     jobUrls: seedJobUrls(),
+    queueBatch: BATCH_START,
     settings: DEFAULT_SETTINGS,
     // A cover-letter file and no CV: Options then shows a held document (with
     // Preview · Download) and an empty one, and the checklist keeps its open step.
@@ -167,12 +168,22 @@ function longSeed(): Record<string, unknown> {
   };
 }
 
+/** The latest queue started four hours ago: what was finished before it is Stale. */
+const BATCH_START = Date.now() - 4 * 3600_000;
+
+/**
+ * Fourteen postings: four done in this batch, five done days ago (Stale — its
+ * filter, its tile and Remove stale), five waiting.
+ */
 function seedJobUrls(): JobUrlEntry[] {
   const hosts = ['boards.example', 'jobs.acme.test', 'careers.widget.dev'];
   const now = Date.now();
+  const day = 24 * 3600_000;
   return Array.from({ length: 14 }, (_, i) => {
-    const entry = makeEntry(`https://${hosts[i % hosts.length]}/postings/${1000 + i}`, now - i * 3600_000);
-    if (i < 4) return applyStatus([entry], entry.url, 'done', now - i * 3600_000 + 600_000)[0];
+    const stale = i >= 4 && i < 9;
+    const added = stale ? now - (i - 2) * day : now - i * 3600_000;
+    const entry = makeEntry(`https://${hosts[i % hosts.length]}/postings/${1000 + i}`, added);
+    if (i < 4 || stale) return applyStatus([entry], entry.url, 'done', added + 600_000)[0];
     return entry;
   });
 }
@@ -273,7 +284,7 @@ function readSyncClientSync(): SyncClient {
 }
 
 /**
- * `&sync=synced|running|failed|confirm|never` — a connected account in that
+ * `&sync=synced|running|failed|mismatch|never` — a connected account in that
  * state, for the sync badge in the Options top bar and the popup's footer line.
  * Without it the harness is never connected: there is no OAuth flow behind it.
  */
@@ -289,7 +300,14 @@ function fakeSyncState(): SyncState {
     switch (SYNC_MODE) {
       case 'running': return { ...connected, running: true, lastSyncAt: now - 20 * 60_000 };
       case 'failed': return { ...connected, lastSyncAt: now - 3 * 3600_000, lastError: 'Could not reach Google Drive.' };
-      case 'confirm': return { ...connected, awaitingConfirm: true };
+      // The wrong-account guard: the far side names another profile email.
+      case 'mismatch': return {
+        ...connected,
+        lastSyncAt: Date.now() - 3 * 60 * 60_000,
+        lastError: 'Not combined: this Google account holds the details of grace@example.com, '
+          + 'and this browser\'s are ada@example.com.',
+        emailMismatch: { local: 'ada@example.com', remote: 'grace@example.com' },
+      };
       case 'never': return connected;
       default: return { ...connected, lastSyncAt: now - 2 * 60_000 };
     }

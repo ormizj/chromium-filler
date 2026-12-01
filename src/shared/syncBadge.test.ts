@@ -15,10 +15,6 @@ describe('syncBadgeState — what the badge says about this browser\'s sync', ()
     expect(syncBadgeState({ ...on, running: true, lastError: 'offline' })).toBe('running');
   });
 
-  it('asks for the first merge before anything else', () => {
-    expect(syncBadgeState({ ...on, awaitingConfirm: true, lastSyncAt: NOW })).toBe('confirm');
-  });
-
   it('reports a failure over an older success', () => {
     expect(syncBadgeState({ ...on, lastError: 'offline', lastSyncAt: NOW })).toBe('failed');
   });

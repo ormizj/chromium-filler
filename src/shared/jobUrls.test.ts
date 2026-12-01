@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   ALL_JOB_STATUSES, addUrls, applyStatus, deleteUrl, finishOnClose, jobUrlStats, makeEntry,
   normalizeEntry, pruneTombstones, recordStatus, removeUrl, statusForUrl, TOMBSTONE_TTL_MS,
-  visibleUrls, lastAddedAt,
+  visibleUrls, lastAddedAt, finishedAt, jobView, staleSince, staleUrls,
 } from './jobUrls';
 import type { JobUrlEntry } from './types';
 
@@ -162,13 +162,13 @@ describe('jobUrlStats', () => {
     let { list } = addUrls([], ['a://1', 'a://2', 'a://3'], 0);
     list = applyStatus(list, 'a://2', 'done', 1);
     list = applyStatus(list, 'a://3', 'done', 1);
-    expect(jobUrlStats(list)).toEqual({ total: 3, new: 1, done: 2 });
+    expect(jobUrlStats(list)).toEqual({ total: 3, new: 1, done: 2, stale: 0 });
   });
 
   it('counts a status from a newer peer toward the total only', () => {
     let { list } = addUrls([], ['a://1'], 0);
     list = applyStatus(list, 'a://1', 'interviewing', 1);
-    expect(jobUrlStats(list)).toEqual({ total: 1, new: 0, done: 0 });
+    expect(jobUrlStats(list)).toEqual({ total: 1, new: 0, done: 0, stale: 0 });
   });
 });
 
@@ -299,5 +299,91 @@ describe('finishOnClose', () => {
   it('leaves a URL the database does not know alone', () => {
     const list = at('new');
     expect(finishOnClose(list, 'other', 3)).toBe(list);
+  });
+});
+
+describe('finishedAt — when the posting was finished', () => {
+  it('is the latest done event', () => {
+    let { list } = addUrls([], ['a://1'], 0);
+    list = applyStatus(list, 'a://1', 'done', 100);
+    expect(finishedAt(list[0])).toBe(100);
+  });
+
+  /**
+   * Remove then Undo logs a later `done`, but nothing was finished again: the
+   * posting keeps the time it was really finished, so a stale one restored by
+   * Undo comes back stale and its row does not say "done today".
+   */
+  it('is not moved by a removal and its undo', () => {
+    let { list } = addUrls([], ['a://1'], 0);
+    list = applyStatus(list, 'a://1', 'done', 100);
+    list = deleteUrl(list, 'a://1', 200);
+    list = applyStatus(list, 'a://1', 'done', 300);
+    expect(finishedAt(list[0])).toBe(100);
+  });
+
+  it('moves when the posting is sent back to new and finished again', () => {
+    let { list } = addUrls([], ['a://1'], 0);
+    list = applyStatus(list, 'a://1', 'done', 100);
+    list = applyStatus(list, 'a://1', 'new', 200);
+    list = applyStatus(list, 'a://1', 'done', 300);
+    expect(finishedAt(list[0])).toBe(300);
+  });
+
+  it('falls back to updatedAt when only a restore is logged', () => {
+    const entry: JobUrlEntry = {
+      id: 'x', url: 'a://1', status: 'done', addedAt: 0, updatedAt: 50,
+      history: [{ status: 'deleted', at: 10 }, { status: 'done', at: 50 }],
+    };
+    expect(finishedAt(entry)).toBe(50);
+  });
+});
+
+describe('jobView — Stale is a view of done, never a stored status', () => {
+  const build = (): JobUrlEntry[] => {
+    let { list } = addUrls([], ['a://old', 'a://edge', 'a://now', 'a://wait'], 0);
+    list = applyStatus(list, 'a://old', 'done', 100);
+    list = applyStatus(list, 'a://edge', 'done', 500);
+    list = applyStatus(list, 'a://now', 'done', 900);
+    return list;
+  };
+
+  it('splits done at the batch line: before is stale, at or after is done', () => {
+    const list = build();
+    const view = Object.fromEntries(list.map((e) => [e.url, jobView(e, 500)]));
+    expect(view).toEqual({ 'a://old': 'stale', 'a://edge': 'done', 'a://now': 'done', 'a://wait': 'new' });
+  });
+
+  it('marks nothing stale before any queue has started', () => {
+    expect(build().map((e) => jobView(e, 0))).toEqual(['done', 'done', 'done', 'new']);
+  });
+
+  it('has no view for a tombstone or a newer peer\'s status', () => {
+    let list = deleteUrl(build(), 'a://old', 1000);
+    list = applyStatus(list, 'a://wait', 'interviewing', 1000);
+    expect(jobView(list[0], 500)).toBeUndefined();
+    expect(jobView(list[3], 500)).toBeUndefined();
+  });
+
+  it('counts stale apart from done, inside the same total', () => {
+    expect(jobUrlStats(build(), 500)).toEqual({ total: 4, new: 1, done: 2, stale: 1 });
+  });
+
+  it('lists the stale postings for Remove stale', () => {
+    expect(staleUrls(build(), 500)).toEqual(['a://old']);
+    expect(staleUrls(build(), 0)).toEqual([]);
+  });
+
+  it('keeps a stale posting stale through Remove stale and its Undo', () => {
+    let list = deleteUrl(build(), 'a://old', 1000);
+    list = applyStatus(list, 'a://old', 'done', 1100);
+    expect(jobView(list[0], 500)).toBe('stale');
+  });
+});
+
+describe('staleSince — the one reader of markStalePostings', () => {
+  it('draws the line at the latest queue\'s start, or nowhere when off', () => {
+    expect(staleSince({ markStalePostings: true }, 500)).toBe(500);
+    expect(staleSince({ markStalePostings: false }, 500)).toBe(0);
   });
 });

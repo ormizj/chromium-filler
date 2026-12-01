@@ -13,7 +13,7 @@ import { DEFAULT_PROFILE, DEFAULT_SETTINGS } from './defaults';
 import { normalizeEntry } from './jobUrls';
 import { isPhonePart } from './phoneParts';
 import {
-  diffStamps, lessonUnits, profileUnits, settingsUnits, type Stamps,
+  diffStamps, lessonUnits, profileUnits, queueUnits, settingsUnits, type Stamps,
 } from './syncUnits';
 
 const KEYS = {
@@ -39,6 +39,7 @@ export const STAMP_KEYS = {
   lessons: 'lessonStamps',
   settings: 'settingsStamps',
   docs: 'docStamps',
+  queue: 'queueStamps',
 } as const;
 
 export type StampDomain = keyof typeof STAMP_KEYS;
@@ -171,6 +172,24 @@ export async function patchSettings(patch: Partial<Settings>): Promise<void> {
  */
 export async function setFillingOn(on: boolean): Promise<void> {
   await patchSettings({ fillAutomatically: on });
+}
+
+/**
+ * When the latest queue session started — on this browser or, by sync, the other
+ * one. The line between this batch's done postings and stale ones (`jobView`).
+ * 0: no queue has started yet.
+ */
+export const QUEUE_BATCH_KEY = 'queueBatch';
+
+export async function getQueueBatchStart(): Promise<number> {
+  const raw = await chrome.storage.local.get(QUEUE_BATCH_KEY);
+  return (raw[QUEUE_BATCH_KEY] as number | undefined) ?? 0;
+}
+
+/** Stamped like every synced unit, so the newest start wins on the other browser. */
+export async function setQueueBatchStart(at: number): Promise<void> {
+  const before = await getQueueBatchStart();
+  await stampedSet('queue', QUEUE_BATCH_KEY, at, queueUnits(before), queueUnits(at));
 }
 
 export async function getJobUrls(): Promise<JobUrlEntry[]> {

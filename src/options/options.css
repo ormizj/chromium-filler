@@ -546,6 +546,30 @@ p.status.err:not(:empty) {
   color: var(--err);
 }
 
+/* The email-mismatch refusal on the Sync tab: the error block above, with its one
+   way out (Combine anyway) inside it. */
+.sync-mismatch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-4);
+  margin-top: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--err);
+  border-radius: var(--radius-md);
+  background: var(--err-weak);
+}
+.sync-mismatch[hidden] {
+  display: none;
+}
+.sync-mismatch p {
+  flex: 1 1 16rem;
+  margin: 0;
+  font-size: var(--text-md);
+  color: var(--err);
+}
+
 label.check {
   display: flex;
   align-items: center;
@@ -748,8 +772,9 @@ label.fld.inline input {
 /* The queue stats use the shared `.cf-stats`/`.cf-stat` tile (primitives.css) for
    shape; only the row's floor before it wraps, and the extra category colours the
    queue has beyond ok/warn/none, are the options page's own. */
+/* 64px: four tiles (Total · New · Done · Stale) stay one row on a 360px phone. */
 #url-stats {
-  --min: 88px;
+  --min: 64px;
   margin: var(--space-3) 0 var(--space-1);
 }
 
@@ -838,6 +863,9 @@ label.fld.inline input {
 }
 
 .filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
   min-height: 32px;
   padding: 0 var(--space-4);
   border: 1px solid var(--border);
@@ -903,14 +931,7 @@ label.fld.inline input {
   background: var(--accent-weak);
   color: var(--accent);
 }
-.seg-n {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-.seg-btn[aria-selected='true'] .seg-n {
-  color: inherit;
-  opacity: 0.75;
-}
+/* The count is the shared soft badge (`.cf-count`, primitives.css). */
 .seg-n:empty {
   display: none;
 }

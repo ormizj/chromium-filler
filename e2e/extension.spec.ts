@@ -1855,6 +1855,50 @@ test('Options: the postings list shows ten, newest first, and Show more adds ten
   });
 });
 
+test('Options: postings finished before the latest queue are Stale, out of All, and Remove stale has an Undo', async () => {
+  const line = Date.now() - 3_600_000;
+  const done = (url: string, at: number) => jobEntry(url, {
+    status: 'done', addedAt: at - 1000, updatedAt: at,
+    history: [{ status: 'new', at: at - 1000 }, { status: 'done', at }],
+  });
+  await seedJobUrls([
+    jobEntry('https://stale.example/waiting'),
+    done('https://stale.example/this-batch', line + 1000),
+    done('https://stale.example/old-1', line - 86_400_000),
+    done('https://stale.example/old-2', line - 2 * 86_400_000),
+  ]);
+  await onExtensionPage((p) => p.evaluate(async (at) => { await chrome.storage.local.set({ queueBatch: at }); }, line));
+
+  try {
+    await onExtensionPage(async (page) => {
+      await page.click('#tab-queue');
+      await showSection(page, 'postings-section');
+      const chip = (name: string) => page.locator('#url-filters .filter', { hasText: name });
+      await expect(chip('All')).toHaveText('All 2');
+      await expect(chip('Stale')).toHaveText('Stale 2');
+      // The count is the soft badge, its own element beside the word.
+      await expect(chip('Stale').locator('.cf-count')).toHaveText('2');
+      await expect(page.locator('#urls-list li')).toHaveCount(2);
+      await expect(page.locator('#urls-list')).not.toContainText('old-1');
+
+      await chip('Stale').click();
+      await expect(page.locator('#urls-list li')).toHaveCount(2);
+      await expect(page.locator('#urls-list li .chip').first()).toHaveText('Stale');
+
+      await page.click('#remove-stale');
+      await expect(page.locator('#toast-label')).toHaveText('Removed 2 stale postings');
+      await expect(chip('Stale')).toHaveCount(0);
+      await expect(page.locator('#remove-stale')).toBeHidden();
+      await page.click('#toast-action');
+      // Back as they were: stale, not re-dated into this batch.
+      await expect(chip('Stale')).toHaveText('Stale 2');
+      await expect(chip('Done')).toHaveText('Done 1');
+    });
+  } finally {
+    await onExtensionPage((p) => p.evaluate(async () => { await chrome.storage.local.remove('queueBatch'); }));
+  }
+});
+
 test('Options: the stored CV says when it was uploaded', async () => {
   await onExtensionPage(async (page) => {
     await page.click('#tab-profile');

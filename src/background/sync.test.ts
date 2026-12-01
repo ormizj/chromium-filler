@@ -4,7 +4,7 @@
  *
  * `mergeSnapshots` is proved correct next door in `syncState.test.ts`, and this file
  * deliberately does not re-prove it. What is tested here is the plumbing that
- * had none: the guards, the first-merge gate, the conflict retry, and — the one
+ * had none: the guards, the email check, the conflict retry, and — the one
  * that costs real money over time — *what actually gets written to the file*.
  */
 
@@ -66,11 +66,10 @@ async function localUrls(): Promise<string[]> {
   return (await getJobUrls()).map((e) => e.url);
 }
 
-/** Configured, connected, and past the first-merge prompt. */
+/** Configured and connected. */
 async function ready(): Promise<void> {
   await chrome.storage.local.set({ syncClient: CLIENT, settings: { syncEnabled: true } });
   await connectAccount();
-  await chrome.storage.local.set({ syncStatus: { awaitingConfirm: false } });
 }
 
 beforeEach(async () => {
@@ -83,14 +82,14 @@ afterEach(() => google.uninstall());
 
 describe('the guards before anything is sent', () => {
   it('asks for an OAuth client first', async () => {
-    const s = await syncNow(true);
+    const s = await syncNow();
     expect(s.lastError).toMatch(/OAuth client/i);
     expect(google.driveCalls).toHaveLength(0);
   });
 
   it('asks for an account next', async () => {
     await chrome.storage.local.set({ syncClient: CLIENT });
-    const s = await syncNow(true);
+    const s = await syncNow();
     expect(s.lastError).toMatch(/Connect a Google account/i);
   });
 
@@ -98,7 +97,7 @@ describe('the guards before anything is sent', () => {
     await chrome.storage.local.set({ syncClient: CLIENT, settings: { syncEnabled: false } });
     await connectAccount();
 
-    const s = await syncNow(true);
+    const s = await syncNow();
     expect(s.lastError).toMatch(/turned off/i);
     expect(google.driveCalls).toHaveLength(0);
   });
@@ -106,44 +105,90 @@ describe('the guards before anything is sent', () => {
   it('reports a failure without ever throwing at the caller', async () => {
     // The options page renders whatever comes back; a rejected promise there
     // would be an unhandled error rather than a message on screen.
-    await expect(syncNow(true)).resolves.toMatchObject({ lastError: expect.any(String) });
+    await expect(syncNow()).resolves.toMatchObject({ lastError: expect.any(String) });
   });
 });
 
-describe('the first merge', () => {
+describe('whose data it is — the profile email check', () => {
   beforeEach(async () => {
     await chrome.storage.local.set({ syncClient: CLIENT, settings: { syncEnabled: true } });
     await connectAccount();
   });
 
-  it('stops to report what each side holds instead of merging', async () => {
-    await chrome.storage.local.set({ jobUrls: [entry('https://a.example/1')] });
-    google.seed(JSON.stringify(snapshot(
-      [entry('https://b.example/2'), entry('https://b.example/3')],
-      { 'profile.values.email': { at: 1, value: 'them@x' } },
-    )));
+  async function setLocalEmail(email: string): Promise<void> {
+    await saveProfile({ ...(await getProfile()), values: { email } });
+  }
 
-    const s = await syncNow(false);
-
-    expect(s.pending).toEqual({
-      local: { postings: 1, fields: 0, lessons: 0 },
-      remote: { postings: 2, fields: 1, lessons: 0 },
-    });
-    // Nothing was written at either end.
-    expect(await localUrls()).toEqual(['https://a.example/1']);
-    expect(remote().jobUrls).toHaveLength(2);
-  });
-
-  it('merges once it is confirmed, and does not ask again', async () => {
+  it('merges on the first sync after connecting, without asking', async () => {
     await chrome.storage.local.set({ jobUrls: [entry('https://a.example/1')] });
     google.seed(JSON.stringify(snapshot([entry('https://b.example/2')])));
 
+    const s = await syncNow();
+
+    expect(s.lastError).toBeUndefined();
+    expect(s.emailMismatch).toBeUndefined();
+    expect((await localUrls()).sort()).toEqual(['https://a.example/1', 'https://b.example/2']);
+  });
+
+  it('is not held up by a confirmation an older build left waiting', async () => {
+    await chrome.storage.local.set({ syncStatus: { awaitingConfirm: true } });
+    await setLocalEmail('ada@example.com');
+
+    await syncOnStartup();
+
+    expect(google.stored).toBeDefined();
+    expect((await syncState()).lastError).toBeUndefined();
+  });
+
+  it('merges when both sides name the same email, whatever its case', async () => {
+    await setLocalEmail('Ada@Example.com');
+    google.seed(JSON.stringify(snapshot(
+      [entry('https://b.example/2')],
+      { 'profile.values.email': { at: 1, value: 'ada@example.com ' } },
+    )));
+
+    const s = await syncNow();
+
+    expect(s.lastError).toBeUndefined();
+    expect(await localUrls()).toEqual(['https://b.example/2']);
+  });
+
+  it('refuses two different emails, and writes nothing at either end', async () => {
+    await chrome.storage.local.set({ jobUrls: [entry('https://a.example/1')] });
+    await setLocalEmail('ada@example.com');
+    google.seed(JSON.stringify(snapshot(
+      [entry('https://b.example/2'), entry('https://b.example/3')],
+      { 'profile.values.email': { at: 1, value: 'grace@example.com' } },
+    )));
+    const before = google.stored;
+
+    const s = await syncNow();
+
+    expect(s.emailMismatch).toEqual({ local: 'ada@example.com', remote: 'grace@example.com' });
+    expect(s.lastError).toMatch(/grace@example\.com/);
+    expect(await localUrls()).toEqual(['https://a.example/1']);
+    expect((await getProfile()).values.email).toBe('ada@example.com');
+    expect(google.stored).toBe(before);
+    // Reported to every reader, not just the caller — the badge, the Sync tab.
+    expect((await syncState()).emailMismatch).toEqual(s.emailMismatch);
+  });
+
+  it('combines anyway when told to, and then syncs plainly from there on', async () => {
+    await chrome.storage.local.set({ jobUrls: [entry('https://a.example/1')] });
+    await setLocalEmail('ada@example.com');
+    google.seed(JSON.stringify(snapshot(
+      [entry('https://b.example/2')],
+      { 'profile.values.email': { at: 1, value: 'old-ada@example.com' } },
+    )));
+    expect((await syncNow()).emailMismatch).toBeDefined();
+
     const s = await syncNow(true);
 
-    expect(s.pending).toBeUndefined();
     expect(s.lastError).toBeUndefined();
+    expect(s.emailMismatch).toBeUndefined();
     expect((await localUrls()).sort()).toEqual(['https://a.example/1', 'https://b.example/2']);
-    expect((await syncNow(false)).pending).toBeUndefined();
+    // The newer email won on both ends, so the next sync has nothing to object to.
+    expect((await syncNow()).lastError).toBeUndefined();
   });
 });
 
@@ -153,7 +198,7 @@ describe('a sync', () => {
   it('creates the file on an account that has never synced', async () => {
     await chrome.storage.local.set({ jobUrls: [entry('https://a.example/1')] });
 
-    const s = await syncNow(true);
+    const s = await syncNow();
 
     expect(s.lastError).toBeUndefined();
     expect(s.lastSyncAt).toBeGreaterThan(0);
@@ -164,7 +209,7 @@ describe('a sync', () => {
     await chrome.storage.local.set({ jobUrls: [entry('https://a.example/1')] });
     google.seed(JSON.stringify(snapshot([entry('https://b.example/2')])));
 
-    await syncNow(true);
+    await syncNow();
 
     const expected = ['https://a.example/1', 'https://b.example/2'];
     expect((await localUrls()).sort()).toEqual(expected);
@@ -173,10 +218,10 @@ describe('a sync', () => {
 
   it('changes nothing when run twice', async () => {
     await chrome.storage.local.set({ jobUrls: [entry('https://a.example/1')] });
-    await syncNow(true);
+    await syncNow();
     const first = google.stored;
 
-    await syncNow(true);
+    await syncNow();
     expect(google.stored).toBe(first);
   });
 
@@ -184,11 +229,11 @@ describe('a sync', () => {
     // Auto-sync runs far more often than a press did; a run with nothing new on
     // either side should cost one download, not a write and a version bump.
     await chrome.storage.local.set({ jobUrls: [entry('https://a.example/1')] });
-    await syncNow(true);
+    await syncNow();
     const uploads = () => google.driveCalls.filter((c) => c.url.includes('/upload/')).length;
     const before = uploads();
 
-    const s = await syncNow(true);
+    const s = await syncNow();
     expect(s.lastError).toBeUndefined();
     expect(uploads()).toBe(before);
     expect(s.lastSyncAt).toBeDefined();
@@ -197,14 +242,14 @@ describe('a sync', () => {
   it('says when something besides the job list arrived, so an open Options page can redraw', async () => {
     const at = Date.now();
     google.seed(JSON.stringify(snapshot([], { 'profile.values.firstName': { at, value: 'Ada' } })));
-    await syncNow(true);
+    await syncNow();
     const { syncStatus } = await chrome.storage.local.get('syncStatus');
     expect((syncStatus as { arrivedAt?: number }).arrivedAt).toBeGreaterThan(0);
   });
 
   it('does not say so when only postings arrived — the queue redraws itself', async () => {
     google.seed(JSON.stringify(snapshot([entry('https://b.example/1')])));
-    await syncNow(true);
+    await syncNow();
     const { syncStatus } = await chrome.storage.local.get('syncStatus');
     expect((syncStatus as { arrivedAt?: number }).arrivedAt).toBeUndefined();
   });
@@ -216,7 +261,7 @@ describe('a sync', () => {
         .runningSince;
     };
     await chrome.storage.local.set({ jobUrls: [entry('https://a.example/1')] });
-    const s = await syncNow(true);
+    const s = await syncNow();
     expect(during).toBeGreaterThan(0);
     expect(s.running).toBe(false);
     const { syncStatus } = await chrome.storage.local.get('syncStatus');
@@ -227,7 +272,7 @@ describe('a sync', () => {
     await chrome.storage.local.set({ jobUrls: [entry('https://a.example/1')] });
     google.seed('{"schema":999,"jobUrls":[]}');
 
-    const s = await syncNow(true);
+    const s = await syncNow();
 
     expect(s.lastError).toMatch(/newer version/i);
     expect(remote().schema).toBe(999);
@@ -241,7 +286,7 @@ describe('a sync', () => {
     await chrome.storage.local.set({ jobUrls: [entry('https://a.example/1')] });
     google.seed('   ');
 
-    const s = await syncNow(true);
+    const s = await syncNow();
 
     expect(s.lastError).toBeUndefined();
     expect(remote().jobUrls.map((e) => e.url)).toEqual(['https://a.example/1']);
@@ -259,7 +304,7 @@ describe('what gets written to the file', () => {
       jobUrls: [entry('https://a.example/1'), ancientTombstone('https://gone.example/9')],
     });
 
-    await syncNow(true);
+    await syncNow();
 
     expect(await localUrls()).toEqual(['https://a.example/1']);
     expect(remote().jobUrls.map((e) => e.url)).toEqual(['https://a.example/1']);
@@ -276,7 +321,7 @@ describe('what gets written to the file', () => {
       }],
     });
 
-    await syncNow(true);
+    await syncNow();
 
     // The other device has not seen this deletion yet; dropping it now would
     // let the entry come straight back on the next merge.
@@ -285,7 +330,7 @@ describe('what gets written to the file', () => {
 
   it('is what the far side reads back verbatim', async () => {
     await chrome.storage.local.set({ jobUrls: [entry('https://a.example/1')] });
-    await syncNow(true);
+    await syncNow();
 
     expect(remote().schema).toBe(SYNC_SCHEMA);
     expect(Object.keys(remote()).sort()).toEqual(['jobUrls', 'schema', 'state']);
@@ -295,7 +340,7 @@ describe('what gets written to the file', () => {
     await saveProfile({ values: { email: 'me@x' }, keywords: {}, customFields: [] });
     google.seed(JSON.stringify(snapshot([], { 'profile.values.city': { at: 1, value: 'Oslo' } })));
 
-    await syncNow(true);
+    await syncNow();
 
     expect((await getProfile()).values).toEqual({ email: 'me@x', city: 'Oslo' });
     expect(remote().state['profile.values.email'].value).toBe('me@x');
@@ -317,7 +362,7 @@ describe('when the other device writes first', () => {
       google.files[0].version = 500;
     };
 
-    const s = await syncNow(true);
+    const s = await syncNow();
 
     expect(s.lastError).toBeUndefined();
     // Nothing was lost in the collision — the late arrival is in the answer.
@@ -338,7 +383,7 @@ describe('when the other device writes first', () => {
       google.files[0].version = 1000 + collisions;
     };
 
-    const s = await syncNow(true);
+    const s = await syncNow();
 
     expect(s.lastError).toMatch(/other device wrote first/i);
     expect(collisions).toBe(3);
@@ -401,7 +446,7 @@ describe('disconnecting', () => {
   it('forgets the account and leaves the database alone', async () => {
     await ready();
     await chrome.storage.local.set({ jobUrls: [entry('https://a.example/1')] });
-    await syncNow(true);
+    await syncNow();
 
     const s = await disconnectAccount();
 
@@ -418,14 +463,6 @@ describe('syncOnStartup', () => {
 
     await syncOnStartup();
     expect(google.stored).toBeDefined();
-  });
-
-  it('stays quiet while the first merge is unconfirmed', async () => {
-    await chrome.storage.local.set({ syncClient: CLIENT, settings: { syncEnabled: true } });
-    await connectAccount();
-
-    await syncOnStartup();
-    expect(google.driveCalls).toHaveLength(0);
   });
 
   it('stays quiet when the feature is off, unconfigured, or not connected', async () => {
@@ -454,7 +491,7 @@ describe('a remote file from an older build', () => {
         schema, jobUrls: [entry('https://a.example/1')], jobDetails: {}, siteConfigs: [{ id: 'x' }],
       }));
 
-      const s = await syncNow(true);
+      const s = await syncNow();
 
       expect(s.lastError, String(schema)).toBeUndefined();
       expect(remote().schema).toBe(SYNC_SCHEMA);

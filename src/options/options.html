@@ -44,7 +44,7 @@
         <section id="urls-section">
           <div class="seg" role="tablist" aria-label="Queue sections">
             <button type="button" class="seg-btn" role="tab" aria-selected="true" data-sections="urls-section import-section">Queue</button>
-            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-sections="postings-section">Postings <span class="seg-n" id="seg-n-postings"></span></button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-sections="postings-section">Postings <span class="seg-n cf-count" id="seg-n-postings"></span></button>
           </div>
           <!-- First-run checklist. Built by options.ts because every step's tick
                is read from storage — a static list would lie the moment one of
@@ -114,6 +114,7 @@
 
           <div class="row">
             <button id="open-new">Open all “new” now</button>
+            <button id="remove-stale" hidden>Remove stale</button>
             <button id="clear-urls" class="btn-danger">Clear all</button>
             <span id="queue-status" class="status" role="status" aria-live="polite"></span>
           </div>
@@ -137,7 +138,7 @@
           <div class="seg" role="tablist" aria-label="Profile sections">
             <button type="button" class="seg-btn" role="tab" aria-selected="true" data-sections="profile-section">Details</button>
             <button type="button" class="seg-btn" role="tab" aria-selected="false" data-sections="cv-section cover-section">Documents</button>
-            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-sections="custom-section">Answers <span class="seg-n" id="seg-n-answers"></span></button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-sections="custom-section">Answers <span class="seg-n cf-count" id="seg-n-answers"></span></button>
           </div>
           <h2>Your details</h2>
           <p class="hint">What the extension fills in for you. Leave a field blank to skip it.</p>
@@ -262,8 +263,8 @@
              editors would bury the list — and one row to add a wording to any detail. -->
         <section id="also-section">
           <div class="seg" role="tablist" aria-label="Questions sections">
-            <button type="button" class="seg-btn" role="tab" aria-selected="true" data-sections="also-section">Also asked as <span class="seg-n" id="seg-n-also"></span></button>
-            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-sections="wontfill-section">Won’t fill <span class="seg-n" id="seg-n-wontfill"></span></button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="true" data-sections="also-section">Also asked as <span class="seg-n cf-count" id="seg-n-also"></span></button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-sections="wontfill-section">Won’t fill <span class="seg-n cf-count" id="seg-n-wontfill"></span></button>
           </div>
           <h2 id="also-heading">Also asked as</h2>
           <p class="hint">Other questions your details fill — the ones it remembered from your answers, and wordings you add. Remove one and that question is left for you again.</p>
@@ -361,6 +362,10 @@
             <div class="setrow">
               <div class="setrow-text"><h5></h5></div>
               <label class="switch"><input type="checkbox" id="queue-turns-on" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
+            </div>
+            <div class="setrow">
+              <div class="setrow-text"><h5></h5></div>
+              <label class="switch"><input type="checkbox" id="mark-stale" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
             </div>
           </div>
 
@@ -469,6 +474,15 @@
               <button id="sync-connect" class="btn">Connect</button>
               <button id="sync-now" class="btn">Sync now</button>
               <button id="sync-disconnect" class="btn">Disconnect</button>
+            </div>
+            <!-- A run refused because the two sides name different profile emails
+                 (the wrong-account guard). It stays while the refusal stands — an
+                 automatic sync can be the one refused — and carries the only way
+                 past it, so it is a block of its own rather than the status line,
+                 which a later message would overwrite. -->
+            <div id="sync-mismatch" class="sync-mismatch" role="alert" hidden>
+              <p id="sync-mismatch-text"></p>
+              <button id="sync-combine-anyway" class="btn">Combine anyway</button>
             </div>
             <div class="settings-list sync-auto-row">
               <div class="setrow">

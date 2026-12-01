@@ -12,7 +12,7 @@
  */
 
 import type {
-  CustomField, CustomFieldKind, DocKind, FieldId, FieldKey, JobUrlEntry, JobUrlStatus, Lesson, ModalLayout,
+  CustomField, CustomFieldKind, DocKind, FieldId, FieldKey, JobUrlEntry, JobUrlStats, JobUrlStatus, Lesson, ModalLayout,
   Profile, Settings, TextFieldKey,
 } from '../shared/types';
 import type { SessionState, SyncState } from '../shared/messages';
@@ -30,15 +30,16 @@ import { fieldChoices, fieldLabel, fieldValue, isDerivedField, newCustomField } 
 import { dropField, forget, lessonsFor, targetField } from '../shared/lessons';
 import { extractUrls } from '../shared/urlImport';
 import {
-  ALL_JOB_STATUSES, addUrls, applyStatus, deleteUrl, jobUrlStats, lastAddedAt, visibleUrls,
+  ALL_JOB_STATUSES, addUrls, applyStatus, deleteUrl, finishedAt, jobUrlStats, jobView, lastAddedAt,
+  staleSince, staleUrls, visibleUrls, type JobView,
 } from '../shared/jobUrls';
 import { MSG } from '../shared/messages';
 import {
   getProfile, saveProfile, mutateProfile, getSettings, saveSettings,
   getLessons, mutateLessons,
-  getJobUrls, mutateJobUrls,
+  getJobUrls, mutateJobUrls, getQueueBatchStart,
 } from '../shared/storage';
-import { JOB_STATUS_LABELS, addedText, phoneSplitLines } from '../shared/labels';
+import { JOB_STATUS_LABELS, JOB_VIEW_LABELS, addedText, phoneSplitLines } from '../shared/labels';
 import { formatDay, formatDayTime } from '../shared/timeText';
 import { syncBadge } from '../shared/syncBadge';
 import {
@@ -1245,6 +1246,7 @@ async function initSettings(): Promise<void> {
   const openCard = $<HTMLInputElement>('open-card-filled');
   const keepInBrowser = $<HTMLInputElement>('keep-in-browser');
   const queueTurnsOn = $<HTMLInputElement>('queue-turns-on');
+  const markStale = $<HTMLInputElement>('mark-stale');
 
   const settings = await getSettings();
   fillAuto.checked = settings.fillAutomatically;
@@ -1257,6 +1259,7 @@ async function initSettings(): Promise<void> {
   openCard.checked = settings.openCardWhenFilled;
   keepInBrowser.checked = settings.keepInBrowser;
   queueTurnsOn.checked = settings.queueTurnsOn;
+  markStale.checked = settings.markStalePostings;
 
   const persist = async () => {
     const s = await getSettings();
@@ -1272,12 +1275,14 @@ async function initSettings(): Promise<void> {
       openCardWhenFilled: openCard.checked,
       keepInBrowser: keepInBrowser.checked,
       queueTurnsOn: queueTurnsOn.checked,
+      markStalePostings: markStale.checked,
     });
+    void renderQueue();
     setStatus($('settings-status'), 'Saved', 'ok');
   };
 
   for (const control of [
-    fillAuto, learnTyping, fieldMenu, splitPhones, latinNames, skipFiles, showPill, openCard, keepInBrowser, queueTurnsOn,
+    fillAuto, learnTyping, fieldMenu, splitPhones, latinNames, skipFiles, showPill, openCard, keepInBrowser, queueTurnsOn, markStale,
   ]) {
     control.addEventListener('change', persist);
   }
@@ -1297,6 +1302,7 @@ async function initSettings(): Promise<void> {
   attachRowHelp(openCard, SETTINGS_HELP.openCardWhenFilled);
   attachRowHelp(keepInBrowser, SETTINGS_HELP.keepInBrowser);
   attachRowHelp(queueTurnsOn, SETTINGS_HELP.queueTurnsOn);
+  attachRowHelp(markStale, SETTINGS_HELP.markStalePostings);
   attachHelp($('queue-settings-heading'), CONCEPT_HELP.sessions);
 
   // What the stored rectangle *is* — that a drag on a page does not write it, that
@@ -1694,7 +1700,10 @@ function hideAddResult(): void {
 
 /* ---------------- Queue ---------------- */
 
-let urlFilter: JobUrlStatus | 'all' = 'all';
+/** All = new + this batch's done; Stale is its own filter (`jobView`). */
+let urlFilter: JobView | 'all' = 'all';
+/** Where the stale line falls (`staleSince`), read once per `renderQueue`. 0: no line. */
+let staleLine = 0;
 let urlQuery = '';
 let shownCount = PAGE_SIZE;
 
@@ -1711,18 +1720,28 @@ function shortUrl(url: string): string {
   }
 }
 
-const STATUS_KIND: Record<JobUrlStatus, string> = {
+/** A row chip's tone. Stale is faded, never coloured like a status that needs anything. */
+const VIEW_KIND: Record<JobView, string> = {
   new: '',
   done: 'ok',
+  stale: 'idle',
 };
 
-function renderStats(list: JobUrlEntry[]): void {
-  const s = jobUrlStats(list);
+/** A count, drawn as the page's soft badge (`.cf-count`). */
+function countBadge(n: number): HTMLElement {
+  const badge = document.createElement('span');
+  badge.className = 'cf-count';
+  badge.textContent = String(n);
+  return badge;
+}
+
+function renderStats(s: JobUrlStats): void {
   const cards: Array<[string, number, string]> = [
     ['Total', s.total, 'total'],
-    [JOB_STATUS_LABELS.new, s.new, 'new'],
-    [JOB_STATUS_LABELS.done, s.done, 'done'],
+    [JOB_VIEW_LABELS.new, s.new, 'new'],
+    [JOB_VIEW_LABELS.done, s.done, 'done'],
   ];
+  if (staleLine > 0) cards.push([JOB_VIEW_LABELS.stale, s.stale, 'stale none']);
   $('url-stats').replaceChildren(...cards.map(([k, n, cls]) => {
     const card = document.createElement('div');
     card.className = `cf-stat ${cls}`.trim();
@@ -1737,18 +1756,21 @@ function renderStats(list: JobUrlEntry[]): void {
   }));
 }
 
-function renderFilters(list: JobUrlEntry[]): void {
-  const stats = jobUrlStats(list);
-  const counts: Record<string, number> = { all: stats.total, ...stats };
+function renderFilters(stats: JobUrlStats): void {
+  const views: JobView[] = stats.stale > 0 ? ['new', 'done', 'stale'] : ['new', 'done'];
+  // A Stale filter with nothing left under it (removed, or the setting turned off)
+  // falls back to All rather than showing an empty list with no chip pressed.
+  if (urlFilter !== 'all' && !views.includes(urlFilter)) urlFilter = 'all';
+  const counts: Record<JobView | 'all', number> = { ...stats, all: stats.total - stats.stale };
   const box = $('url-filters');
-  box.replaceChildren(...(['all', ...ALL_JOB_STATUSES] as const).map((key) => {
+  box.replaceChildren(...(['all', ...views] as const).map((key) => {
     const b = document.createElement('button');
     b.className = 'filter';
     b.type = 'button';
     b.setAttribute('aria-pressed', String(urlFilter === key));
-    b.textContent = `${key === 'all' ? 'All' : JOB_STATUS_LABELS[key]} ${counts[key] ?? 0}`;
+    b.append(`${key === 'all' ? 'All' : JOB_VIEW_LABELS[key]} `, countBadge(counts[key]));
     b.addEventListener('click', () => {
-      urlFilter = key as JobUrlStatus | 'all';
+      urlFilter = key;
       shownCount = PAGE_SIZE;
       void renderQueue();
     });
@@ -1764,16 +1786,20 @@ function visibleEntries(list: JobUrlEntry[]): JobUrlEntry[] {
   // one paste keeps its own order. Sorted here, not in storage — sync re-sorts
   // the stored list by URL.
   return visibleUrls(list).filter((e) => {
-    if (urlFilter !== 'all' && e.status !== urlFilter) return false;
+    const view = jobView(e, staleLine);
+    if (urlFilter === 'all' ? view === 'stale' : view !== urlFilter) return false;
     if (q && !e.url.toLowerCase().includes(q)) return false;
     return true;
   }).sort((a, b) => lastAddedAt(b) - lastAddedAt(a));
 }
 
 async function renderQueue(): Promise<void> {
-  const list = await getJobUrls();
-  renderStats(list);
-  renderFilters(list);
+  const [list, settings, batch] = await Promise.all([getJobUrls(), getSettings(), getQueueBatchStart()]);
+  staleLine = staleSince(settings, batch);
+  const stats = jobUrlStats(list, staleLine);
+  renderStats(stats);
+  renderFilters(stats);
+  $('remove-stale').hidden = stats.stale === 0;
   await renderSession(list);
 
   setSegCount('seg-n-postings', visibleUrls(list).length);
@@ -1791,7 +1817,9 @@ async function renderQueue(): Promise<void> {
     // filter." to someone who had not set one.
     empty.textContent = visibleUrls(list).length === 0
       ? 'No postings yet — paste some links under “Add to the queue”.'
-      : 'Nothing matches this filter.';
+      : urlFilter === 'all' && !urlQuery.trim() && stats.stale > 0
+        ? 'Nothing in this batch yet — older postings are under Stale.'
+        : 'Nothing matches this filter.';
     ul.replaceChildren(empty);
   } else {
     ul.replaceChildren(...page.map(urlRow));
@@ -1819,14 +1847,13 @@ function urlRow(entry: JobUrlEntry): HTMLElement {
   const chip = document.createElement('span');
   // A status this build does not know (a newer peer's, arriving by sync) gets no
   // tone rather than a broken class, and is shown under its own name.
-  chip.className = `chip ${STATUS_KIND[entry.status as JobUrlStatus] ?? ''}`.trim();
-  chip.textContent = JOB_STATUS_LABELS[entry.status as JobUrlStatus] ?? entry.status;
+  const view = jobView(entry, staleLine);
+  chip.className = `chip ${view ? VIEW_KIND[view] : ''}`.trim();
+  chip.textContent = view ? JOB_VIEW_LABELS[view] : entry.status;
 
   const info = document.createElement('small');
   const bits = [`added ${fmtDate(lastAddedAt(entry))}`];
-  const doneAt = entry.status === 'done'
-    ? entry.history.filter((h) => h.status === 'done').at(-1)?.at
-    : undefined;
+  const doneAt = entry.status === 'done' ? finishedAt(entry) : undefined;
   if (doneAt) bits.push(`done ${fmtDate(doneAt)}`);
   info.textContent = bits.join(' · ');
   info.title = entry.history.map((h) => `${h.status} @ ${new Date(h.at).toLocaleString()}`).join('\n');
@@ -2079,6 +2106,21 @@ async function initUrls(): Promise<void> {
     void renderQueue();
   });
 
+  // Stale postings out in one press, with an Undo — tombstoned like every removal.
+  // The Undo logs them done again; `finishedAt` passes over that, so they come
+  // back stale, not as this batch's.
+  $('remove-stale').addEventListener('click', async () => {
+    const urls = staleUrls(await getJobUrls(), staleLine);
+    if (urls.length === 0) return;
+    await mutateJobUrls((all) => urls.reduce((list, url) => deleteUrl(list, url), all));
+    shownCount = PAGE_SIZE;
+    await renderQueue();
+    showToast(`Removed ${urls.length} stale posting${urls.length === 1 ? '' : 's'}`, 'Undo', async () => {
+      await mutateJobUrls((all) => urls.reduce((list, url) => applyStatus(list, url, 'done'), all));
+      await renderQueue();
+    });
+  });
+
   $('open-new').addEventListener('click', async () => {
     const list = await getJobUrls();
     const urls = list.filter((e) => e.status === 'new').map((e) => e.url);
@@ -2292,7 +2334,19 @@ async function initSync(): Promise<void> {
     } else {
       showAccount('Not connected to a Google account');
     }
-    if (s?.lastError) setStatus(status, s.lastError, 'err');
+    // A refused email mismatch has its own block, with the button that answers it;
+    // the status line would only say the same thing a second time.
+    const mismatch = s?.emailMismatch;
+    $('sync-mismatch').hidden = !mismatch;
+    if (mismatch) {
+      $('sync-mismatch-text').textContent =
+        `Nothing was combined: this Google account holds the details of ${mismatch.remote}, `
+        + `and this browser’s are ${mismatch.local}. If both are you, combine anyway — `
+        + 'where the two differ, the newer change is kept. If not, switch account.';
+      if (status.classList.contains('err')) setStatus(status, '');
+    } else if (s?.lastError) {
+      setStatus(status, s.lastError, 'err');
+    }
   }
 
   /* --- The OAuth client, entered here rather than built in --- */
@@ -2367,12 +2421,13 @@ async function initSync(): Promise<void> {
   });
 
   $('sync-now').addEventListener('click', () => void runSync(false));
+  $('sync-combine-anyway').addEventListener('click', () => void runSync(true));
 
-  async function runSync(confirmed: boolean): Promise<void> {
+  async function runSync(combineAnyway: boolean): Promise<void> {
     setStatus(status, 'Syncing…');
     const before = await deviceFingerprint();
     syncingHere = true;
-    const s = await sendBg<SyncState>(MSG.SYNC_NOW, { confirmed });
+    const s = await sendBg<SyncState>(MSG.SYNC_NOW, { combineAnyway });
     // The run's own `arrivedAt` lands in storage around now; this press answers
     // for it below, so the page does not reload twice.
     setTimeout(() => { syncingHere = false; }, 1500);
@@ -2383,20 +2438,6 @@ async function initSync(): Promise<void> {
     // that did not happen, next to an account line that read "Not connected".
     if ('error' in s) {
       return setStatus(status, String((s as { error?: string }).error), 'err');
-    }
-    if (s.pending) {
-      // The one check before the first merge: connecting the wrong account would
-      // fold a stranger's job list, profile and lessons into this one, and only the
-      // counts show it.
-      showToast(
-        `Combine ${describeHoldings(s.pending.remote)} from ${s.account ?? 'that account'} `
-          + `with ${describeHoldings(s.pending.local)} here? Where both changed the same `
-          + 'thing, the newer change wins.',
-        'Combine',
-        () => void runSync(true),
-      );
-      setStatus(status, 'Waiting for confirmation');
-      return;
     }
     await renderSync(s);
     if (s.lastError) return;

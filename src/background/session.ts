@@ -21,7 +21,7 @@
 
 import type { QueueTabState, SessionState } from '../shared/messages';
 import type { JobUrlEntry, Settings } from '../shared/types';
-import { getJobUrls, getSettings, mutateJobUrls, setFillingOn } from '../shared/storage';
+import { getJobUrls, getSettings, mutateJobUrls, setFillingOn, setQueueBatchStart } from '../shared/storage';
 import { finishOnClose, recordStatus } from '../shared/jobUrls';
 import { nextBatch, queueProgress } from '../shared/queue';
 import { navigableUrl } from '../shared/appLink';
@@ -266,10 +266,14 @@ export async function startSession(batchSize?: number): Promise<SessionState> {
     // tabs owes the switch a restore, and this session inherits that debt.
     const turnOn = fillingForQueue(settings);
     if (turnOn) await setFillingOn(true);
+    const startedAt = Date.now();
+    // A new batch: what was finished before it is stale from now on (`jobView`).
+    // Synced, so the other browser draws the same line.
+    await setQueueBatchStart(startedAt);
     await setRecord({
       active: true,
       batchSize: size,
-      startedAt: Date.now(),
+      startedAt,
       opened: [],
       restoreFillingOff: turnOn || !!record.restoreFillingOff,
     });

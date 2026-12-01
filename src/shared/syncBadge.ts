@@ -10,14 +10,13 @@
 import { SYNC_BADGE_TEXT } from './labels';
 import { timeAgo } from './timeText';
 
-export type SyncBadgeState = 'synced' | 'running' | 'failed' | 'confirm' | 'never';
+export type SyncBadgeState = 'synced' | 'running' | 'failed' | 'never';
 
 /** The dot's class: `ok` ✓, `warn` !, `idle` — (`primitives.css`). */
 export const SYNC_BADGE_TONE: Record<SyncBadgeState, 'ok' | 'warn' | 'idle'> = {
   synced: 'ok',
   running: 'idle',
   failed: 'warn',
-  confirm: 'warn',
   never: 'idle',
 };
 
@@ -26,20 +25,18 @@ export interface SyncBadgeInput {
   enabled: boolean;
   connected: boolean;
   running?: boolean;
-  awaitingConfirm?: boolean;
   lastError?: string;
   lastSyncAt?: number;
 }
 
 /**
  * Which one, in order of what the user most needs to know: a run in progress,
- * then a first merge waiting for them, then a failure (cleared by the next
- * success, so its presence means the last attempt failed), then the last sync.
+ * then a failure (cleared by the next success, so its presence means the last
+ * attempt failed — a refused email mismatch included), then the last sync.
  */
 export function syncBadgeState(s: SyncBadgeInput): SyncBadgeState | null {
   if (!s.enabled || !s.connected) return null;
   if (s.running) return 'running';
-  if (s.awaitingConfirm) return 'confirm';
   if (s.lastError) return 'failed';
   return s.lastSyncAt ? 'synced' : 'never';
 }

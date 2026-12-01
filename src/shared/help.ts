@@ -153,6 +153,15 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
       + 'it is left on.',
     when: 'Turn it off if a paused extension should stay paused, queue or not.',
   },
+  markStalePostings: {
+    title: 'Set older postings apart',
+    short: 'Postings finished before your latest queue are shown as Stale.',
+    body: 'Starting a queue draws a line. Postings you finish after it are Done; the ones '
+      + 'finished before it are Stale, with their own filter, and left out of All. Nothing '
+      + 'about a posting changes — it is only how the list is shown — and Remove stale '
+      + 'clears them out in one press, with an Undo.',
+    when: 'Turn it off to see every finished posting as Done, as one list.',
+  },
   sessionBatchSize: {
     title: 'Tabs at once',
     body: 'How many job tabs a queue session keeps open. Finishing one — skipping it or '
@@ -186,8 +195,8 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
     body: 'A few seconds after anything that syncs changes on this browser — a profile '
       + 'value, a setting, a lesson, your CV, a posting finished — it syncs by itself, and '
       + 'it syncs again when you open Options, so the other browser’s changes come in. '
-      + 'Sync now still works whenever you want it. The first sync with a newly connected '
-      + 'account always waits for you to press Combine.',
+      + 'Sync now still works whenever you want it. It never combines two different '
+      + 'profile emails by itself — that waits for you to press Combine anyway.',
     when: 'Turn it off to sync only when you press Sync now (and once at browser start).',
   },
 };
@@ -210,7 +219,7 @@ export interface ScopeLine {
  * `SETTINGS_HELP` titles, generated from `SYNCED_SETTINGS`.
  */
 export const SYNC_SCOPE_TEXT: Record<SyncDomain, ScopeLine> = {
-  jobs: { title: 'Your job list', detail: 'Every posting, and whether it is new or done.' },
+  jobs: { title: 'Your job list', detail: 'Every posting, whether it is new or done, and when your latest queue started.' },
   profile: { title: 'Your details', detail: 'Everything filled in under Profile → Your details.' },
   wordings: { title: 'Other ways sites ask', detail: 'The extra wordings you gave your details, on the Questions tab.' },
   customFields: { title: 'Your answers', detail: 'The ones you added and the ones it remembered, with their wordings.' },
@@ -344,8 +353,9 @@ export const SYNC_SETUP_STEPS: GuideStep[] = [
   {
     title: 'Sync for the first time',
     body: 'Check that “Sync this browser” is on — it is unless you turned it off — and press Sync '
-      + 'now. The first time, it stops and shows which account it is about to use and '
-      + 'what each side holds; press Combine if that is right.',
+      + 'now. If the account already holds someone else’s details — a different email in '
+      + 'Your details — it stops and names both emails; press Combine anyway only if both '
+      + 'are you.',
   },
   {
     title: 'Your other browser',
@@ -492,7 +502,8 @@ export const CONCEPT_HELP: Record<ConceptKey, HelpEntry> = {
     body: 'A session keeps a fixed number of job tabs open — not all of them. Each one '
       + 'you finish, by closing or skipping it, opens the next posting that is waiting. '
       + 'Stop and resume whenever: the queue is the postings still marked new, so nothing '
-      + 'is lost by stopping.',
+      + 'is lost by stopping. Starting one also begins a new batch: postings finished '
+      + 'before it are shown as Stale under Postings, apart from this batch’s Done.',
     when: 'A session left running is remembered across a browser restart, but it does '
       + 'not re-open anything on its own: the button still reads Stop session, so press '
       + 'Stop and then Start to pick it up.',
@@ -541,8 +552,8 @@ export const CONCEPT_HELP: Record<ConceptKey, HelpEntry> = {
       + 'creating the client it signs in with. It is free and takes about ten minutes; '
       + 'the step-by-step guide, with a link to each Google Cloud page and the address '
       + 'this browser needs, is “Setting up sync” at the bottom of the Help tab. The '
-      + 'first Sync now after connecting stops and asks, naming the account and what is on '
-      + 'each side; nothing is combined until you press Combine, because '
+      + 'email in Your details is checked on every sync: if the account holds a different '
+      + 'one, nothing is combined until you press Combine anyway, because '
       + 'picking the wrong account in Google\'s chooser is a single misclick. The secret '
       + 'is not really a secret in an installed extension — Google requires it here and '
       + 'assumes anyone with the extension can read it; the redirect URI and PKCE are '

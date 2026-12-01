@@ -10,7 +10,7 @@ import {
   adoptChildTab, onTabClosed, openUrls, queueTab, sessionState, skipUrl, startSession, stopSession, urlForTab,
 } from './session';
 import { addUrls } from '../shared/jobUrls';
-import { getJobUrls, getSettings, saveJobUrls, saveSettings } from '../shared/storage';
+import { getJobUrls, getQueueBatchStart, getSettings, saveJobUrls, saveSettings } from '../shared/storage';
 import type { JobLogStatus } from '../shared/types';
 import { closeTab, openTabs, resetChromeMock } from '../../test/setup';
 
@@ -67,6 +67,19 @@ describe('startSession — the first window', () => {
     expect(state.progress.total).toBe(5);
     expect(state.progress.inFlight).toBe(2);
     expect(state.progress.queued).toBe(3);
+  });
+
+  it('draws the batch line at a fresh start, and a resize leaves it', async () => {
+    await seed(5);
+    expect(await getQueueBatchStart()).toBe(0);
+    vi.setSystemTime(1_000_000);
+    await settled(startSession(2));
+    expect(await getQueueBatchStart()).toBe(1_000_000);
+    vi.setSystemTime(2_000_000);
+    await settled(startSession(3));
+    expect(await getQueueBatchStart()).toBe(1_000_000);
+    const stamps = (await chrome.storage.local.get('queueStamps')).queueStamps as Record<string, number>;
+    expect(stamps['queue.batchStartedAt']).toBe(1_000_000);
   });
 
   it('opens fewer than batchSize when the queue is shorter', async () => {

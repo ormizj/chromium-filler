@@ -13,7 +13,11 @@
  * with "Sync automatically" on — a few seconds after anything that syncs changes
  * here (`autoSync.ts`) and when Options opens. Every one of those is an event
  * that wakes the worker, which is why the extension needs no `alarms` permission.
- * The automatic ones go through `syncIfReady`, which never confirms a first merge.
+ * The automatic ones go through `syncIfReady`, which never combines anyway.
+ *
+ * Every run checks whose data the far side holds before merging
+ * (`syncIdentity.emailMismatch`): two different profile emails stop it, with
+ * nothing written at either end, until the user presses Combine anyway.
  */
 
 import type { SyncState } from '../shared/messages';
@@ -24,8 +28,9 @@ import {
 } from '../shared/syncConfig';
 import { SYNC_SCHEMA, emptySnapshot, mergeSnapshots, type Snapshot } from '../shared/syncState';
 import {
-  buildSnapshot, applySnapshot, deviceFingerprint, parseSnapshot, snapshotDigest, summarize,
+  buildSnapshot, applySnapshot, deviceFingerprint, parseSnapshot, snapshotDigest,
 } from '../shared/syncSnapshot';
+import { emailMismatch, type EmailMismatch } from '../shared/syncIdentity';
 import { canonical } from '../shared/syncUnits';
 import { connect, connectedAccount, disconnect, isConnected } from './googleAuth';
 import { RemoteConflictError, download, upload, type RemoteFile } from './drive';
@@ -41,8 +46,11 @@ export const OPEN_THROTTLE_MS = 60_000;
 interface StoredStatus {
   lastSyncAt?: number;
   lastError?: string;
-  /** The account has been authorized but the first merge has not been agreed to. */
-  awaitingConfirm?: boolean;
+  /**
+   * The last run stopped because the two sides name different profile emails —
+   * what the Sync tab's Combine anyway answers. Cleared by the next success.
+   */
+  emailMismatch?: EmailMismatch;
   /** A run started then and has not finished — the badge's "Syncing…". */
   runningSince?: number;
   /**
@@ -71,7 +79,10 @@ function serialize<T>(fn: () => Promise<T>): Promise<T> {
 
 async function readStatus(): Promise<StoredStatus> {
   const raw = await chrome.storage.local.get(KEY);
-  return (raw[KEY] as StoredStatus) ?? {};
+  // `awaitingConfirm` is what older builds left while their "Combine?" prompt
+  // waited; dropped here, it goes from storage with the next write.
+  const { awaitingConfirm: _retired, ...status } = (raw[KEY] as StoredStatus & { awaitingConfirm?: boolean }) ?? {};
+  return status;
 }
 
 async function writeStatus(patch: Partial<StoredStatus>): Promise<void> {
@@ -90,7 +101,7 @@ export async function syncState(): Promise<SyncState> {
     lastSyncAt: status.lastSyncAt,
     lastError: status.lastError,
     running: !!status.runningSince && Date.now() - status.runningSince < RUN_STALE_MS,
-    awaitingConfirm: !!status.awaitingConfirm,
+    emailMismatch: status.emailMismatch,
   };
 }
 
@@ -116,10 +127,10 @@ export async function setSyncClient(input: Partial<SyncClient>): Promise<SyncSta
   return syncState();
 }
 
-/** Authorize an account. The first merge waits for the user to confirm it. */
+/** Authorize an account. Whose data it holds is checked at every sync, not here. */
 export async function connectAccount(): Promise<SyncState> {
   const account = await connect();
-  await writeStatus({ awaitingConfirm: true, lastError: undefined });
+  await writeStatus({ lastError: undefined, emailMismatch: undefined });
   return { ...(await syncState()), account };
 }
 
@@ -141,21 +152,39 @@ function decode(text: string | undefined): Snapshot {
   return text === undefined || text.trim() === '' ? emptySnapshot() : parseSnapshot(text);
 }
 
+/** The far side holds someone else's profile; nothing was combined. */
+export class EmailMismatchError extends Error {
+  constructor(readonly mismatch: EmailMismatch) {
+    super(
+      `Not combined: this Google account holds the details of ${mismatch.remote}, `
+        + `and this browser's are ${mismatch.local}.`,
+    );
+    this.name = 'EmailMismatchError';
+  }
+}
+
 /**
  * Fetch, merge, write back — retrying if the far side moved underneath us.
  *
  * Retrying is safe precisely because the merge is idempotent and commutative:
  * re-reading after a conflict and merging again produces the same answer as
  * having got there first.
+ *
+ * Before anything is written, the two sides' profile emails must not disagree
+ * (`emailMismatch`), unless `combineAnyway` — checked on every pass, since a
+ * retry re-reads a file the other side may just have written.
  */
-async function runSync(): Promise<SyncState> {
+async function runSync(combineAnyway: boolean): Promise<SyncState> {
   let arrived = false;
   for (let attempt = 1; ; attempt++) {
     const remote = await download();
     const local = await buildSnapshot();
+    const far = decode(remote.text);
+    const mismatch = combineAnyway ? undefined : emailMismatch(local, far);
+    if (mismatch) throw new EmailMismatchError(mismatch);
     // What is stored locally is what goes up: `applySnapshot` prunes, and both
     // ends should be holding the same answer when this returns.
-    const merged = await applySnapshot(mergeSnapshots(local, decode(remote.text)));
+    const merged = await applySnapshot(mergeSnapshots(local, far));
     // Read back at once, before the slow upload: a change made while the upload
     // is in flight must not be folded into the digest, or it would never go up.
     const applied = await buildSnapshot();
@@ -171,7 +200,7 @@ async function runSync(): Promise<SyncState> {
       await writeStatus({
         lastSyncAt: Date.now(),
         lastError: undefined,
-        awaitingConfirm: false,
+        emailMismatch: undefined,
         localDigest: snapshotDigest(applied),
         ...(arrived ? { arrivedAt: Date.now() } : {}),
       });
@@ -196,13 +225,17 @@ function sameContent(text: string | undefined, body: Snapshot): boolean {
 /**
  * Sync now.
  *
- * The first run after connecting stops to report what each side holds. Connecting
- * the wrong Google account is the plausible mistake — the two profiles are meant
- * to share one account, and picking a different one in the chooser is a single
- * misclick — and it would quietly fold a stranger's job list, profile and lessons
- * into this one. Recoverable, but only by hand, so it is worth one look.
+ * Connecting the wrong Google account is the plausible mistake — the two profiles
+ * are meant to share one account, and picking a different one in the chooser is a
+ * single misclick — and it would quietly fold a stranger's job list, profile and
+ * lessons into this one. So a run whose two sides name different profile emails
+ * stops (`EmailMismatchError`) and says so, and only `combineAnyway` — the Sync
+ * tab's button, pressed by the user — merges past it.
+ *
+ * This replaced a "Combine?" prompt before the first merge: shown as a toast, it
+ * could be missed, and sync then waited for it for ever with nothing saying why.
  */
-export async function syncNow(confirmed = false): Promise<SyncState> {
+export async function syncNow(combineAnyway = false): Promise<SyncState> {
   return serialize(async () => {
     let result: SyncState;
     try {
@@ -214,20 +247,12 @@ export async function syncNow(confirmed = false): Promise<SyncState> {
 
       // Past the guards, so a refused press does not flash "Syncing…".
       await writeStatus({ runningSince: Date.now() });
-      if (!confirmed && (await readStatus()).awaitingConfirm) {
-        const [local, remoteFile] = await Promise.all([buildSnapshot(), download()]);
-        const remote = decode(remoteFile.text);
-        result = {
-          ...(await syncState()),
-          pending: { local: summarize(local), remote: summarize(remote) },
-        };
-      } else {
-        result = await runSync();
-      }
+      result = await runSync(combineAnyway);
     } catch (e) {
       const message = (e as Error).message;
-      await writeStatus({ lastError: message });
-      result = { ...(await syncState()), lastError: message };
+      const mismatch = e instanceof EmailMismatchError ? e.mismatch : undefined;
+      await writeStatus({ lastError: message, emailMismatch: mismatch });
+      result = { ...(await syncState()), lastError: message, emailMismatch: mismatch };
     }
     await finishRun();
     return { ...result, running: false };
@@ -251,7 +276,8 @@ export type AutoSyncReason = 'change' | 'open' | 'startup';
  * not press goes through, and the one place `syncAutomatically` is read:
  *
  * - sync is on, a client is entered and an account connected;
- * - the first merge has been agreed to: an automatic sync **never** confirms it;
+ * - it **never** combines anyway: two different profile emails stay refused
+ *   until the user presses the button (or makes the emails agree);
  * - `change` and `open` need "Sync automatically"; the startup sync predates that
  *   setting and keeps running without it;
  * - `change` runs only if this browser differs from what the last sync left
@@ -266,11 +292,10 @@ export async function syncIfReady(reason: AutoSyncReason): Promise<void> {
   if (reason !== 'startup' && !settings.syncAutomatically) return;
   if (!(await isSyncConfigured()) || !(await isConnected())) return;
   const status = await readStatus();
-  if (status.awaitingConfirm) return;
   if (reason === 'open' && status.lastSyncAt && Date.now() - status.lastSyncAt < OPEN_THROTTLE_MS) return;
   if (reason === 'change' && status.localDigest
     && status.localDigest === snapshotDigest(await buildSnapshot())) return;
-  await syncNow(true);
+  await syncNow(false);
 }
 
 /**

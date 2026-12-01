@@ -11,6 +11,7 @@ import { FakeGoogle } from '../../test/fakeGoogle';
 import { getSettings, saveProfile, getProfile, saveSettings } from '../shared/storage';
 import { connectAccount, syncIfReady, syncNow } from './sync';
 import { AUTO_SYNC_DELAY_MS, autoSyncIdle, handleStorageChange } from './autoSync';
+import { SYNC_SCHEMA } from '../shared/syncState';
 
 const CLIENT = { clientId: '1234.apps.googleusercontent.com', clientSecret: 'GOCSPX-secret' };
 
@@ -22,7 +23,6 @@ const uploads = () => google.driveCalls.filter((c) => c.url.includes('/upload/')
 async function ready(): Promise<void> {
   await chrome.storage.local.set({ syncClient: CLIENT, settings: { syncEnabled: true } });
   await connectAccount();
-  await chrome.storage.local.set({ syncStatus: { awaitingConfirm: false } });
 }
 
 /** A profile edit, as `saveProfile` makes it — and the event it would fire. */
@@ -108,12 +108,23 @@ describe('a change here syncs by itself', () => {
 });
 
 describe('syncIfReady — when an automatic sync may run', () => {
-  it('never confirms the first merge on its own', async () => {
-    await chrome.storage.local.set({ syncClient: CLIENT, settings: { syncEnabled: true } });
-    await connectAccount();
-    await editProfile('Ada');
+  it('never combines two different profile emails on its own', async () => {
+    await ready();
+    google.seed(JSON.stringify({
+      schema: SYNC_SCHEMA,
+      jobUrls: [],
+      state: { 'profile.values.email': { at: 1, value: 'grace@example.com' } },
+    }));
+    const before = google.stored;
+    await saveProfile({ ...(await getProfile()), values: { email: 'ada@example.com' } });
+    handleStorageChange({ profileStamps: { newValue: {} } }, 'local');
+
     await elapse();
-    expect(google.driveCalls).toHaveLength(0);
+
+    expect(uploads()).toBe(0);
+    expect(google.stored).toBe(before);
+    expect((await chrome.storage.local.get('syncStatus')).syncStatus?.emailMismatch)
+      .toEqual({ local: 'ada@example.com', remote: 'grace@example.com' });
   });
 
   it('stays quiet with sync off, with "Sync automatically" off, or with no account', async () => {
@@ -152,7 +163,7 @@ describe('syncIfReady — when an automatic sync may run', () => {
   it('leaves Sync now alone — a press syncs with "Sync automatically" off', async () => {
     await ready();
     await saveSettings({ ...(await getSettings()), syncAutomatically: false });
-    const s = await syncNow(true);
+    const s = await syncNow();
     expect(s.lastError).toBeUndefined();
     expect(google.stored).toBeDefined();
   });

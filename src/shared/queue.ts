@@ -12,7 +12,7 @@
  */
 
 import type { JobUrlEntry } from './types';
-import { visibleUrls } from './jobUrls';
+import { finishedAt, visibleUrls } from './jobUrls';
 
 /** Statuses that mean "this posting still needs to be looked at". */
 const WAITING = 'new';
@@ -83,14 +83,6 @@ export function progressDots(progress: QueueProgress, max = 7): ProgressDot[] {
   const filled = Math.min(scaled, slots - live);
   return Array.from({ length: slots }, (_, i) =>
     i < filled ? 'done' : i < filled + live ? 'now' : 'waiting');
-}
-
-/** When a finished posting was finished: its latest `done` event, else `updatedAt`. */
-function finishedAt(entry: JobUrlEntry): number {
-  for (let i = entry.history.length - 1; i >= 0; i--) {
-    if (entry.history[i].status === 'done') return entry.history[i].at;
-  }
-  return entry.updatedAt;
 }
 
 /**

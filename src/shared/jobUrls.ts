@@ -4,7 +4,7 @@
  * unions. A posting is `new` (waiting) or `done`.
  */
 
-import type { JobLogStatus, JobUrlEntry, JobUrlStats, JobUrlStatus } from './types';
+import type { JobLogStatus, JobUrlEntry, JobUrlStats, JobUrlStatus, Settings } from './types';
 
 /**
  * How far through the flow each status is. There are two statuses now — a
@@ -283,11 +283,60 @@ export function pruneTombstones(
   return list.filter((e) => !isDeleted(e) || now - e.updatedAt < maxAgeMs);
 }
 
-export function jobUrlStats(list: JobUrlEntry[]): JobUrlStats {
+/**
+ * When a finished posting was finished: its latest move from waiting to `done`,
+ * else `updatedAt`.
+ *
+ * A `done` logged straight after a removal is not a finish — it is the Undo of
+ * that removal putting the posting back — so it is passed over and the walk goes
+ * on to the finish before it. Without that, an Undo re-dated the posting to now:
+ * the row read "done today", and a stale posting restored by Undo came back as
+ * this batch's.
+ */
+export function finishedAt(entry: JobUrlEntry): number {
+  const h = entry.history;
+  for (let i = h.length - 1; i >= 0; i--) {
+    if (h[i].status === 'done' && (i === 0 || h[i - 1].status !== 'deleted')) return h[i].at;
+  }
+  return entry.updatedAt;
+}
+
+/**
+ * How a posting is shown: waiting, done in the latest batch, or **stale** — done
+ * before it. Stale is a *view* of `done`, never a stored status: the log says
+ * only `new` and `done`, the user's own word, and where the line falls is the
+ * start of the latest queue (`staleSince`; 0 = no line, nothing is stale).
+ * A tombstone or a newer peer's status has no view.
+ */
+export type JobView = 'new' | 'done' | 'stale';
+
+export function jobView(entry: JobUrlEntry, staleSince: number): JobView | undefined {
+  if (entry.status === 'new') return 'new';
+  if (entry.status !== 'done') return undefined;
+  return staleSince > 0 && finishedAt(entry) < staleSince ? 'stale' : 'done';
+}
+
+/**
+ * Where the stale line falls, given the latest queue's start: the one place
+ * `settings.markStalePostings` is read. Off, there is no line (0).
+ */
+export function staleSince(settings: Pick<Settings, 'markStalePostings'>, batchStart: number): number {
+  return settings.markStalePostings ? batchStart : 0;
+}
+
+/** The postings Remove stale takes out. */
+export function staleUrls(list: JobUrlEntry[], staleSince: number): string[] {
+  return visibleUrls(list).filter((e) => jobView(e, staleSince) === 'stale').map((e) => e.url);
+}
+
+export function jobUrlStats(list: JobUrlEntry[], staleSince = 0): JobUrlStats {
   const visible = visibleUrls(list);
-  const stats: JobUrlStats = { total: visible.length, new: 0, done: 0 };
+  const stats: JobUrlStats = { total: visible.length, new: 0, done: 0, stale: 0 };
   // A status from a newer peer counts toward `total` and nothing else — there is
   // no honest bucket for it, and inventing one would misreport the queue.
-  for (const e of visible) if (isKnownStatus(e.status)) stats[e.status]++;
+  for (const e of visible) {
+    const view = jobView(e, staleSince);
+    if (view) stats[view]++;
+  }
   return stats;
 }

@@ -43,6 +43,7 @@ const full = (): DeviceState => device({
   lessons: [lesson('work email'), lesson('your mail')],
   settings: { ...DEFAULT_SETTINGS, sessionBatchSize: 4, modalLayout: { right: 40, bottom: 40, width: 500, height: 600 } },
   docs: { resume: { name: 'cv.pdf', type: 'application/pdf', dataBase64: 'QUJD' } },
+  queueBatch: T - 1000,
 });
 
 describe('the settings split', () => {
@@ -77,6 +78,7 @@ describe('toUnits / fromUnits — the round trip', () => {
     expect(back.profile).toEqual(state.profile);
     expect(back.lessons).toEqual(state.lessons);
     expect(back.docs).toEqual(state.docs);
+    expect(back.queueBatch).toBe(T - 1000);
     // The synced settings travel; the local ones stay whatever the receiver had.
     expect(back.settings.sessionBatchSize).toBe(4);
     expect(back.settings.modalLayout).toEqual(DEFAULT_SETTINGS.modalLayout);
@@ -176,5 +178,18 @@ describe('diffStamps — what a save stamps', () => {
     const after = full();
     after.profile.values.email = '';
     expect(diffStamps(deviceUnits(before), deviceUnits(after), {}, T)).toEqual({ 'profile.values.email': T });
+  });
+});
+
+describe('the queue\'s batch line', () => {
+  it('travels as one unit of the job list\'s family', () => {
+    const units = deviceUnits(full());
+    expect(units['queue.batchStartedAt']).toBe(T - 1000);
+    expect(unitDomain('queue.batchStartedAt')).toBe('jobs');
+  });
+
+  it('is not a unit before any queue has started', () => {
+    expect(Object.keys(deviceUnits(device()))).not.toContain('queue.batchStartedAt');
+    expect(fromUnits({}, device()).state.queueBatch).toBe(0);
   });
 });

@@ -898,6 +898,41 @@ select:not([multiple]) {
   border-color: transparent;
   color: var(--accent);
 }
+/* Neither good nor bad, and over: a posting finished before the latest queue
+   (Stale). Faded rather than toned — the word says what it is. */
+.chip.idle {
+  background: transparent;
+  color: var(--muted-2);
+}
+
+/* A count beside a label — "Postings 413", "Won't fill 2", a filter's "All 413".
+   A soft badge: an inset pill with a hairline, its own small figure set in even
+   widths, so the number reads as a count and not as the label's last word. Set
+   apart by its container's gap or a space, never by a margin of its own. Inside
+   a chosen control it turns to paper with accent figures (below). */
+.cf-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 1.75em;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--muted);
+  font: 600 var(--text-xs) / 1 var(--font);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  vertical-align: middle;
+}
+[aria-selected='true'] > .cf-count,
+[aria-pressed='true'] > .cf-count {
+  background: var(--bg);
+  border-color: transparent;
+  color: var(--accent);
+}
 
 /* ---------------- Stat tiles ---------------- */
 

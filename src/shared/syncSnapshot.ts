@@ -10,7 +10,7 @@
 
 import { DEFAULT_PROFILE, DEFAULT_SETTINGS } from './defaults';
 import { DOC_KEYS } from './cvStore';
-import { STAMP_KEYS, normalizeProfile, saveJobUrls } from './storage';
+import { QUEUE_BATCH_KEY, STAMP_KEYS, normalizeProfile, saveJobUrls } from './storage';
 import { normalizeEntry, pruneTombstones, TOMBSTONE_TTL_MS } from './jobUrls';
 import {
   SYNC_SCHEMA, isSupportedSnapshot, mergeSnapshots, upgradeSnapshot, type Snapshot,
@@ -37,6 +37,8 @@ function stampDomainOf(key: string): keyof typeof STAMP_KEYS | undefined {
     case 'resume':
     case 'coverLetter':
       return 'docs';
+    case 'jobs':
+      return 'queue';
     default:
       return undefined;
   }
@@ -50,7 +52,7 @@ interface Local {
 
 async function readLocal(): Promise<Local> {
   const raw = await chrome.storage.local.get([
-    'jobUrls', 'profile', 'lessons', 'settings',
+    'jobUrls', 'profile', 'lessons', 'settings', QUEUE_BATCH_KEY,
     ...DOC_KINDS.map((k) => DOC_KEYS[k]),
     ...STAMP_DOMAINS.map((d) => STAMP_KEYS[d]),
   ]);
@@ -68,6 +70,7 @@ async function readLocal(): Promise<Local> {
       lessons: (raw.lessons as Lesson[] | undefined) ?? [],
       settings: { ...DEFAULT_SETTINGS, ...((raw.settings as Settings | undefined) ?? {}) },
       docs,
+      queueBatch: (raw[QUEUE_BATCH_KEY] as number | undefined) ?? 0,
     },
     stamps,
   };
@@ -142,7 +145,7 @@ export async function applySnapshot(snapshot: Snapshot, now: number = Date.now()
   const local = await readLocal();
   const { state: device, stamps } = fromUnits(state, local.device);
 
-  const byDomain: Record<keyof typeof STAMP_KEYS, Stamps> = { profile: {}, lessons: {}, settings: {}, docs: {} };
+  const byDomain: Record<keyof typeof STAMP_KEYS, Stamps> = { profile: {}, lessons: {}, settings: {}, docs: {}, queue: {} };
   for (const [key, at] of Object.entries(stamps)) {
     const domain = stampDomainOf(key);
     if (domain) byDomain[domain][key] = at;
@@ -153,6 +156,7 @@ export async function applySnapshot(snapshot: Snapshot, now: number = Date.now()
     profile: device.profile,
     lessons: device.lessons,
     settings: device.settings,
+    [QUEUE_BATCH_KEY]: device.queueBatch ?? 0,
     ...Object.fromEntries(STAMP_DOMAINS.map((d) => [STAMP_KEYS[d], byDomain[d]])),
     ...Object.fromEntries(DOC_KINDS.filter((k) => device.docs[k]).map((k) => [DOC_KEYS[k], device.docs[k]])),
   });

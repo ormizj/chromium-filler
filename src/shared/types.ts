@@ -327,7 +327,10 @@ export interface JobUrlEntry {
 export interface JobUrlStats {
   total: number;
   new: number;
+  /** Done in the latest batch (see `jobView`). */
   done: number;
+  /** Done before the latest queue started. */
+  stale: number;
 }
 
 /** Re-exported so `types.ts` stays the one import for the data model. */
@@ -415,6 +418,12 @@ export interface Settings {
    * `background/session.ts`.
    */
   queueTurnsOn: boolean;
+  /**
+   * Show postings finished before the latest queue started as **Stale**, apart
+   * from this batch's Done, and out of "All" (Options → Queue → Postings).
+   * A view only: nothing is stored differently. Read only by `staleSince`.
+   */
+  markStalePostings: boolean;
   /**
    * Where the review card sits, and how big it is, on desktop.
    *

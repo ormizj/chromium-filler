@@ -17,6 +17,7 @@
 import type { JobUrlStatus, LearnNote, LearnVerb, MatchConfidence } from './types';
 import { derivePhoneParts } from './phoneParts';
 import type { SyncBadgeState } from './syncBadge';
+import type { JobView } from './jobUrls';
 
 export interface StatusText {
   /** Capitalised, for the stat-tile caption: "Filled" / "To check" / "New". */
@@ -162,8 +163,6 @@ export const SYNC_BADGE_TEXT: Record<SyncBadgeState, string> = {
   synced: 'Synced',
   running: 'Syncing…',
   failed: 'Sync failed',
-  // Connected, but the first merge waits for Combine on the Sync tab.
-  confirm: 'Confirm sync',
   never: 'Not synced yet',
 };
 
@@ -259,4 +258,11 @@ export const SWITCH_ARIA = 'Fill and learn on this browser';
 export const JOB_STATUS_LABELS: Record<JobUrlStatus, string> = {
   new: 'New',
   done: 'Done',
+};
+
+/** How a posting is shown in Options (`jobView`): Stale is a view of Done, never stored. */
+export const JOB_VIEW_LABELS: Record<JobView, string> = {
+  new: 'New',
+  done: 'Done',
+  stale: 'Stale',
 };
