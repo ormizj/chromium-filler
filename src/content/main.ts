@@ -28,7 +28,7 @@ import {
   fieldLabel, fieldValue, isDerivedField, isLearnedField, newCustomField, setFieldValue,
 } from '../shared/profileFields';
 import { isPhoneField } from '../shared/phoneParts';
-import { newLessonId, recordHits, sameSignature, teach } from '../shared/lessons';
+import { fieldRecency, newLessonId, recordHits, sameSignature, teach } from '../shared/lessons';
 import { narrowSignature, uniqueSignature } from '../shared/inputSignature';
 import { answerName, decideLearning, learningPolicy, normalizeAnswer, type Decision } from '../shared/learning';
 import { bindChoices } from '../shared/binding';
@@ -91,6 +91,8 @@ interface LearnEvent {
   setAsideOnUndo: boolean;
   /** …under a narrow signature, when what it overrode was a built-in's recognition. */
   narrowAside?: boolean;
+  /** "Something else…" took our fill out of the box: Undo puts it back, if the box is still empty. */
+  refill?: boolean;
 }
 
 const newToken = (): string => Math.random().toString(36).slice(2, 10);
@@ -422,6 +424,7 @@ class Controller {
     this.bindChip.show(info.anchor, this.chipLabel(info), {
       menu: () => this.bindMenu(info),
       pick: (target) => this.bindInput(info, target),
+      somethingElse: () => this.somethingElse(info),
       openOptions: () => {
         chrome.runtime.sendMessage({ type: MSG.OPEN_OPTIONS, hash: 'profile' }).catch(() => {});
       },
@@ -446,8 +449,11 @@ class Controller {
     };
     const docs = { cv: this.cvFile?.name, cover: this.coverFile?.name };
     return {
-      choices: bindChoices(this.profile, cand.kind, docs, fits, { phoneBox: isPhoneField(now.row?.field) }),
-      current: now.ignored ? 'ignore' : now.row?.field,
+      choices: bindChoices(this.profile, cand.kind, docs, fits, {
+        phoneBox: isPhoneField(now.row?.field),
+        recency: fieldRecency(this.lessons),
+      }),
+      current: now.ignored ? undefined : now.row?.field,
     };
   }
 
@@ -468,6 +474,39 @@ class Controller {
     this.learning = this.learning
       .then(() => this.storeLesson(now.cand, signature, target, id))
       .catch((e) => console.warn(LOG, 'could not remember the field chosen', e));
+  }
+
+  /**
+   * "Something else…" from the field chip: none of the user's values is this box's
+   * answer. A box we took for a detail — filled or not — learns "Won't fill" at once,
+   * with an Undo (narrow when a built-in or a wording made the call, as an emptied fill
+   * would be); our wrong fill comes out. A box nothing knew, or one already set aside,
+   * stores nothing. Either way the box is the user's to answer — the focus goes back
+   * into it — and open to learning:
+   * what they commit next replaces the lesson, under the same signature.
+   */
+  private somethingElse(info: FocusInfo): void {
+    const now = this.engine.inputInfo(info.el) ?? info;
+    const recognised = !!now.row?.field && !now.ignored;
+    const signature = recognised
+      ? this.signatureFor(now.cand, now.lessonId, now.row?.source !== 'lesson')
+      : undefined;
+    const opened = this.engine.reopen(now.el);
+    if (!opened || !signature) return;
+    const { rowId, ours, before } = opened;
+    const narrow = now.row?.source !== 'lesson';
+    this.learning = this.learning
+      .then(async () => {
+        const lessonBefore = this.lessons.find((l) => sameSignature(l.signature, signature));
+        const id = newLessonId();
+        await this.storeLesson(now.cand, signature, { ignore: true }, id);
+        this.engine.learned(rowId, { ignore: true }, id);
+        this.announce({ verb: 'wontFill', label: answerName(now.cand.question) || 'This box' }, {
+          token: newToken(), rowId, cand: now.cand, row: before, lessonId: id, signature, lessonBefore,
+          setAsideOnUndo: false, narrowAside: narrow, refill: ours,
+        });
+      })
+      .catch((e) => console.warn(LOG, 'could not set the box aside', e));
   }
 
   /**
@@ -562,6 +601,7 @@ class Controller {
           });
         }
         this.engine.restoreRow(ev.rowId, ev.row);
+        if (ev.refill) this.engine.refill(ev.rowId);
         if (!ev.setAsideOnUndo) return;
         const signature = ev.signature ?? this.signatureFor(ev.cand, ev.row.lessonId, ev.narrowAside);
         if (!signature) return;

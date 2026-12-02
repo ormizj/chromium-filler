@@ -370,6 +370,9 @@ const BIND_PROFILE: Profile = {
   customFields: [{ id: 'c_notice', label: 'Notice period', kind: 'text', value: '1 month', keywords: [] }],
 };
 
+/** The user's recent choices (`fieldRecency`): the menu puts these first, newest on top. */
+const BIND_RECENCY = new Map<string, number>([['phoneLocal', 3], ['c_notice', 2]]);
+
 const BIND_STATES: Record<string, { box: 'local_phone' | 'more'; label: string; open?: boolean; ignored?: boolean; nothing?: boolean }> = {
   closed: { box: 'local_phone', label: 'Phone (local)' },
   open: { box: 'local_phone', label: 'Phone (local)', open: true },
@@ -401,10 +404,11 @@ function bootBind(): void {
   const chip = new BindChip();
   chip.show(box, view.label, {
     menu: () => ({
-      choices: view.nothing ? [] : bindChoices(BIND_PROFILE, view.box === 'more' ? 'textarea' : 'tel', {}),
-      current: view.ignored ? 'ignore' : view.box === 'local_phone' ? 'phoneLocal' : undefined,
+      choices: view.nothing ? [] : bindChoices(BIND_PROFILE, view.box === 'more' ? 'textarea' : 'tel', {}, undefined, { recency: BIND_RECENCY }),
+      current: view.box === 'local_phone' ? 'phoneLocal' : undefined,
     }),
     pick: (target) => console.log('[harness] field chosen', target),
+    somethingElse: () => console.log('[harness] something else'),
     openOptions: () => console.log('[harness] open options'),
   }, view.label === BIND_TEXT.setField);
   if (view.open) {

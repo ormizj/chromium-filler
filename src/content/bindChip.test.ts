@@ -19,6 +19,7 @@ function setup(over: Partial<BindChipCallbacks> = {}) {
   const cb: BindChipCallbacks = {
     menu: () => ({ choices: CHOICES, current: 'phoneLocal' }),
     pick: vi.fn(),
+    somethingElse: vi.fn(),
     openOptions: vi.fn(),
     ...over,
   };
@@ -47,9 +48,10 @@ describe('BindChip', () => {
     chipButton(shadow).click();
     const list = items(shadow);
     expect(list.map((b) => b.querySelector('b')?.textContent ?? b.textContent)).toEqual([
-      'Phone (international)', 'Phone (local)', BIND_TEXT.dontFill,
+      'Phone (international)', 'Phone (local)', BIND_TEXT.somethingElse,
     ]);
-    expect(list.map((b) => b.getAttribute('aria-checked'))).toEqual(['false', 'true', 'false']);
+    expect(list.map((b) => b.getAttribute('aria-checked'))).toEqual(['false', 'true', null]);
+    expect(list.at(-1)!.getAttribute('role')).toBe('menuitem');
     expect(list[0].textContent).toContain('+1 555 123 4567');
     expect(shadow.querySelector('.cf-bmenu-title')!.textContent).toBe(BIND_TEXT.menuTitle);
   });
@@ -57,7 +59,7 @@ describe('BindChip', () => {
   it('a box nothing recognised wears the unset look; a recognised one does not', () => {
     const { shadow, input } = setup();
     expect(chipButton(shadow).classList.contains('unset')).toBe(false);
-    chip!.show(input, BIND_TEXT.setField, { menu: () => ({ choices: [] }), pick: vi.fn(), openOptions: vi.fn() }, true);
+    chip!.show(input, BIND_TEXT.setField, { menu: () => ({ choices: [] }), pick: vi.fn(), somethingElse: vi.fn(), openOptions: vi.fn() }, true);
     expect(chipButton(shadow).classList.contains('unset')).toBe(true);
   });
 
@@ -70,11 +72,13 @@ describe('BindChip', () => {
     expect(chip!.shown).toBe(false);
   });
 
-  it('"Don\'t fill this box" is the last choice', () => {
+  it('"Something else…" is the last line: it hands the box back, and the chip goes', () => {
     const { shadow, cb } = setup();
     chipButton(shadow).click();
     items(shadow).at(-1)!.click();
-    expect(cb.pick).toHaveBeenCalledWith({ ignore: true });
+    expect(cb.somethingElse).toHaveBeenCalledOnce();
+    expect(cb.pick).not.toHaveBeenCalled();
+    expect(chip!.shown).toBe(false);
   });
 
   it('with nothing to offer, it says so and points at Options', () => {
@@ -141,7 +145,7 @@ describe('BindChip', () => {
   it('sits inside a site\'s dialog, so the dialog\'s own handlers count it as inside', () => {
     document.body.innerHTML = '<div role="dialog" id="d"><label for="q">Q</label><input id="q"></div>';
     chip = new BindChip();
-    chip.show(document.getElementById('q')!, BIND_TEXT.setField, { menu: () => ({ choices: [] }), pick: vi.fn(), openOptions: vi.fn() });
+    chip.show(document.getElementById('q')!, BIND_TEXT.setField, { menu: () => ({ choices: [] }), pick: vi.fn(), somethingElse: vi.fn(), openOptions: vi.fn() });
     expect(document.getElementById(BIND_HOST_ID)!.parentElement!.id).toBe('d');
   });
 });

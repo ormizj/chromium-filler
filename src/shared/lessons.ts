@@ -58,6 +58,22 @@ export function recordHits(lessons: Lesson[], ids: readonly string[]): Lesson[] 
   return lessons.map((l) => (hit.has(l.id) ? { ...l, hits: l.hits + 1 } : l));
 }
 
+/**
+ * When the user last chose each field: the newest lesson to it. Every pick from the
+ * field chip and every answer learned from typing is a lesson dated when it was made
+ * (`teach` re-dates one taught again), so this is the user's own recent use — and,
+ * since lessons sync, the same on both browsers. Hits are fills, not choices, and are
+ * left out; a set-aside question names no field.
+ */
+export function fieldRecency(lessons: readonly Lesson[]): Map<FieldId, number> {
+  const out = new Map<FieldId, number>();
+  for (const l of lessons) {
+    const field = targetField(l);
+    if (field && !(out.get(field)! >= l.createdAt)) out.set(field, l.createdAt);
+  }
+  return out;
+}
+
 export function targetField(lesson: Lesson): FieldId | undefined {
   return 'field' in lesson.target ? lesson.target.field : undefined;
 }

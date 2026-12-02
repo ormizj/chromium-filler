@@ -15,7 +15,7 @@
 import { test, expect, chromium, type BrowserContext, type Page } from '@playwright/test';
 import type { JobUrlEntry } from '../src/shared/types';
 import { MSG } from '../src/shared/messages';
-import { ACTION_LABELS, BIND_TEXT } from '../src/shared/labels';
+import { ACTION_LABELS, BIND_TEXT, learnText } from '../src/shared/labels';
 import type { Locator } from '@playwright/test';
 import { HOSTS, queueSeedUrls, urlFor } from '../test/fixtures/scenarios.mjs';
 import path from 'node:path';
@@ -680,7 +680,7 @@ test('Field chip: moving the local phone box to the international number replace
   }
 });
 
-test('Field chip: "Don\'t fill this box" empties our fill and stops filling it', async () => {
+test('Field chip: "Something else…" takes a wrong fill out, and learns what you type instead', async () => {
   await clearLearning();
   const page = await context.newPage();
   try {
@@ -688,9 +688,56 @@ test('Field chip: "Don\'t fill this box" empties our fill and stops filling it',
     await expect(page.locator('#ref1-name')).toHaveValue('Ada Lovelace', { timeout: 20_000 });
     await page.locator('#ref1-name').click();
     await fieldChip(page).click();
-    await menuItem(page, BIND_TEXT.dontFill).click();
+    await expect(menuItem(page, BIND_TEXT.somethingElse)).toHaveAttribute('role', 'menuitem');
+    await menuItem(page, BIND_TEXT.somethingElse).click();
     await expect(page.locator('#ref1-name')).toHaveValue('');
-    expect((await lessonFor('Name')).target).toEqual({ ignore: true });
+    await expect(page.locator('#ref1-name')).toBeFocused();
+    await expect(fieldChip(page)).toBeHidden();
+    await expect(page.locator('.cf-pill-text')).toHaveText(learnText({ verb: 'wontFill', label: 'Name' }));
+    await expect.poll(async () => (await lessonFor('Name'))?.target).toEqual({ ignore: true });
+
+    // The referee's name, typed: it replaces "Won't fill" for this box, and nowhere else.
+    await answer(page.locator('#ref1-name'), 'Grace Hopper');
+    await expect(page.locator('.cf-pill-text')).toHaveText(learnText({ verb: 'remembered', label: 'Name' }));
+    const [field] = await learnedFields();
+    expect(field).toMatchObject({ value: 'Grace Hopper' });
+    await expect.poll(async () => (await readLessons()).filter((l) => l.label === 'Name').map((l) => l.target))
+      .toEqual([{ field: field.id }]);
+    await page.close();
+
+    const again = await context.newPage();
+    await again.goto(urlFor('questions'));
+    await expect(again.locator('#ref1-name')).toHaveValue('Grace Hopper', { timeout: 20_000 });
+    await expect(again.locator('#ref2-name')).toHaveValue('Ada Lovelace');
+    await again.close();
+  } finally {
+    if (!page.isClosed()) await page.close();
+    await clearLearning();
+  }
+});
+
+test('Field chip: the field chosen last is first in the menu', async () => {
+  await clearLearning();
+  const page = await context.newPage();
+  try {
+    await page.goto(urlFor('questions'));
+    await expect(page.locator('#q-local-phone')).toHaveValue('020 7946 0958', { timeout: 20_000 });
+    const first = page.locator('#chromium-filler-bind-host .cf-bmenu [role="menuitemradio"]').first();
+
+    await page.locator('#q-more').click();
+    await fieldChip(page).click();
+    await expect(first).not.toContainText('Phone (international)');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+
+    await page.locator('#q-local-phone').click();
+    await fieldChip(page).click();
+    await menuItem(page, 'Phone (international)').click();
+    await expect.poll(async () => (await lessonFor('Local phone'))?.target).toEqual({ field: 'phone' });
+
+    await page.locator('#q-more').click();
+    await fieldChip(page).click();
+    await expect(first).toContainText('Phone (international)');
   } finally {
     if (!page.isClosed()) await page.close();
     await clearLearning();

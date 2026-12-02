@@ -13,6 +13,19 @@ afterEach(() => {
 });
 
 describe('fillTextField', () => {
+  it('never takes the focus from a box the user is in', () => {
+    document.body.innerHTML = '<input id="mine"><input id="ours">';
+    const mine = document.getElementById('mine') as HTMLInputElement;
+    const ours = document.getElementById('ours') as HTMLInputElement;
+    mine.focus();
+    const blurred = vi.fn();
+    mine.addEventListener('blur', blurred);
+    expect(fillTextField(ours, 'x')).toBe(true);
+    expect(ours.value).toBe('x');
+    expect(document.activeElement).toBe(mine);
+    expect(blurred).not.toHaveBeenCalled();
+  });
+
   it('sets an input value and dispatches bubbling input + change events', () => {
     const root = mount(`<input id="email" />`);
     const el = root.querySelector('input')!;

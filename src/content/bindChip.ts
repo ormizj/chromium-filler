@@ -5,8 +5,10 @@
  * sits — above the box, right-aligned (`fieldTags.positionAbove`) — saying what fills
  * it: the field's name, "Set field" for a question nothing recognised, "Not filled
  * here" for one a lesson set aside. Pressing it opens a menu of the values the user
- * keeps that this box can take (`shared/binding.ts`), and "Don't fill this box". The
- * choice is the caller's to store and apply (`Controller.bindInput`, `engine.bind`).
+ * keeps that this box can take (`shared/binding.ts`), the most recently chosen first,
+ * and "Something else…" — none of these: a wrong fill comes out, and what the user
+ * types instead is learned. The choice is the caller's to store and apply
+ * (`Controller.bindInput`, `Controller.somethingElse`).
  *
  * It is the one control the extension puts on someone else's page, so it is built to
  * stay out of that page's way:
@@ -53,13 +55,15 @@ const CONTAINED = [
 export interface BindMenu {
   choices: BindChoice[];
   /** What fills the box now, for the menu's mark. */
-  current?: FieldId | 'ignore';
+  current?: FieldId;
 }
 
 export interface BindChipCallbacks {
   /** The chip was pressed: what may fill this box? Asked on every open — the profile moves. */
   menu(): BindMenu;
   pick(target: LessonTarget): void;
+  /** None of these: the user will answer the box themselves. */
+  somethingElse(): void;
   /** The empty menu's way to the profile. */
   openOptions(): void;
 }
@@ -211,7 +215,11 @@ export class BindChip {
     const sep = document.createElement('div');
     sep.className = 'cf-bmenu-sep';
     sep.setAttribute('role', 'separator');
-    menu.append(sep, this.item(BIND_TEXT.dontFill, undefined, current === 'ignore', () => this.pick({ ignore: true })));
+    menu.append(sep, this.item(BIND_TEXT.somethingElse, undefined, undefined, () => {
+      const cb = this.cb;
+      this.hide();
+      cb?.somethingElse();
+    }));
 
     menu.hidden = false;
     this.open = true;

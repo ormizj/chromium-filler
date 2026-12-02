@@ -203,7 +203,8 @@ export const BIND_TEXT = {
   setField: 'Set field',
   notFilled: 'Not filled here',
   menuTitle: 'Fill this box with',
-  dontFill: 'Don’t fill this box',
+  /** The menu's last line: none of these — clear a wrong fill and learn the answer typed instead. */
+  somethingElse: 'Something else…',
   nothingFits: 'Nothing in your profile fits this box yet.',
   openOptions: 'Add it in Options',
   /** Heard after the chip's own words, never seen: what pressing it does. */

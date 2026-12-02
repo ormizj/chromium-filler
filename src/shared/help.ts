@@ -75,7 +75,8 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
     short: 'A chip beside the box lets you pick which of your details goes in it.',
     body: 'When you click into a box on a form, a small chip appears beside it saying what '
       + 'fills it — “Phone (local) ▾”, or “Set field ▾” for a question it did not know. '
-      + 'Press it to choose one of your details for that box, or “Don’t fill this box”. '
+      + 'Press it to choose one of your details for that box — the ones you chose last are '
+      + 'at the top — or “Something else…” to answer it yourself. '
       + 'It remembers the choice on every site that asks the same question, and fills the '
       + 'box straight away if it is empty — it never writes over something you typed. '
       + 'The chip only appears on pages where it recognised something, so a chat or a '
@@ -460,10 +461,13 @@ export const CONCEPT_HELP: Record<ConceptKey, HelpEntry> = {
     short: 'Click into a box, press the chip beside it, and pick one of your details.',
     body: 'When you click into a box on a form, a chip beside it says what fills it — '
       + '“Phone (local) ▾”, or “Set field ▾” for a question it does not know yet. Press it '
-      + 'for a menu of your details and answers that this box can take, and pick one: the box '
+      + 'for a menu of your details and answers that this box can take, the ones you chose '
+      + 'most recently first, and pick one: the box '
       + 'is filled with it if it is empty, or still holds what the extension put there, and '
-      + 'the question is remembered on every site that asks it. “Don’t fill this box” '
-      + 'stops it filling that box. Your profile is never changed from the menu.',
+      + 'the question is remembered on every site that asks it. “Something else…” is for a '
+      + 'box none of them answers: a wrong value it put there comes out and is not filled '
+      + 'again, and what you type in the box instead is remembered for that question. '
+      + 'Your profile is never changed from the menu.',
     when: 'An upload hidden behind a site\'s own “Upload CV” button cannot be clicked into, '
       + 'so it has no chip. The chip only appears on pages where something was recognised.',
   },

@@ -130,6 +130,14 @@ export function fits(el: HTMLElement, value: string, hint: FillHint = {}): boole
   return true;
 }
 
+/** The focus is in another box on the page — one the user is typing or choosing in. */
+function userIsElsewhere(el: HTMLElement): boolean {
+  const active = el.ownerDocument.activeElement as HTMLElement | null;
+  if (!active || active === el) return false;
+  return active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement
+    || active instanceof HTMLSelectElement || active.isContentEditable;
+}
+
 /** Fill a text input / textarea / select / contenteditable. Returns success. */
 export function fillTextField(el: HTMLElement, value: string, hint: FillHint = {}): boolean {
   if (el instanceof HTMLSelectElement) return fillSelect(el, value, hint);
@@ -137,10 +145,15 @@ export function fillTextField(el: HTMLElement, value: string, hint: FillHint = {
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
     const v = fitting(el, value, hint);
     if (v === undefined) return false;
-    el.focus();
+    // A site's own validation listens for focus and blur, so the box is visited — but
+    // never while the user is in another one: that would take the focus out from under
+    // them (a fill a moment after they moved on, or after "Something else…" handed a
+    // box back), and blur their box mid-answer, committing it half-typed.
+    const visit = !userIsElsewhere(el);
+    if (visit) el.focus();
     setNativeValue(el, v);
     dispatch(el, 'input', 'change');
-    el.blur();
+    if (visit) el.blur();
     return true;
   }
 

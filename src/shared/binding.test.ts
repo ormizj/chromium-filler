@@ -63,6 +63,18 @@ describe('bindChoices', () => {
     expect(ids(bindChoices(PROFILE, 'radio', DOCS, fits))).toEqual(['country', 'c_relocate']);
   });
 
+  it('puts the fields you chose most recently first, the rest in reading order', () => {
+    const recency = new Map<string, number>([['c_notice', 9], ['country', 4]]);
+    expect(ids(bindChoices(PROFILE, 'text', DOCS, undefined, { recency }))).toEqual([
+      'c_notice', 'country', 'email', 'phone', 'phoneLocal', 'firstName', 'additionalInfo', 'c_relocate',
+    ]);
+  });
+
+  it('orders the documents by recent choice too', () => {
+    const recency = new Map<string, number>([['coverLetter', 2]]);
+    expect(ids(bindChoices(PROFILE, 'file', DOCS, undefined, { recency }))).toEqual(['coverLetter', 'resume']);
+  });
+
   it('each choice says what it would put in, on one short line', () => {
     const info = bindChoices(PROFILE, 'textarea', DOCS).find((c) => c.id === 'additionalInfo')!;
     expect(info.preview).not.toContain('\n');

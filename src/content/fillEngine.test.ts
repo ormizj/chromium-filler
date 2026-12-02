@@ -444,7 +444,7 @@ describe('FillEngine — the field menu', () => {
     e.stop();
   });
 
-  it('"Don\'t fill this box" empties our fill and sets the row aside', () => {
+  it('binding a box to "not filled" empties our fill and sets the row aside', () => {
     document.body.innerHTML = '<label for="fn">First name</label><input id="fn">';
     const e = engine();
     e.sweep();
@@ -452,6 +452,67 @@ describe('FillEngine — the field menu', () => {
     expect($('fn').value).toBe('');
     expect(e.rows[0]).toMatchObject({ ignored: true, learned: true, filled: false });
     expect(document.querySelector('[data-cf-tag]')).toBeNull();
+  });
+
+  it('"Something else…" takes our fill out, drops the field, and the next answer is learned from scratch', () => {
+    document.body.innerHTML = '<label for="fn">First name</label><input id="fn">';
+    const onAnswer = vi.fn();
+    const e = engine({ onAnswer });
+    e.start();
+    e.sweep();
+    expect($('fn').value).toBe('Ada');
+    const out = e.reopen($('fn'))!;
+    expect(out).toMatchObject({ rowId: e.rows[0].id, ours: true });
+    expect(out.before.row).toMatchObject({ field: 'firstName', filled: true });
+    expect($('fn').value).toBe('');
+    expect(e.rows[0]).toMatchObject({ field: undefined, filled: false, ignored: false });
+    expect(document.querySelector('[data-cf-tag]')).toBeNull();
+    expect(document.activeElement).toBe($('fn'));
+
+    userAnswers($('fn'), 'Grace');
+    expect(onAnswer.mock.lastCall![0].before).toMatchObject({ field: undefined, filled: false, setAside: false });
+    e.stop();
+  });
+
+  it('"Something else…" never empties the user\'s own answer', () => {
+    document.body.innerHTML = '<label for="fn">First name</label><input id="fn">';
+    const e = engine();
+    e.start();
+    e.sweep();
+    userAnswers($('fn'), 'Grace');
+    expect(e.reopen($('fn'))!.ours).toBe(false);
+    expect($('fn').value).toBe('Grace');
+    e.stop();
+  });
+
+  it('"Something else…" opens a box an earlier page set aside to learning, under that lesson', () => {
+    lessons = [{ id: 'l1', signature: { question: 'middle name', kind: 'text' }, target: { ignore: true }, label: 'Middle name', createdAt: 0, hits: 0 }];
+    document.body.innerHTML = '<label for="fn">First name</label><input id="fn"><label for="m">Middle name</label><input id="m">';
+    const onAnswer = vi.fn();
+    const e = engine({ onAnswer });
+    e.start();
+    e.sweep();
+    e.reopen($('m'));
+    userAnswers($('m'), 'Lovelace');
+    expect(onAnswer.mock.lastCall![0]).toMatchObject({ lessonId: 'l1', before: { setAside: false } });
+    e.stop();
+  });
+
+  it('Undo of "Something else…" puts our fill back, only into an empty box', () => {
+    document.body.innerHTML = '<label for="fn">First name</label><input id="fn">';
+    const e = engine();
+    e.sweep();
+    const { rowId, before } = e.reopen($('fn'))!;
+    e.restoreRow(rowId, before);
+    e.refill(rowId);
+    expect($('fn').value).toBe('Ada');
+    expect(e.rows[0]).toMatchObject({ field: 'firstName', filled: true });
+
+    e.reopen($('fn'));
+    $('fn').value = 'Grace';
+    e.restoreRow(rowId, before);
+    e.refill(rowId);
+    expect($('fn').value).toBe('Grace');
   });
 
   it('a box a lesson set aside can be bound again — it joins the report at the end', () => {

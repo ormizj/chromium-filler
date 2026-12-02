@@ -695,8 +695,8 @@ export class FillEngine {
   }
 
   /**
-   * The user chose, from the field menu, what this input is: one of their details, or
-   * "don't fill this box". The lesson is stored by the caller; this shows it, in place,
+   * The user chose, from the field menu, what this input is: one of their details (or,
+   * from a caller other than the menu, that it is not to be filled). The lesson is stored by the caller; this shows it, in place,
    * and puts the value in — **only** into a box that is empty or still holds exactly
    * what we wrote. The user's own answer is never written over, and an explicit choice
    * of a document attaches it even past the once-per-page rule: it is the user's word.
@@ -745,6 +745,55 @@ export class FillEngine {
     this.paint(entry);
     this.deps.onReport();
     return row.id;
+  }
+
+  /**
+   * "Something else…" from the field chip: this box is not what we took it for, and
+   * the user will answer it. Our own untouched fill comes out (never the user's answer);
+   * the row stops naming a field; and the box is open to learning again — even one an
+   * earlier page set aside — so the answer the user commits next is learned by the one
+   * rule. The deciding lesson stays on the row, so a lesson learned now goes under its
+   * signature and replaces it. The focus goes back into the box, to type in — quietly:
+   * an Enter on the menu would otherwise read as moving in, and bring the chip back.
+   * Returns the row as it was, for an Undo.
+   */
+  reopen(el: HTMLElement): { rowId: string; ours: boolean; before: RowState } | undefined {
+    const entry = this.ensureEntry(el);
+    if (!entry) return undefined;
+    const { row, cand } = entry;
+    const before: RowState = { row: { ...row }, lessonId: entry.lessonId };
+    const ours = row.filled && !this.isTouched(cand);
+    if (ours) this.empty(entry);
+    entry.lessonId ??= this.ignoredBy.get(cand.el);
+    this.ignoredBy.delete(cand.el);
+    entry.wrote = undefined;
+    Object.assign(row, {
+      field: undefined, fieldLabel: undefined, valueToFill: undefined, confidence: 'none',
+      filled: false, kept: false, ignored: false, learned: true, attachedOnce: false, shownOnForm: false,
+    });
+    this.paint(entry);
+    this.deps.onReport();
+    this.writing = true;
+    try {
+      (cand.group?.[0] ?? cand.el).focus({ preventScroll: true });
+    } finally {
+      this.writing = false;
+    }
+    return { rowId: row.id, ours, before };
+  }
+
+  /**
+   * Undo of "Something else…": the fill it took out goes back, if the box is still
+   * empty and the row names a field again (`restoreRow` first).
+   */
+  refill(id: string): void {
+    const entry = this.entry(id);
+    if (!entry) return;
+    const { row, cand } = entry;
+    if (!row.field || row.ignored || hasValue(cand.el, cand.group)) return;
+    if (this.fillWith(entry, row.field)) row.kept = false;
+    this.paint(entry);
+    this.deps.onReport();
   }
 
   /**

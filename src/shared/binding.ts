@@ -12,6 +12,10 @@
  *   a choice         caller's `fits`, by the fill's own matching rule
  *   anything else    every detail with a value
  *
+ * Whatever the control, the fields the user chose most recently come first (`recency`,
+ * from `lessons.fieldRecency`: the picks made here and the answers learned from typing),
+ * then the rest in reading order — the value reached for last is the one reached for next.
+ *
  * The parts of a phone number (`phoneParts.ts`) are offered only where a part could
  * be meant — a phone box, or a list that shows one — or every text box's menu would
  * carry six more lines of the same number.
@@ -47,6 +51,17 @@ export function previewOf(value: string, max = PREVIEW_LENGTH): string {
 export interface BindContext {
   /** The box is a phone number's, or part of one: its parts are worth offering. */
   phoneBox?: boolean;
+  /** When the user last chose each field (`fieldRecency`) — the newest first. */
+  recency?: ReadonlyMap<FieldId, number>;
+}
+
+/** Newest choice first; a field never chosen keeps its place after them. Stable. */
+function byRecency(list: BindChoice[], recency?: ReadonlyMap<FieldId, number>): BindChoice[] {
+  if (!recency?.size) return list;
+  return list
+    .map((c, i) => ({ c, i, at: recency.get(c.id) ?? -Infinity }))
+    .sort((a, b) => (b.at - a.at) || (a.i - b.i))
+    .map(({ c }) => c);
 }
 
 export function bindChoices(
@@ -62,7 +77,7 @@ export function bindChoices(
     if (docs.cover) {
       out.push({ id: 'coverLetter', label: FIELD_LABELS.coverLetter, preview: docs.cover, target: { field: 'coverLetter' } });
     }
-    return out;
+    return byRecency(out, context.recency);
   }
 
   const yesNo = new Set((profile.customFields ?? []).filter((f) => f.kind === 'yesNo').map((f) => f.id));
@@ -76,5 +91,5 @@ export function bindChoices(
     if (isPhonePart(id) && !choice && !context.phoneBox && kind !== 'tel') continue;
     out.push({ id, label, preview: previewOf(value), target: { field: id } });
   }
-  return out;
+  return byRecency(out, context.recency);
 }

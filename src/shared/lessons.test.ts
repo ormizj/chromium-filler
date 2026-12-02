@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Lesson } from './types';
-import { dropField, forget, lessonsFor, recordHits, sameSignature, teach } from './lessons';
+import { dropField, fieldRecency, forget, lessonsFor, recordHits, sameSignature, teach } from './lessons';
 
 const base = (over: Partial<Lesson> = {}): Lesson => ({
   id: 'l1',
@@ -61,5 +61,25 @@ describe('forget / recordHits / lessonsFor / dropField', () => {
   it('drops the lessons of a deleted field', () => {
     const list = [base(), base({ id: 'l3', target: { field: 'c_x' } })];
     expect(dropField(list, 'c_x').map((l) => l.id)).toEqual(['l1']);
+  });
+});
+
+describe('fieldRecency', () => {
+  it('dates each field by the newest lesson to it, and leaves set-aside questions out', () => {
+    const out = fieldRecency([
+      base({ id: 'a', target: { field: 'email' }, createdAt: 3 }),
+      base({ id: 'b', target: { field: 'email' }, createdAt: 7 }),
+      base({ id: 'c', target: { field: 'c_notice' }, createdAt: 5 }),
+      base({ id: 'd', target: { ignore: true }, createdAt: 9 }),
+    ]);
+    expect([...out.entries()]).toEqual([['email', 7], ['c_notice', 5]]);
+  });
+
+  it('counts choices, not fills: a lesson\'s hits never move its field up', () => {
+    const out = fieldRecency([
+      base({ id: 'a', target: { field: 'email' }, createdAt: 3, hits: 100 }),
+      base({ id: 'b', target: { field: 'phone' }, createdAt: 4, hits: 0 }),
+    ]);
+    expect(out.get('phone')! > out.get('email')!).toBe(true);
   });
 });

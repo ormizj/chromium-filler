@@ -47,7 +47,7 @@ store.
   the extension leaves on a queue tab. `&open=1` expands the card (on a phone the
   chip then hides).
 - **`page=bind`** is the field chip beside a box on a fake posting, and its menu:
-  `&state=closed` (a recognised box), `open` (its menu, local → international),
+  `&state=closed` (a recognised box), `open` (its menu, the recent choices first),
   `new` ("Set field", dashed), `ignored` ("Not filled here") and `empty` (nothing
   in the profile fits). Reachable on a real page only by clicking into a box.
 - **`page=options`** takes `&state=profile|answers|questions|also-asked|wont-fill`
@@ -233,6 +233,11 @@ to check, then filled); inputs that arrive later are appended under an
 listed. A row's status may change *in place* — typing and learning change it —
 but no row ever moves under the eye reading the list.
 
+**Never take the focus from the user.** `fillTextField` visits a box (focus, write,
+blur) for the site's own validation — but not while the focus is in another box: a
+re-check after a lesson is learned would otherwise pull the focus out of the box the
+user just moved to, and blur it mid-answer.
+
 **Never write over an answer.** The engine fills only inputs where `hasValue` is
 false (a select whose selected option is a prompt counts as empty), and marks an
 input the user has typed in (a *trusted* `input`/`change` — our own fills dispatch
@@ -265,7 +270,8 @@ it.** In order:
 - **nothing** — the switch off, a **checkbox** (one "Yes" would tick every consent
   box), or a box **set aside** by a lesson from an earlier page (`before.setAside`:
   `ignoredBy`, or an ignored row not learned on this page). Set aside *on* this page
-  by what the user just did, the latest answer counts instead.
+  by what the user just did — or reopened by the field chip's "Something else…" — the
+  latest answer counts instead.
 - **emptied after we filled it** → `ignore` ("Won't fill"). Emptying never empties the
   profile.
 - **an upload** whose file is exactly one stored document → a link to it.
@@ -421,15 +427,32 @@ the ink name chips, which cannot be pressed.
 - **The menu** (`shared/binding.ts` `bindChoices`, pure): only values the user
   keeps that this control can take — the stored documents for an upload, yes/no
   fields for a tick box, values with a matching option (`optionFor`/`radioFor`) for
-  a select or radio group, every detail with a value otherwise — then "Don't fill
-  this box". Nothing fits → a pointer at Options.
+  a select or radio group, every detail with a value otherwise — then
+  "Something else…". Nothing fits → a pointer at Options.
+- **Recent first**: the fields the user chose most recently lead the menu, the rest
+  follow in reading order. "Chose" is read off the lessons (`lessons.fieldRecency`:
+  the newest `createdAt` per target field) — every chip pick and every link or new
+  answer learned from typing is a lesson dated when it was taught — so the order
+  needs no storage of its own and syncs with the lessons. Fills are not choices: hits
+  never move a field. A first answer saved into an empty detail and an update to a
+  learned answer leave no new lesson, and do not move it either.
 - **A pick** (`Controller.bindInput`): a lesson for that input, through
   `signatureFor` (the deciding lesson's signature, else `uniqueSignature`) and the
   learning chain; `engine.bind` shows it in place and writes **only into a box that
   is empty or still holds exactly our untouched fill** — local → international
-  replaces our own value; the user's answer is never written over. "Don't fill this
-  box" empties our untouched fill. An input with no row (ignored, or prefilled and
-  unrecognised) gets one, appended. The profile is never changed from the menu.
+  replaces our own value; the user's answer is never written over. An input with no
+  row (ignored, or prefilled and unrecognised) gets one, appended. The profile is
+  never changed from the menu.
+- **"Something else…"** (`Controller.somethingElse`, `engine.reopen`) — none of these;
+  the box may be a new question, or a wrong fill. Our untouched fill comes out, the row
+  stops naming a field, and the focus goes back into the box (under the engine's
+  `writing` guard, so it does not bring the chip back). A box we had recognised as a
+  detail learns `ignore` at once — narrow when a built-in or a wording made the call,
+  named "Won't fill" with an Undo that also puts our fill back (`refill`). A box nothing
+  knew, or one already set aside, stores nothing. Either way the box is opened to
+  learning (`learned`, `ignoredBy` cleared — even a question an earlier page set aside),
+  and what the user commits next is learned by the one rule under the same signature,
+  replacing the `ignore`. Left blank, "Won't fill" stands.
 - **Out of the page's way**: a shadow host (`BIND_HOST_ID`, in `OWN_SELECTOR`)
   holding `type="button"` buttons and no form control; appended inside the box's
   `dialog`/`[role=dialog]`/`[aria-modal]` when it has one (click-outside handlers,
