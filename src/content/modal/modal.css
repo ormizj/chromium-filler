@@ -158,16 +158,12 @@ button.cf-btn.cf-applied-btn[aria-disabled='true'] {
   word-break: break-word;
 }
 
-/* ---------------- Session strip ---------------- */
+/* ---------------- The queue line ---------------- */
 
 /**
- * Shown only while a queue session is running. It is the modal's reason for
- * being the primary control on mobile: progress and "next" without a trip
- * through the browser menu to the popup.
- *
- * A quiet line above the footer, as in the reference — it reports where you are,
- * it is not something to act on, and as an accent-filled band it was the loudest
- * thing in a card whose actual accent is the Apply button.
+ * Shown only on a queue tab: the queue in one line above the footer — its state
+ * dot and words ("Queue running · 9/60") and its one control. Quiet: it reports
+ * where you are; the footer below is what to do with this posting.
  */
 .cf-session {
   display: flex;
@@ -186,31 +182,19 @@ button.cf-btn.cf-applied-btn[aria-disabled='true'] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--fg);
 }
 
-/* The progress row, as in both references: done in the accent, the posting you are
-   on as a ring, the rest on the quiet track. It never wraps and never shrinks the
-   sentence — `shared/queue.progressDots` caps the count, so the row has a ceiling. */
-.cf-qdots {
-  display: flex;
-  gap: var(--space-1);
+/* Stop queue / Resume queue at the line's end: an outlined secondary button, so it
+   reads as a button — never the primary; the card has none. The line's own padding
+   makes room for its tap height. */
+.cf-session .cf-queue-btn {
   flex: none;
-}
-
-.cf-qd {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--track-off);
-}
-
-.cf-qd.done {
-  background: var(--accent);
-}
-
-.cf-qd.now {
-  background: var(--accent-weak);
-  box-shadow: inset 0 0 0 2px var(--accent);
+  margin-block: calc(var(--space-2) * -1);
+  padding-inline: var(--space-5);
+  /* The line's size, not the footer's: it belongs to the line it ends. Still a
+     full tap tall. */
+  font-size: var(--text-sm);
 }
 
 /* ---------------- Later rows, set-aside rows ---------------- */

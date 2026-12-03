@@ -35,14 +35,21 @@
            looking in entirely the wrong place. -->
       <a id="nudge" class="nudge" href="#" hidden></a>
 
+      <!-- The queue, in one block: its state in words, how far through it is, what
+           is open and waiting, and its two buttons — Skip (this posting) and Stop
+           queue (Resume queue once stopped), in equal halves. Words from labels.ts. -->
       <div id="session" class="session" hidden>
-        <div class="prog">
-          <div class="prog-n"><b id="session-count"></b><small id="session-total"></small></div>
-          <div class="prog-cap" id="session-detail"></div>
-          <div class="bar"><i id="session-bar"></i></div>
+        <div class="session-head">
+          <span id="session-dot" class="cf-queue-dot" aria-hidden="true"></span>
+          <b id="session-state"></b>
+          <span id="session-count" class="session-count"></span>
         </div>
-        <div class="meta" id="session-chips"></div>
-        <button id="session-skip" class="btn">Skip &amp; next</button>
+        <div class="bar"><i id="session-bar"></i></div>
+        <div class="session-detail" id="session-detail"></div>
+        <div class="session-actions">
+          <button id="session-skip" class="btn" type="button">Skip &amp; next</button>
+          <button id="session-stop" class="btn" type="button">Stop queue</button>
+        </div>
       </div>
 
       <!-- Two rows, in fixed proportions, and every control in them is always

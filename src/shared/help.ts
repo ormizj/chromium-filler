@@ -505,8 +505,11 @@ export const CONCEPT_HELP: Record<ConceptKey, HelpEntry> = {
     short: 'A fixed number of job tabs at a time, so a big import never becomes a wall of tabs.',
     body: 'A session keeps a fixed number of job tabs open — not all of them. Each one '
       + 'you finish, by closing or skipping it, opens the next posting that is waiting. '
-      + 'Stop and resume whenever: the queue is the postings still marked new, so nothing '
-      + 'is lost by stopping. Starting one also begins a new batch: postings finished '
+      + 'Stop and resume whenever — from a queue tab\'s chip, the review card, the popup '
+      + 'or here. Stop opens nothing more and leaves the tabs already open alone; while '
+      + 'one of them is still open, Resume carries on the same queue where it was. The '
+      + 'queue is the postings still marked new, so nothing is lost by stopping. Starting '
+      + 'one also begins a new batch: postings finished '
       + 'before it are shown as Stale under Postings, apart from this batch’s Done.',
     when: 'A session left running is remembered across a browser restart, but it does '
       + 'not re-open anything on its own: the button still reads Stop session, so press '
@@ -518,7 +521,8 @@ export const CONCEPT_HELP: Record<ConceptKey, HelpEntry> = {
     body: 'A tab the queue opened carries a small “Queue” chip in its corner, so you can '
       + 'tell a posting from the queue from a page you opened yourself. A tab opened from '
       + 'it — the employer\'s own form behind “Apply on company website” — carries it too. '
-      + 'Tap it to open the review card.',
+      + 'Tap it to open the review card. Its Stop half stops the queue — no new tabs '
+      + 'open, and the ones already open stay — and then reads Resume.',
   },
   done: {
     title: 'New and Done',

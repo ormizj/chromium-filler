@@ -92,6 +92,8 @@ export const FLOW_TEXT: Record<FlowKey, FlowText> = {
 export type ActionKey =
   | 'skip'
   | 'skipNext'
+  | 'stopQueue'
+  | 'resumeQueue'
   | 'rerun'
   | 'fillAgain'
   | 'done'
@@ -103,6 +105,10 @@ export type ActionKey =
 export const ACTION_LABELS: Record<ActionKey, string> = {
   skip: 'Skip',
   skipNext: 'Skip → next',
+  // The queue's own control, on the chip, the card's queue line, the popup and
+  // Options. Named in full: a bare "Stop" beside a posting does not say what stops.
+  stopQueue: 'Stop queue',
+  resumeQueue: 'Resume queue',
   rerun: 'Re-run',
   // The footer's one visible action. "Fill again" rather than "Re-run": it is what
   // the press does to the page, and it never writes over an answer already there.
@@ -135,9 +141,28 @@ export function learnText(note: LearnNote): string {
  * The queue chip's words. Built, not looked up — it carries the position.
  * Short on purpose: it sits in a corner of somebody else's page.
  */
-export function queueChipText(done: number, total: number): string {
-  return total > 0 ? `Queue · ${done}/${total}` : 'Queue';
+export function queueChipText(done: number, total: number, stopped = false): string {
+  const name = stopped ? 'Queue stopped' : 'Queue';
+  return total > 0 ? `${name} · ${done}/${total}` : name;
 }
+
+/**
+ * The queue's state in words — the card's queue line and the popup's queue block:
+ * "Queue running · 9/60", "Queue stopped · 9/60". Paired with `.cf-queue-dot`.
+ */
+export function queueStateText(state: { active?: boolean; stopped?: boolean }, done: number, total: number): string {
+  const name = state.stopped ? 'Queue stopped' : state.active ? 'Queue running' : 'Queue';
+  return total > 0 ? `${name} · ${done}/${total}` : name;
+}
+
+/**
+ * What Stop and Resume say to a screen reader — the one word on the button does not
+ * say what happens to the tabs already open.
+ */
+export const QUEUE_CONTROL_ARIA = {
+  stop: 'Stop the queue — no new tabs open; the ones open stay open',
+  resume: 'Resume the queue where it stopped',
+} as const;
 
 /**
  * What one press of "Add to queue" did — the dialog's title and line, or (with

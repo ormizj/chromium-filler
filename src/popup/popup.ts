@@ -5,7 +5,7 @@
 
 import { MSG, type SessionState, type StatusResponse, type SyncState } from '../shared/messages';
 import { syncBadge } from '../shared/syncBadge';
-import { ACTION_LABELS } from '../shared/labels';
+import { ACTION_LABELS, QUEUE_CONTROL_ARIA } from '../shared/labels';
 import { BUILD_ID, BUILD_LABEL } from '../shared/buildId';
 import { getProfile, getSettings, setFillingOn } from '../shared/storage';
 import { getCv } from '../shared/cvStore';
@@ -18,12 +18,13 @@ const resetBtn = document.getElementById('reset') as HTMLButtonElement;
 const openOptions = document.getElementById('open-options') as HTMLAnchorElement;
 const openQueue = document.getElementById('open-queue') as HTMLAnchorElement;
 const sessionBox = document.getElementById('session')!;
+const sessionDot = document.getElementById('session-dot')!;
+const sessionState = document.getElementById('session-state')!;
 const sessionCount = document.getElementById('session-count')!;
-const sessionTotal = document.getElementById('session-total')!;
 const sessionDetail = document.getElementById('session-detail')!;
 const sessionBar = document.getElementById('session-bar')!;
-const sessionChips = document.getElementById('session-chips')!;
 const sessionSkip = document.getElementById('session-skip') as HTMLButtonElement;
+const sessionStop = document.getElementById('session-stop') as HTMLButtonElement;
 const nudge = document.getElementById('nudge') as HTMLAnchorElement;
 
 // The same control the review modal's footer draws during a session, so it takes
@@ -104,41 +105,28 @@ function render(): void {
 function renderSession(): void {
   const p = session?.progress;
   const active = !!session?.active;
-  sessionBox.hidden = !active;
+  // Stopped with a queue tab still open: the card stays, with Resume.
+  const stopped = !active && !!session?.stopped;
+  sessionBox.hidden = !(active || stopped);
 
-  if (!active || !p) return;
-  // The prominent progress card: a big done/total number, a caption, and the
-  // fill bar — the reference's popup lead. The breakdown moves to the chips
-  // below, where open / waiting read at a glance.
-  sessionCount.textContent = `${p.done}`;
-  sessionTotal.textContent = ` / ${p.total}`;
-  // This queue's tally: `queueProgress` counts what was finished since the
-  // session started, out of that plus what is still waiting — yesterday's
-  // finished queue is not part of today's (`shared/queue.ts`).
-  sessionDetail.textContent = 'postings done in this queue';
+  if (!(active || stopped) || !p) return;
+  // The state in words beside its dot, this queue's count on the same line
+  // (`queueProgress` counts what was finished since the session started, not
+  // yesterday's queue), the bar, and what is left: the tabs on it now and the
+  // postings still to come.
+  sessionDot.classList.toggle('stopped', stopped);
+  sessionState.textContent = stopped ? 'Queue stopped' : 'Queue running';
+  sessionCount.textContent = `${p.done}/${p.total} done`;
   sessionBar.style.width = `${Math.round(p.ratio * 100)}%`;
-  renderSessionChips(p.inFlight, p.queued);
+  sessionDetail.textContent = `${p.inFlight} open · ${p.queued} waiting`;
   // Only offer Skip on a page that is one of the session's postings — the
   // background answers that from the tab, and the content script passes it on.
   sessionSkip.disabled = !status?.inQueue;
-}
-
-/**
- * open / waiting, as the tinted chips the reference popup shows. A posting is
- * new or done, and done is the big number above — so the chips split what is
- * left: the tabs on it now, and the postings still to come.
- */
-function renderSessionChips(open: number, queued: number): void {
-  const chip = (cls: string, text: string): HTMLSpanElement => {
-    const s = document.createElement('span');
-    s.className = cls;
-    s.textContent = text;
-    return s;
-  };
-  sessionChips.replaceChildren(
-    chip('chip ok', `${open} open`),
-    chip('chip', `${queued} waiting`),
-  );
+  // The queue's own control, on any tab: Stop while it runs, Resume once stopped.
+  const kind = stopped ? 'resume' : 'stop';
+  sessionStop.textContent = ACTION_LABELS[stopped ? 'resumeQueue' : 'stopQueue'];
+  sessionStop.setAttribute('aria-label', QUEUE_CONTROL_ARIA[kind]);
+  sessionStop.dataset.k = `queue:${kind}`;
 }
 
 /**
@@ -196,6 +184,17 @@ sessionSkip.addEventListener('click', async () => {
   sessionSkip.disabled = true;
   await sendBg(MSG.SESSION_SKIP, { url: tabUrl });
   window.close();
+});
+
+// Stop or Resume the queue. The popup stays open on the answer — the card then
+// says "Queue stopped" with Resume, which is the way back from a stray press.
+sessionStop.addEventListener('click', async () => {
+  const resume = sessionStop.dataset.k === 'queue:resume';
+  sessionStop.disabled = true;
+  await sendBg(resume ? MSG.SESSION_RESUME : MSG.SESSION_STOP);
+  session = await sendBg<SessionState>(MSG.SESSION_STATE);
+  sessionStop.disabled = false;
+  render();
 });
 
 // The same act as the card's switch: every tab on this browser hears the

@@ -9,7 +9,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   ACTION_LABELS, FLOW_TEXT, JOB_STATUS_LABELS, STATUS_TEXT,
-  addedText, phoneSplitLines, pillText, queueChipText, type ActionKey,
+  addedText, phoneSplitLines, pillText, queueChipText, queueStateText, type ActionKey,
   removedText, cleanupSummary, batchLabel, addedRangeText, CLEANUP_PRESET_LABELS,
 } from './labels';
 import { CLEANUP_PRESETS } from './cleanup';
@@ -81,6 +81,17 @@ describe('queueChipText', () => {
   it('carries the position, and stays short', () => {
     expect(queueChipText(4, 12)).toBe('Queue · 4/12');
     expect(queueChipText(0, 0)).toBe('Queue');
+  });
+
+  it('names the queue\'s state in words, for the card and the popup', () => {
+    expect(queueStateText({ active: true }, 9, 60)).toBe('Queue running · 9/60');
+    expect(queueStateText({ active: false, stopped: true }, 9, 60)).toBe('Queue stopped · 9/60');
+    expect(queueStateText({ active: false }, 0, 0)).toBe('Queue');
+  });
+
+  it('says when the queue is stopped', () => {
+    expect(queueChipText(4, 12, true)).toBe('Queue stopped · 4/12');
+    expect(queueChipText(0, 0, true)).toBe('Queue stopped');
   });
 });
 

@@ -1246,3 +1246,22 @@ select:not([multiple]) {
 .switch-input:focus-visible ~ .switch-track {
   box-shadow: var(--ring);
 }
+
+/* ---------------- The queue's state mark ----------------
+ * The one dot the queue wears on every surface — the page chip, the card's queue
+ * line, the popup's queue block. Running: filled accent. Stopped: a hollow grey
+ * ring. The words beside it ("Queue running" / "Queue stopped") say the same, so
+ * the state is never the colour alone. */
+.cf-queue-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+
+.cf-queue-dot.stopped {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--muted-2);
+}

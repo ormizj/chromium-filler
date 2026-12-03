@@ -9,11 +9,18 @@
  */
 import { vi } from 'vitest';
 
+/**
+ * A storage area that hands out copies, as Chrome's does: values are serialized on
+ * the way in and out. Returning the stored object itself let one caller's `delete`
+ * reach into another's snapshot, and hid a read-modify-write race in the queue
+ * session that only showed up in a real browser.
+ */
 function makeStorageArea() {
   const store = new Map<string, unknown>();
+  const copy = <T>(v: T): T => (v === undefined ? v : structuredClone(v));
   return {
     get: vi.fn(async (keys?: string | string[] | Record<string, unknown> | null) => {
-      if (keys == null) return Object.fromEntries(store);
+      if (keys == null) return copy(Object.fromEntries(store));
       const out: Record<string, unknown> = {};
       if (typeof keys === 'string') {
         if (store.has(keys)) out[keys] = store.get(keys);
@@ -24,10 +31,10 @@ function makeStorageArea() {
           out[k] = store.has(k) ? store.get(k) : def;
         }
       }
-      return out;
+      return copy(out);
     }),
     set: vi.fn(async (items: Record<string, unknown>) => {
-      for (const [k, v] of Object.entries(items)) store.set(k, v);
+      for (const [k, v] of Object.entries(items)) store.set(k, copy(v));
     }),
     remove: vi.fn(async (keys: string | string[]) => {
       const arr = Array.isArray(keys) ? keys : [keys];

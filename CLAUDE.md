@@ -41,11 +41,14 @@ store.
   ("On · learning"), the learning notes with Undo — `remembered`, `updated`,
   `wont-fill` (`&open=1` for the open card's note) — `just-learned` (a field-chip
   choice, no Undo) and `paused`. `&queue=1` (or `&session=1`)
-  makes it a queue tab. Most of these are reachable on a real page only by typing
-  into it, which a screenshot cannot do.
+  makes it a queue tab, `&stopped=1` that queue stopped (the strip's Resume). Most
+  of these are reachable on a real page only by typing into it, which a screenshot
+  cannot do.
 - **`page=chip`** is the queue chip beside the card's folded pill — the two marks
   the extension leaves on a queue tab. `&open=1` expands the card (on a phone the
-  chip then hides).
+  chip then hides); `&stopped=1` is the queue stopped ("Queue stopped", Resume).
+- **`page=popup&queue=running|stopped`** — the popup's session card with Skip ·
+  Stop, or stopped with Resume (the mock's `seedQueue`).
 - **`page=bind`** is the field chip beside a box on a fake posting, and its menu:
   `&state=closed` (a recognised box), `open` (its menu, the recent choices first),
   `new` ("Set field", dashed), `ignored` ("Not filled here") and `empty` (nothing
@@ -472,7 +475,8 @@ the ink name chips, which cannot be pressed.
 (the posting, re-read from the page), the fullscreen toggle and the ⋯ menu are gone
 (October 2026). Header: site name · `Done` chip · the report's worst-status dot ·
 the on/off switch · ×. Footer: `Fill again` (sweep again, in every frame, never
-over an answer) and on a queue tab `Skip → next`. **There is no coral primary** — the one thing left
+over an answer) and on a queue tab `Skip → next`; above it, on a queue tab, the
+queue line with its Stop queue / Resume queue. **There is no coral primary** — the one thing left
 to do is the user's own submit on the site. **Reset is deliberately not on the
 card**: it blanks every field just filled and throws the report away; it lives on
 the popup as a quiet "Reset this page" link.
@@ -506,17 +510,39 @@ same way in `liveTabs()`. A child tab finishes nothing.
 
 `content/queueChip.ts` draws "Queue · n/total" bottom-left (the pill rail is
 bottom-right; on a phone it rises one row above the centred pill and hides while
-the bottom sheet is open). Pressing it opens the card. A queue tab asks
-`QUEUE_TAB` again whenever `jobUrls` changes, so the chip and the card's strip
-count a posting finished in another tab without a reload.
+the bottom sheet is open). It is a **pair**, like the pill and its Undo: the left
+half opens the card, the right half is **Stop** while the queue runs and
+**Resume** while it is stopped (nothing once the queue is over). A queue tab asks
+`QUEUE_TAB` again whenever `jobUrls` or the session record (`QUEUE_SESSION_KEY`)
+changes, so the chip and the card's strip count a posting finished in another tab,
+and follow a Stop pressed anywhere, without a reload.
+
+**The queue looks the same on every surface** — one block, its state in words
+beside one dot (`.cf-queue-dot` in primitives.css: filled while running, a hollow
+grey ring once stopped), its count, and **one** control named in full — "Stop
+queue" / "Resume queue", never a bare "Stop": the chip's right half; the card's
+**queue line** above the footer ("Queue running · 9/60" + an outlined secondary
+button at the line's text size; not in the footer — the line is the queue, the
+footer is this posting; no progress dots, they went in December 2026 as noise);
+the popup's **queue block** (state + count on one line, bar, "2 open · 46 waiting",
+then Skip and Stop queue in halves — the big number and the open/waiting chips are
+gone); and Options. One press, no confirm: Stop sets `active: false, stopped: true` and opens
+nothing more; the open tabs stay. While a queue tab is still open the queue reads
+**stopped** (`isStopped` — never for a queue that drained by itself) and every
+surface offers **Resume** (`resumeSession`, `MSG.SESSION_RESUME`), which carries on
+*the same* queue — `startedAt`, `opened` and `restoreFillingOff` kept, no new batch
+line — so Resume is Stop's undo. Once the last queue tab closes the queue is over;
+starting again is a fresh queue. Words: `ACTION_LABELS.stopQueue`/`resumeQueue`,
+`QUEUE_CONTROL_ARIA`, `queueStateText` (card and popup), `queueChipText(…, stopped)`.
 
 ### Surfaces
 - **Popup** — the on/off switch in the header (the same act as the card's; off
   reads "Paused on this browser"), Fill (100%, or "Show report" when the card is
   folded — it fills one page even while paused), then Queue · Options in equal
   halves, never hidden; "Reset this page" under the
-  detail line once something was filled; the session card with Skip enabled only
-  on a queue tab. Queue deep-links to the URL importer. The footer carries the
+  detail line once something was filled; the queue block (while the queue runs, or
+  is stopped with a tab open) with Skip — enabled only on a queue tab — and Stop
+  queue / Resume queue in equal halves; the popup stays open on a Stop. Queue deep-links to the URL importer. The footer carries the
   sync line (below) once an account is connected.
 - **Options** — six tabs: Queue · Profile · Questions · Settings · Sync · Help,
   following the `tab-`/`panel-` id convention (deep-linking comes free:
@@ -699,9 +725,9 @@ review card becomes a full-width bottom sheet under 640px.
 (`--radius-btn/-card/-xl` = 13/14/20), buttons and chips at weight 500, a
 two-layer `--shadow-2`, a third text level `--muted-2`, and a dark palette whose
 insets are *darker* than the paper (not lighter). The options Settings tab uses
-folder tabs, `.switch` toggles and a **two-column** grid of setting rows; the popup
-leads with a progress card + status chips, and the card's session strip carries
-progress dots.
+folder tabs, `.switch` toggles and a **two-column** grid of setting rows; the popup's
+queue block and the card's queue line carry the queue's state in words beside
+`.cf-queue-dot` (see The queue knows its tabs).
 
 `design/reference/states-gallery.html` is the source of truth for the **flows** the
 mockup never drew — the modal's redirect/applied/blocked states, the pill, the
@@ -862,8 +888,7 @@ without which "flush" is reachable only by luck.
 
 ### Queue sessions
 `src/shared/queue.ts` (pure) — `nextBatch` picks the waiting URLs that fit the
-free slots, `queueProgress` summarizes for the headers, and `progressDots` turns
-that summary into the card strip's row of dots. The queue is **derived** from the
+free slots, and `queueProgress` summarizes for the headers. The queue is **derived** from the
 job-URL database (status `new`), never copied.
 
 `src/background/session.ts` drives it: at most `settings.sessionBatchSize` job
@@ -895,7 +920,11 @@ session record keeps **`opened`, every URL this session has opened**, and
 reopen at the next top-up. A fresh
 `startSession` resets it (a resize keeps it). The session's own job-list writes
 (`finishPostings`, Skip) are serialized through `writeJobs`, because two tabs
-closing together each read-modify-write the whole list. Never restore
+closing together each read-modify-write the whole list. Likewise `topUp` adds each
+tab it opens to the map **as it is now**, never to a copy taken before the stagger:
+a tab closed meanwhile was written back, a dead slot a stopped queue never topped up
+again to notice. (The `test/setup.ts` storage mock clones on get and set, as Chrome
+does — handing out the stored object had hidden that race.) Never restore
 the old behaviour of opening every URL in one loop — 60 links meant 60 tabs.
 
 ### Job-URL database

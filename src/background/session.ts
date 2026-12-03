@@ -19,7 +19,7 @@
  * nothing across restarts.
  */
 
-import type { QueueTabState, SessionState } from '../shared/messages';
+import { QUEUE_SESSION_KEY, type QueueTabState, type SessionState } from '../shared/messages';
 import type { JobUrlEntry, Settings } from '../shared/types';
 import { getJobUrls, getSettings, mutateJobUrls, setFillingOn, setQueueBatchStart } from '../shared/storage';
 import { finishOnClose, recordStatus, statusForUrl } from '../shared/jobUrls';
@@ -37,7 +37,7 @@ const STAGGER_MS = 250;
  */
 export const SKIP_CLOSE_DELAY_MS = 1500;
 
-const SESSION_KEY = 'queueSession';
+const SESSION_KEY = QUEUE_SESSION_KEY;
 const TABS_KEY = 'queueTabs';
 /**
  * Tabs opened *from* a queue tab — the employer's form behind "Apply on company
@@ -65,6 +65,12 @@ interface SessionRecord {
    * `chrome.storage.local`, so a worker restart mid-queue does not forget it.
    */
   restoreFillingOff?: boolean;
+  /**
+   * The user pressed Stop — on the page, the card, the popup or Options — and the
+   * queue has not been started or resumed since. Never set by a queue that drained
+   * by itself, so only a stopped queue offers Resume.
+   */
+  stopped?: boolean;
 }
 
 const NO_SESSION: SessionRecord = { active: false, batchSize: DEFAULT_SETTINGS.sessionBatchSize, startedAt: 0 };
@@ -227,7 +233,6 @@ async function topUp(): Promise<void> {
     return;
   }
 
-  const next = { ...tabs };
   // A posting that failed to open has no tab in the map, so it stays waiting and
   // the next top-up tries it again. Nothing is written to the database here: a
   // posting with a tab on it is still `new` until the user finishes it.
@@ -236,20 +241,30 @@ async function topUp(): Promise<void> {
   for (const url of urls) {
     const tab = await openJobTab(url, keepInBrowser);
     if (tab?.id != null) {
-      next[String(tab.id)] = url;
       opened.push(url);
       // Recorded per tab, the moment it exists — not once the whole batch has
       // opened. The page asks "did the queue open me?" as soon as it loads, and a
       // map written after the stagger would answer no to every tab but the last.
-      await setTabs(next);
+      // Added to the map as it is *now*, never to a copy taken before the
+      // stagger: a tab closed meanwhile (`onTabClosed`) would be written back, a
+      // dead slot that a stopped queue never tops up again to notice.
+      await setTabs({ ...(await getTabs()), [String(tab.id)]: url });
     }
     await delay(STAGGER_MS);
   }
-  await setTabs(next);
   // Re-read: a Stop pressed during the stagger must not be written back over.
   const latest = await getRecord();
   await setRecord({ ...latest, opened: [...(latest.opened ?? []), ...opened] });
-  console.info(LOG, `opened ${opened.length}, ${Object.keys(next).length} in flight`);
+  console.info(LOG, `opened ${opened.length}, ${Object.keys(await getTabs()).length} in flight`);
+}
+
+/**
+ * Stopped, and not over yet: a queue tab is still open, so Resume can carry on the
+ * same queue. Once the last one closes the queue is over, and starting again is a
+ * fresh queue from Options.
+ */
+function isStopped(record: SessionRecord, tabs: Record<string, string>): boolean {
+  return !record.active && !!record.stopped && Object.keys(tabs).length > 0;
 }
 
 /** Begin (or resize) a session and fill the first window. */
@@ -260,7 +275,7 @@ export async function startSession(batchSize?: number): Promise<SessionState> {
   if (record.active) {
     // A resize keeps the running session's history — and its note about the
     // switch: it is on now because this session turned it on.
-    await setRecord({ ...record, batchSize: size });
+    await setRecord({ ...record, batchSize: size, stopped: false });
   } else {
     // A fresh start forgets the last session. A stopped one still winding down its
     // tabs owes the switch a restore, and this session inherits that debt.
@@ -276,6 +291,7 @@ export async function startSession(batchSize?: number): Promise<SessionState> {
       startedAt,
       opened: [],
       restoreFillingOff: turnOn || !!record.restoreFillingOff,
+      stopped: false,
     });
   }
   await serialize(topUp);
@@ -288,10 +304,26 @@ export async function startSession(batchSize?: number): Promise<SessionState> {
  */
 export async function stopSession(): Promise<SessionState> {
   const record = await getRecord();
-  await setRecord({ ...record, active: false });
+  if (!record.active) return sessionState();
+  await setRecord({ ...record, active: false, stopped: true });
   // Nothing left open (or nothing but tabs closed while the worker slept): the
   // queue is over now, and the switch can go back.
   await serialize(restoreFillingIfOver);
+  return sessionState();
+}
+
+/**
+ * Carry on a stopped queue — the undo of Stop. The same queue: its start, the
+ * postings it has opened and its note about the switch are kept, and no new batch
+ * line is drawn, so the count goes on where it was. With nothing to resume (the
+ * queue is over, or was never stopped) it is a plain start.
+ */
+export async function resumeSession(): Promise<SessionState> {
+  const record = await getRecord();
+  if (record.active) return sessionState();
+  if (!isStopped(record, await liveTabs())) return startSession();
+  await setRecord({ ...record, active: true, stopped: false });
+  await serialize(topUp);
   return sessionState();
 }
 
@@ -386,6 +418,8 @@ export async function queueTab(tabId: number | undefined): Promise<QueueTabState
     inQueue: true,
     child: root !== key,
     url,
+    active: record.active,
+    stopped: isStopped(record, tabs),
     progress: queueProgress(list, Object.values(tabs), progressSince(record, tabs)),
   };
 }
@@ -400,6 +434,7 @@ export async function sessionState(): Promise<SessionState> {
   const [record, tabs, list, settings] = await Promise.all([getRecord(), getTabs(), getJobUrls(), getSettings()]);
   return {
     active: record.active,
+    stopped: isStopped(record, tabs),
     batchSize: record.active ? record.batchSize : settings.sessionBatchSize,
     progress: queueProgress(list, Object.values(tabs), progressSince(record, tabs)),
   };

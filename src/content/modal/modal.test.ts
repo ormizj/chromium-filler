@@ -325,7 +325,44 @@ describe('FillerModal — the queue', () => {
     modal?.destroy();
     document.getElementById('chromium-filler-modal-host')?.remove();
     const shadow = render(data([match()], { queue: QUEUE }));
-    expect(shadow.querySelector('.cf-session')!.textContent).toContain('3/12 done');
+    expect(shadow.querySelector('.cf-session .cf-progress')!.textContent).toBe('Queue running · 3/12');
+  });
+
+  it('offers Stop in the strip while the queue runs, and calls it', () => {
+    const onStopQueue = vi.fn();
+    const shadow = render(data([match()], { queue: QUEUE }), callbacks({ onStopQueue }));
+    const stop = shadow.querySelector<HTMLButtonElement>('.cf-session [data-k="queue:stop"]')!;
+    expect(stop.textContent).toBe(ACTION_LABELS.stopQueue);
+    expect(stop.type).toBe('button');
+    expect(stop.classList.contains('primary')).toBe(false);
+    stop.click();
+    expect(onStopQueue).toHaveBeenCalled();
+    expect(shadow.querySelector('[data-k="queue:resume"]')).toBeNull();
+  });
+
+  it('says a stopped queue is stopped, and offers Resume', () => {
+    const onResumeQueue = vi.fn();
+    const shadow = render(
+      data([match()], { queue: { ...QUEUE, active: false, stopped: true } }),
+      callbacks({ onResumeQueue }),
+    );
+    expect(shadow.querySelector('.cf-session .cf-progress')!.textContent).toBe('Queue stopped · 3/12');
+    expect(shadow.querySelector('.cf-session .cf-queue-dot')!.classList.contains('stopped')).toBe(true);
+    expect(shadow.querySelector('[data-k="queue:stop"]')).toBeNull();
+    const resume = shadow.querySelector<HTMLButtonElement>('.cf-session [data-k="queue:resume"]')!;
+    expect(resume.textContent).toBe(ACTION_LABELS.resumeQueue);
+    resume.click();
+    expect(onResumeQueue).toHaveBeenCalled();
+  });
+
+  it('offers neither once the queue is over', () => {
+    const shadow = render(data([match()], { queue: { ...QUEUE, active: false, stopped: false } }));
+    expect(shadow.querySelector('[data-k^="queue:"]')).toBeNull();
+  });
+
+  it('the card still has no primary with the queue controls in it', () => {
+    const shadow = render(data([match()], { queue: QUEUE }));
+    expect(shadow.querySelector('button.primary, .btn-primary')).toBeNull();
   });
 });
 

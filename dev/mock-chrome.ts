@@ -241,7 +241,7 @@ function fakeStatus(): StatusResponse {
     reportedCount: hasRun ? REPORTED : 0,
     fresh: hasRun ? REPORTED - FILLED : 0,
     hasRun,
-    inQueue: sessionActive,
+    inQueue: sessionActive || isStopped(),
   };
 }
 
@@ -254,6 +254,8 @@ function contentReply(msg: { type?: string }): StatusResponse {
 /* --- Fake queue session: enough to drive the options queue UI. --- */
 
 let sessionActive = false;
+/** Stopped by the user — the background's `stopped`; shown while a tab is "open". */
+let sessionStopped = false;
 let sessionStartedAt = 0;
 let sessionBatch = DEFAULT_SETTINGS.sessionBatchSize;
 /** URLs the simulated session has "open"; no real tabs exist in the harness. */
@@ -268,15 +270,34 @@ function writeJobUrls(list: JobUrlEntry[]): void {
   changeListeners.forEach((fn) => fn({}, 'local'));
 }
 
+function isStopped(): boolean {
+  return !sessionActive && sessionStopped && openUrls.length > 0;
+}
+
 function sessionSnapshot(): SessionState {
   return {
     active: sessionActive,
+    stopped: isStopped(),
     batchSize: sessionBatch,
     // Scoped as the background scopes it: this session's finished postings, or —
     // with none running — the next queue, what is waiting.
-    progress: queueProgress(readJobUrls(), openUrls, sessionActive ? sessionStartedAt : Infinity),
+    progress: queueProgress(readJobUrls(), openUrls, sessionActive || isStopped() ? sessionStartedAt : Infinity),
   };
 }
+
+/**
+ * `&queue=running|stopped` (on `page=popup` or `page=options`) — a queue already
+ * running, or stopped with its tabs still open: the popup's session card with Stop,
+ * or with Resume. Without it no queue runs until Start is pressed.
+ */
+function seedQueue(mode: string | null): void {
+  if (mode !== 'running' && mode !== 'stopped') return;
+  sessionActive = true;
+  sessionStartedAt = Date.now();
+  topUp();
+  if (mode === 'stopped') { sessionActive = false; sessionStopped = true; }
+}
+seedQueue(new URLSearchParams(location.search).get('queue'));
 
 /** Mirror the background's top-up: open enough postings to fill the window. */
 function topUp(): void {
@@ -343,11 +364,19 @@ function backgroundReply(
     case MSG.SESSION_START:
       if (!sessionActive) sessionStartedAt = Date.now();
       sessionActive = true;
+      sessionStopped = false;
       if (msg.batchSize) sessionBatch = msg.batchSize;
       topUp();
       return sessionSnapshot();
     case MSG.SESSION_STOP:
+      if (sessionActive) sessionStopped = true;
       sessionActive = false;
+      return sessionSnapshot();
+    case MSG.SESSION_RESUME:
+      if (!isStopped()) sessionStartedAt = Date.now();
+      sessionActive = true;
+      sessionStopped = false;
+      topUp();
       return sessionSnapshot();
     case MSG.SESSION_SKIP:
       if (msg.url) {
@@ -359,7 +388,10 @@ function backgroundReply(
     case MSG.SESSION_STATE:
       return sessionSnapshot();
     case MSG.QUEUE_TAB:
-      return { inQueue: sessionActive, progress: sessionSnapshot().progress };
+      return {
+        inQueue: sessionActive || isStopped(), active: sessionActive, stopped: isStopped(),
+        progress: sessionSnapshot().progress,
+      };
     default:
       return { ok: true };
   }

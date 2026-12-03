@@ -10,7 +10,7 @@ import { MSG, type Message } from '../shared/messages';
 import { DEFAULT_STATE } from '../shared/defaults';
 import { dropRetiredKeys } from '../shared/storage';
 import {
-  adoptChildTab, onTabClosed, openUrls, queueTab, sessionState, skipUrl, startSession, stopSession,
+  adoptChildTab, onTabClosed, openUrls, queueTab, resumeSession, sessionState, skipUrl, startSession, stopSession,
 } from './session';
 import {
   connectAccount, disconnectAccount, setSyncClient, syncIfReady, syncNow, syncOnStartup, syncState,
@@ -81,6 +81,10 @@ chrome.runtime.onMessage.addListener((msg: Message, sender, sendResponse) => {
   }
   if (msg.type === MSG.SESSION_STOP) {
     stopSession().then(sendResponse).catch((e) => sendResponse({ error: String(e) }));
+    return true;
+  }
+  if (msg.type === MSG.SESSION_RESUME) {
+    resumeSession().then(sendResponse).catch((e) => sendResponse({ error: String(e) }));
     return true;
   }
   if (msg.type === MSG.SESSION_STATE) {

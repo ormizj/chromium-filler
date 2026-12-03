@@ -345,6 +345,8 @@ function modalCallbacks(self: () => FillerModal | undefined): ModalCallbacks {
     onToggle: (on) => console.log('[harness] switch', on),
     onClose: () => self()?.minimize(),
     onUndo: () => console.log('[harness] undo'),
+    onStopQueue: () => console.log('[harness] stop queue'),
+    onResumeQueue: () => console.log('[harness] resume queue'),
     onFold: (c) => console.log('[harness] modal folded', c),
     onLayoutChange: (l) => console.log('[harness] layout', l),
   };
@@ -364,19 +366,31 @@ function bootModal(): void {
     ...BASE_MODAL,
     ...(MODAL_STATES[state] ?? {}),
     // `?session=1` (or `&queue=1`) is a queue tab: the strip and Skip → next.
-    queue: params.get('session') === '1' || params.get('queue') === '1' ? SESSION : undefined,
+    // `&stopped=1` is that queue stopped: the strip says so and offers Resume.
+    queue: params.get('session') === '1' || params.get('queue') === '1' ? harnessSession() : undefined,
   });
+}
+
+/** The harness's queue, running — or, with `&stopped=1`, stopped with this tab open. */
+function harnessSession(): SessionState {
+  return params.get('stopped') === '1' ? { ...SESSION, active: false, stopped: true } : SESSION;
 }
 
 /**
  * The queue chip in its corner, and the card's pill in the other — the two things
  * the extension leaves on a page. `&open=1` expands the card, which on a phone
- * hides the chip (the sheet covers the bottom of the screen).
+ * hides the chip (the sheet covers the bottom of the screen). `&stopped=1` is the
+ * queue stopped: the chip reads "Queue stopped" and its right half Resume.
  */
 function bootChip(): void {
   fakePosting();
-  const chip = new QueueChip(() => console.log('[harness] chip pressed'));
-  chip.render(SESSION.progress);
+  const session = harnessSession();
+  const chip = new QueueChip({
+    onOpen: () => console.log('[harness] chip pressed'),
+    onStop: () => console.log('[harness] stop queue'),
+    onResume: () => console.log('[harness] resume queue'),
+  });
+  chip.render({ inQueue: true, active: session.active, stopped: session.stopped, progress: session.progress });
   let modal: FillerModal;
   modal = new FillerModal({
     ...modalCallbacks(() => modal),
@@ -384,7 +398,7 @@ function bootChip(): void {
   });
   const open = params.get('open') === '1';
   if (!open) modal.minimize();
-  modal.render({ ...BASE_MODAL, queue: SESSION });
+  modal.render({ ...BASE_MODAL, queue: session });
   chip.setCardOpen(open);
 }
 

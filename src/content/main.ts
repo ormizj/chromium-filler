@@ -34,7 +34,7 @@ import { answerName, decideLearning, learningPolicy, normalizeAnswer, type Decis
 import { bindChoices } from '../shared/binding';
 import { BIND_TEXT } from '../shared/labels';
 import { hostOf } from '../shared/url';
-import { MSG, type Message, type QueueTabState, type StatusResponse } from '../shared/messages';
+import { MSG, QUEUE_SESSION_KEY, type Message, type QueueTabState, type StatusResponse } from '../shared/messages';
 import { FillEngine, type FocusInfo, type RowState, type UserAnswer } from './fillEngine';
 import type { Candidate } from './fieldDetect';
 import { fieldsAnswering } from './answer';
@@ -213,6 +213,12 @@ class Controller {
    * that already has an answer.
    */
   private async onStorageChanged(keys: string[]): Promise<void> {
+    // The queue was stopped or resumed — from this tab, another, the popup or
+    // Options: the chip and the card's strip follow. Nothing else to re-read.
+    if (keys.includes(QUEUE_SESSION_KEY) && this.queue.inQueue && IS_TOP) {
+      await this.refreshQueue();
+      if (keys.length === 1) return;
+    }
     const relevant = keys.some((k) => ['profile', 'lessons', 'settings', 'jobUrls', ...DOC_KEYS].includes(k));
     if (!relevant) return;
     // A lesson hit is a write this page made; reading it back is not news.
@@ -759,6 +765,8 @@ class Controller {
         onToggle: (on) => this.toggle(on),
         onClose: () => this.modal?.minimize(),
         onUndo: () => this.undo(),
+        onStopQueue: () => this.stopQueue(),
+        onResumeQueue: () => this.resumeQueue(),
         onFold: () => this.chip?.setCardOpen(!this.modal?.isMinimized),
         onLayoutChange: (layout) => { this.draggedLayout = layout; },
       });
@@ -775,7 +783,7 @@ class Controller {
       on: this.settings.fillAutomatically,
       flash: this.flash,
       queue: this.queue.inQueue && this.queue.progress
-        ? { active: true, batchSize: 0, progress: this.queue.progress }
+        ? { active: !!this.queue.active, stopped: !!this.queue.stopped, batchSize: 0, progress: this.queue.progress }
         : undefined,
       layout: this.draggedLayout ?? this.settings.modalLayout,
     });
@@ -807,17 +815,22 @@ class Controller {
     const state = await this.ask<QueueTabState>({ type: MSG.QUEUE_TAB });
     if (!state?.inQueue) return;
     this.queue = state;
-    this.chip?.render(state.progress);
+    this.chip?.render(state);
+    this.render();
   }
 
   private showChip(): void {
     if (!IS_TOP) return;
-    this.chip = new QueueChip(() => {
-      this.wanted = true;
-      this.render();
-      this.modal?.restore();
+    this.chip = new QueueChip({
+      onOpen: () => {
+        this.wanted = true;
+        this.render();
+        this.modal?.restore();
+      },
+      onStop: () => this.stopQueue(),
+      onResume: () => this.resumeQueue(),
     });
-    this.chip.render(this.queue.progress);
+    this.chip.render(this.queue);
   }
 
   /* ---------------- The card's actions ---------------- */
@@ -845,6 +858,18 @@ class Controller {
     if (this.alreadyDone) return;
     chrome.runtime.sendMessage({ type: MSG.SESSION_SKIP, url: this.queue.url ?? location.href })
       .catch((e) => console.warn(LOG, 'skip failed', e));
+  }
+
+  /**
+   * Stop the queue, or carry it on — from the chip or the card's strip. The
+   * session's write to storage is what redraws both, in every queue tab.
+   */
+  private stopQueue(): void {
+    chrome.runtime.sendMessage({ type: MSG.SESSION_STOP }).catch((e) => console.warn(LOG, 'stop failed', e));
+  }
+
+  private resumeQueue(): void {
+    chrome.runtime.sendMessage({ type: MSG.SESSION_RESUME }).catch((e) => console.warn(LOG, 'resume failed', e));
   }
 
   /* ---------------- Lesson hits ---------------- */

@@ -5,6 +5,7 @@
  * popup.ts fresh, and assert what the user actually sees for each state.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { ACTION_LABELS } from '../shared/labels';
 import type { SessionState, StatusResponse, SyncState } from '../shared/messages';
 import { MSG } from '../shared/messages';
 import { saveProfile } from '../shared/storage';
@@ -204,14 +205,13 @@ describe('queue session', () => {
     mockSession(session());
     await mountPopup(matched());
     expect(document.getElementById('session')!.hidden).toBe(false);
-    // Big done/total number in the progress card, per-status breakdown in chips.
-    expect(document.getElementById('session-count')!.textContent).toBe('7');
-    expect(document.getElementById('session-total')!.textContent).toBe(' / 60');
-    const chips = document.getElementById('session-chips')!.textContent;
+    // One block: the state in words, this queue's count, and what is left.
+    expect(document.getElementById('session-state')!.textContent).toBe('Queue running');
+    expect(document.getElementById('session-count')!.textContent).toBe('7/60 done');
+    const detail = document.getElementById('session-detail')!.textContent;
     // Not "filled": in this extension "filled" is a field that took a value.
-    expect(chips).toContain('5 open');
-    expect(chips).not.toContain('filled');
-    expect(chips).toContain('48 waiting');
+    expect(detail).toBe('5 open · 48 waiting');
+    expect(document.getElementById('session-dot')!.classList.contains('stopped')).toBe(false);
   });
 
   it('offers Skip only on a tab the queue opened', async () => {
@@ -231,6 +231,42 @@ describe('queue session', () => {
     expect(sent).toContainEqual(
       expect.objectContaining({ type: MSG.SESSION_SKIP, url: 'https://boards.example/job/7' }),
     );
+  });
+
+  it('offers Stop beside Skip while the queue runs — on any tab', async () => {
+    mockSession(session());
+    await mountPopup(matched());
+    const stop = document.getElementById('session-stop') as HTMLButtonElement;
+    expect(stop.textContent).toBe(ACTION_LABELS.stopQueue);
+    expect(stop.disabled).toBe(false);
+    expect(stop.parentElement).toBe(document.getElementById('session-skip')!.parentElement);
+  });
+
+  it('Stop stops the queue and leaves the popup open, saying it is stopped', async () => {
+    mockSession(session());
+    await mountPopup(matched({ inQueue: true }));
+    // The background now answers with the queue stopped, its tabs still open.
+    const sent = mockSession({ ...session(), active: false, stopped: true });
+    (document.getElementById('session-stop') as HTMLButtonElement).click();
+    await flush();
+    await flush();
+    expect(sent).toContainEqual(expect.objectContaining({ type: MSG.SESSION_STOP }));
+    expect(window.close).not.toHaveBeenCalled();
+    expect(document.getElementById('session')!.hidden).toBe(false);
+    expect(document.getElementById('session-state')!.textContent).toBe('Queue stopped');
+    expect(document.getElementById('session-dot')!.classList.contains('stopped')).toBe(true);
+    expect(document.getElementById('session-stop')!.textContent).toBe(ACTION_LABELS.resumeQueue);
+  });
+
+  it('a stopped queue shows its card with Resume, and Resume carries it on', async () => {
+    const sent = mockSession({ ...session(), active: false, stopped: true });
+    await mountPopup(matched({ inQueue: true }));
+    expect(document.getElementById('session')!.hidden).toBe(false);
+    const resume = document.getElementById('session-stop') as HTMLButtonElement;
+    expect(resume.textContent).toBe(ACTION_LABELS.resumeQueue);
+    resume.click();
+    await flush();
+    expect(sent).toContainEqual(expect.objectContaining({ type: MSG.SESSION_RESUME }));
   });
 
   // The queue *is* the links. Sending a bare OPEN_OPTIONS made this button

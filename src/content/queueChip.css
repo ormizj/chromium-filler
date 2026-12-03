@@ -2,51 +2,79 @@
  * The queue chip. Bottom-left on a wide screen, the corner the card's pill never
  * uses (the pill rail is bottom-right). On a phone the pill is centred along the
  * bottom edge, so the chip rises one row above it rather than sharing the line.
+ *
+ * A pair, like the pill and its Undo: one paper pill holding two buttons — the
+ * queue's name and count (opens the card) and, after a hairline, Stop or Resume.
+ * The outline and the shadow are the pair's, so the two read as one mark.
  */
-.cf-qchip {
+.cf-qchip-pair {
   position: fixed;
   left: var(--space-6);
   bottom: var(--space-6);
   display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: var(--tap);
-  padding: 0 var(--space-4);
+  align-items: stretch;
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
   background: var(--bg);
-  color: var(--fg);
   box-shadow: var(--shadow-2);
-  font: 500 var(--text-sm) / 1 var(--font);
-  cursor: pointer;
+  overflow: hidden;
   z-index: 2147483644;
 }
 
-.cf-qchip:hover {
+.cf-qchip,
+.cf-qchip-ctl {
+  display: flex;
+  align-items: center;
+  min-height: var(--tap);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fg);
+  font: 500 var(--text-sm) / 1 var(--font);
+  cursor: pointer;
+}
+
+.cf-qchip {
+  gap: var(--space-2);
+  padding: 0 var(--space-4);
+}
+
+/* Stop / Resume: the quieter half. Muted words, the hairline between the halves —
+   it is a way out of the queue, not what the page is asking the user to do. */
+.cf-qchip-ctl {
+  padding: 0 var(--space-4);
+  border-left: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.cf-qchip:hover,
+.cf-qchip-ctl:hover {
   background: var(--surface-2);
 }
 
-.cf-qchip:focus-visible {
-  outline: none;
-  box-shadow: var(--ring);
+.cf-qchip-ctl:hover {
+  color: var(--fg);
 }
 
-/* The accent, as a mark rather than a fill: the chip says where the tab came
-   from, it is not something the page is asking the user to do. */
-.cf-qchip-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent);
-  flex: none;
+.cf-qchip:focus-visible,
+.cf-qchip-ctl:focus-visible {
+  outline: none;
+  /* Inset: the pair clips its halves to the pill, so an outer ring would be cut. */
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+/* The dot is the shared `.cf-queue-dot` (primitives.css): filled while the queue
+   runs, a hollow ring once stopped. Resume, the way back, takes the accent. */
+.cf-stopped .cf-qchip-ctl {
+  color: var(--accent);
 }
 
 @media (max-width: 640px) {
-  .cf-qchip {
+  .cf-qchip-pair {
     left: var(--space-4);
     bottom: calc(var(--space-6) + env(safe-area-inset-bottom, 0px) + var(--tap) + var(--space-2));
   }
-  .cf-qchip.cf-card-open {
+  .cf-qchip-pair.cf-card-open {
     display: none;
   }
 }

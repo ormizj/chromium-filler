@@ -16,9 +16,10 @@
 
 import type { FieldMatch, LearnNote, MatchConfidence } from '../../shared/types';
 import type { SessionState } from '../../shared/messages';
-import { progressDots } from '../../shared/queue';
 import { STATUS_LABELS, matchStatus } from '../../shared/fieldStatus';
-import { ACTION_LABELS, PILL_ARIA, STATUS_TEXT, SWITCH_ARIA, learnText, pillText } from '../../shared/labels';
+import {
+  ACTION_LABELS, PILL_ARIA, QUEUE_CONTROL_ARIA, STATUS_TEXT, SWITCH_ARIA, learnText, pillText, queueStateText,
+} from '../../shared/labels';
 import { flowBanner } from '../../shared/flowState';
 import { fingerprint } from '../../shared/questionText';
 import { CONCEPT_HELP } from '../../shared/help';
@@ -37,6 +38,10 @@ export interface ModalCallbacks extends SheetCallbacks {
   onClose(): void;
   /** Take back what was just learned, and leave that question to the user. */
   onUndo?(): void;
+  /** Stop the queue: no new tabs open; the ones open, this one included, stay. */
+  onStopQueue?(): void;
+  /** Carry on a stopped queue where it was. */
+  onResumeQueue?(): void;
 }
 
 export interface ModalData extends SheetData {
@@ -313,20 +318,23 @@ export class FillerModal extends Sheet<ModalData> {
     return pair;
   }
 
-  /** Where this posting sits in the queue. Shown on a queue tab only. */
+  /**
+   * The queue, in one line: its state in words and its count ("Queue running ·
+   * 9/60"), and its one control — Stop queue while it runs, Resume queue once
+   * stopped. Skip stays in the footer: that is this posting, this is the queue.
+   * Shown on a queue tab only.
+   */
   private sessionStrip(session: SessionState): HTMLElement {
     const strip = el('div', 'cf-session');
+    const dot = el('span', `cf-queue-dot${session.stopped ? ' stopped' : ''}`);
+    dot.setAttribute('aria-hidden', 'true');
     const text = el('span', 'cf-progress');
-    const { done, total, queued } = session.progress;
-    text.textContent = `${done}/${total} done · ${queued} waiting`;
-    strip.append(text);
-    const dots = progressDots(session.progress);
-    if (dots.length) {
-      const row = el('div', 'cf-qdots');
-      row.setAttribute('aria-hidden', 'true');
-      for (const kind of dots) row.append(el('span', `cf-qd ${kind}`));
-      strip.append(row);
-    }
+    text.textContent = queueStateText(session, session.progress.done, session.progress.total);
+    strip.append(dot, text);
+    const control = session.active
+      ? queueButton('stop', () => this.cb.onStopQueue?.())
+      : session.stopped ? queueButton('resume', () => this.cb.onResumeQueue?.()) : undefined;
+    if (control) strip.append(control);
     return strip;
   }
 
@@ -444,6 +452,16 @@ function el(tag: string, className = ''): HTMLElement {
   const node = document.createElement(tag);
   if (className) node.className = className;
   return node;
+}
+
+/** The queue line's Stop queue or Resume queue: an outlined secondary button. */
+function queueButton(kind: 'stop' | 'resume', onClick: () => void): HTMLButtonElement {
+  const b = btn(ACTION_LABELS[kind === 'stop' ? 'stopQueue' : 'resumeQueue'], onClick);
+  b.type = 'button';
+  b.classList.add('cf-queue-btn');
+  b.dataset.k = `queue:${kind}`;
+  b.setAttribute('aria-label', QUEUE_CONTROL_ARIA[kind]);
+  return b;
 }
 
 function btn(text: string, onClick: () => void): HTMLButtonElement {

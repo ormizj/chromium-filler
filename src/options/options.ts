@@ -2433,6 +2433,13 @@ async function renderSession(list: JobUrlEntry[]): Promise<void> {
     lead.textContent = `Running — ${p?.inFlight ?? 0} tab(s) open`;
     toggle.textContent = 'Stop session';
     toggle.className = '';
+  } else if (session?.stopped) {
+    // Stopped — here, on a page, or from the popup — with a queue tab still open:
+    // Resume carries on the same queue, its count where it was.
+    lead.textContent = `Stopped — ${p?.inFlight ?? 0} tab(s) still open`;
+    toggle.textContent = 'Resume session';
+    toggle.className = 'primary';
+    toggle.disabled = false;
   } else {
     lead.textContent = queued > 0 ? `${queued} posting(s) waiting` : 'Queue is empty';
     toggle.textContent = 'Start session';
@@ -2479,6 +2486,8 @@ async function initSession(): Promise<void> {
   $('session-toggle').addEventListener('click', async () => {
     if (session?.active) {
       await sendBg(MSG.SESSION_STOP);
+    } else if (session?.stopped) {
+      await sendBg(MSG.SESSION_RESUME);
     } else {
       await sendBg(MSG.SESSION_START, { batchSize: Number(batch.value) || undefined });
     }

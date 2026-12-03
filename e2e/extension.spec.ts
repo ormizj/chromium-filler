@@ -1134,6 +1134,75 @@ test('Session: a new queue counts only itself, and turns a paused extension on u
   }
 });
 
+test('Session: Stop on the page stops the queue, and Resume carries it on', async () => {
+  test.setTimeout(120_000);
+  const urls = queueSeedUrls().slice(0, 3);
+  await seedJobUrls(urls.map((url) => jobEntry(url)));
+
+  const jobTabs = (): Page[] => context.pages().filter((p) => p.url().includes('quick-board.html?job=plain&n='));
+  const waitFor = async (predicate: () => boolean, what: string, timeoutMs = 30_000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (predicate()) return;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    throw new Error(`timed out waiting for ${what}`);
+  };
+  const chip = (p: Page) => p.locator('#chromium-filler-queue-chip .cf-qchip');
+  const chipControl = (p: Page) => p.locator('#chromium-filler-queue-chip .cf-qchip-ctl');
+
+  try {
+    await onExtensionPage((page) => page.evaluate(
+      ([type, batchSize]) => chrome.runtime.sendMessage({ type, batchSize }),
+      [MSG.SESSION_START, 1] as [string, number],
+    ));
+    await waitFor(() => jobTabs().length === 1, 'the first job tab');
+    const first = jobTabs()[0];
+    await first.waitForLoadState();
+    await expect(chip(first)).toContainText('Queue · 0/3', { timeout: 20_000 });
+
+    // Stop, from the chip's own half: it says so, and offers Resume.
+    await expect(chipControl(first)).toHaveText('Stop queue');
+    await chipControl(first).click();
+    await expect(chip(first)).toContainText('Queue stopped · 0/3', { timeout: 10_000 });
+    await expect(chipControl(first)).toHaveText('Resume queue');
+
+    // The card's queue strip follows, and its Resume carries on the same queue.
+    await openCard(first);
+    await expect(first.locator('.cf-session .cf-progress')).toHaveText('Queue stopped · 0/3');
+    await first.locator('.cf-session [data-k="queue:resume"]').click();
+    await expect(chip(first)).toContainText('Queue · 0/3', { timeout: 10_000 });
+    await expect(first.locator('.cf-session [data-k="queue:stop"]')).toBeVisible();
+
+    // Running again: finishing this posting opens the next, and the count goes on.
+    const firstUrl = first.url();
+    await first.close();
+    await waitFor(() => jobTabs().length === 1 && jobTabs()[0].url() !== firstUrl, 'the next posting');
+    const second = jobTabs()[0];
+    await second.waitForLoadState();
+    await expect(chip(second)).toContainText('Queue · 1/3', { timeout: 20_000 });
+
+    // Stopped, a finished posting opens nothing more.
+    await chipControl(second).click();
+    await expect(chip(second)).toContainText('Queue stopped', { timeout: 10_000 });
+    const secondUrl = second.url();
+    await second.close();
+    await waitForJobUrl(secondUrl, (e) => e.status === 'done');
+    await new Promise((r) => setTimeout(r, 2_000));
+    expect(jobTabs()).toHaveLength(0);
+    const state = await onExtensionPage((page) => page.evaluate(
+      (type) => chrome.runtime.sendMessage({ type }), MSG.SESSION_STATE as string,
+    )) as { active: boolean; stopped?: boolean };
+    // The last queue tab closed: the queue is over, not "stopped" any more.
+    expect(state).toMatchObject({ active: false, stopped: false });
+  } finally {
+    await onExtensionPage((page) => page.evaluate(
+      (type) => chrome.runtime.sendMessage({ type }), MSG.SESSION_STOP as string,
+    ));
+    await Promise.all(jobTabs().map((p) => p.close()));
+  }
+});
+
 /* ---------------- Getting-started checklist ---------------- */
 
 test('Options: a checklist “Go →” lands on the section it names, not just its tab', async () => {

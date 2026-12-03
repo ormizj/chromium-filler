@@ -7,7 +7,8 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
-  adoptChildTab, onTabClosed, openUrls, queueTab, sessionState, skipUrl, startSession, stopSession, urlForTab,
+  adoptChildTab, onTabClosed, openUrls, queueTab, resumeSession, sessionState, skipUrl, startSession, stopSession,
+  urlForTab,
 } from './session';
 import { addUrls, deleteUrls } from '../shared/jobUrls';
 import { getJobUrls, getQueueBatchStart, getSettings, saveJobUrls, saveSettings } from '../shared/storage';
@@ -183,6 +184,31 @@ describe('finishing a posting opens the next one', () => {
     expect((await statuses())['https://j.test/1']).toBe('done');
   });
 
+  it('a tab closed while the window is still opening does not come back into the map', async () => {
+    // The top-up opens one posting every STAGGER_MS. It used to write its own copy
+    // of the map once more at the end, which put back a tab closed meanwhile — and a
+    // stopped queue never tops up again to notice: a dead slot kept it "stopped"
+    // with nothing left open. With the switch already on there is no restore to
+    // run, so nothing after the close would have looked at the tabs again.
+    await saveSettings({ ...(await getSettings()), fillAutomatically: true });
+    await seed(3);
+    await settled(startSession(1));
+    const [[t1]] = await sessionTabs();
+    closeTab(t1);
+    const refill = onTabClosed(t1);
+    await vi.advanceTimersByTimeAsync(10);
+    const [[t2]] = await sessionTabs();
+    // Stopped and closed while the top-up is still in its stagger.
+    const stopping = stopSession();
+    await vi.advanceTimersByTimeAsync(10);
+    closeTab(t2);
+    const closing = onTabClosed(t2);
+    await settled(Promise.all([refill, stopping, closing]));
+
+    expect(await sessionTabs()).toEqual([]);
+    expect((await sessionState()).stopped).toBe(false);
+  });
+
   it('ends the session once the queue drains and the last tab closes', async () => {
     await seed(1);
     await settled(startSession(2));
@@ -258,6 +284,111 @@ describe('stopSession', () => {
     const state = await settled(startSession(2));
     expect(state.active).toBe(true);
     expect(openTabs.size).toBe(2); // already full, nothing extra opened
+  });
+});
+
+describe('Stop and Resume — from the page, the card or the popup', () => {
+  it('Stop marks the queue stopped while one of its tabs is still open', async () => {
+    await seed(4);
+    await settled(startSession(2));
+
+    const state = await stopSession();
+    expect(state.active).toBe(false);
+    expect(state.stopped).toBe(true);
+  });
+
+  it('is no longer stopped once its last tab has closed — the queue is over', async () => {
+    await seed(4);
+    await settled(startSession(1));
+    const [[tab]] = await sessionTabs();
+    await stopSession();
+
+    closeTab(tab);
+    await settled(onTabClosed(tab));
+
+    expect((await sessionState()).stopped).toBe(false);
+  });
+
+  it('Stop on a queue that is not running marks nothing', async () => {
+    await seed(2);
+    const state = await stopSession();
+    expect(state.stopped).toBe(false);
+  });
+
+  it('a queue that drained by itself is not stopped, so it offers no Resume', async () => {
+    await seed(1);
+    await settled(startSession(2));
+    const [[tab]] = await sessionTabs();
+    closeTab(tab);
+    await settled(onTabClosed(tab));
+    const state = await sessionState();
+    expect(state.active).toBe(false);
+    expect(state.stopped).toBe(false);
+  });
+
+  it('Resume carries on the same queue: same start, same opened, no new batch line', async () => {
+    await seed(4);
+    vi.setSystemTime(1_000_000);
+    await settled(startSession(1));
+    const [[tab, url]] = await sessionTabs();
+    await stopSession();
+
+    vi.setSystemTime(2_000_000);
+    const state = await settled(resumeSession());
+    expect(state.active).toBe(true);
+    expect(state.stopped).toBe(false);
+    expect(await getQueueBatchStart()).toBe(1_000_000);
+    const record = (await chrome.storage.local.get('queueSession')).queueSession as { startedAt: number; opened: string[] };
+    expect(record.startedAt).toBe(1_000_000);
+    expect(record.opened).toEqual([url]);
+
+    // And it refills: finishing the open posting brings in the next.
+    closeTab(tab);
+    await settled(onTabClosed(tab));
+    expect((await sessionTabs()).map(([, u]) => u)).toEqual(['https://j.test/2']);
+  });
+
+  it('Resume refills a slot freed while it was stopped', async () => {
+    await seed(4);
+    await settled(startSession(2));
+    const [[t1]] = await sessionTabs();
+    await stopSession();
+    closeTab(t1);
+    await settled(onTabClosed(t1));
+    expect(openTabs.size).toBe(1);
+
+    await settled(resumeSession());
+    expect(openTabs.size).toBe(2);
+    expect((await sessionTabs()).map(([, u]) => u)).toEqual(['https://j.test/2', 'https://j.test/3']);
+  });
+
+  it('Resume with nothing to resume starts a fresh queue', async () => {
+    await seed(3);
+    vi.setSystemTime(5_000_000);
+    const state = await settled(resumeSession());
+    expect(state.active).toBe(true);
+    expect(await getQueueBatchStart()).toBe(5_000_000);
+  });
+
+  it('a start clears the stopped mark', async () => {
+    await seed(4);
+    await settled(startSession(2));
+    await stopSession();
+    const state = await settled(startSession(2));
+    expect(state.stopped).toBe(false);
+  });
+
+  it('tells a queue tab whether its queue is running or stopped', async () => {
+    await seed(3);
+    await settled(startSession(1));
+    const [[tab]] = await sessionTabs();
+    expect(await queueTab(tab)).toMatchObject({ inQueue: true, active: true, stopped: false });
+
+    await stopSession();
+    expect(await queueTab(tab)).toMatchObject({ inQueue: true, active: false, stopped: true });
+
+    await settled(resumeSession());
+    expect(await queueTab(tab)).toMatchObject({ inQueue: true, active: true, stopped: false });
   });
 });
 
