@@ -30,7 +30,7 @@ assertion. New MCP servers load on Claude Code restart.
 For UI work also start `npm run dev` and open `http://localhost:5173/dev/`, which
 renders every surface against a mocked `chrome.*`, including a **390px phone
 frame**. `dev/frame.html?page=…` takes `popup`, `options`, `modal` and `chip`.
-The mock's seed is versioned (`full-v10` in `dev/mock-chrome.ts`): bump it
+The mock's seed is versioned (`full-v11` in `dev/mock-chrome.ts`): bump it
 whenever its shape changes, or a browser that ran the harness before keeps the old
 store.
 
@@ -53,13 +53,16 @@ store.
 - **`page=options`** takes `&state=profile|answers|questions|also-asked|wont-fill`
   (the Profile and Questions tabs' sections, via the same `#tab&at=` deep links the
   extension uses), `answers-long` and `questions-long` (a seed of their own,
-  `long-v1`: thirty answers, a dozen details each asked many ways, twenty set aside —
+  `long-v2`: thirty answers, a dozen details each asked many ways, twenty set aside —
   the lists past one page, with Show more, search and folded cards),
   `sync` (the Sync tab at its "What syncs" lists), `documents` (the seeded
   cover-letter file with Preview · Download beside an empty CV), `sync-guide`, `queue-added`
   (one press of "Add to queue" — the result line with its Undo; it goes after ten
   seconds, so hover it to keep it), `postings` (the Postings view: All · New · Done ·
-  Stale with their count badges, Remove stale), and `fresh` (an
+  Stale with their count badges, Remove stale), `cleanup` (the Clean up view with
+  "linkedin" in Link has and one row unticked), `cleanup-removed` (the same right after
+  its Remove, confirmed — the result line with its Undo; both states re-seed the store
+  on every load, because they act on it), and `fresh` (an
   empty store — the getting-started checklist).
 - **`&sync=synced|running|failed|mismatch|never`** (on `page=options` or
   `page=popup`) makes the mock's account connected in that state — the Options
@@ -496,7 +499,9 @@ the sender's own tab.
 submits by hand, so closing the tab is the one "done" the extension hears.
 `finishOnClose` moves a `new` posting to `done` and nothing else, then the next
 posting opens. **Skip always closes its tab** too, `SKIP_CLOSE_DELAY_MS` after
-the press (so the skip is seen to land), and frees the slot at once. Tabs that closed while the worker slept are finished the
+the press (so the skip is seen to land), and frees the slot at once. Skip on a
+posting removed while its tab was open (Clean up) closes the tab and leaves the
+posting removed — logging `done` after a tombstone would bring it back. Tabs that closed while the worker slept are finished the
 same way in `liveTabs()`. A child tab finishes nothing.
 
 `content/queueChip.ts` draws "Queue · n/total" bottom-left (the pill rail is
@@ -521,7 +526,7 @@ count a posting finished in another tab without a reload.
   in and out of a long tab**: every tab opens on a **section switch** (`.seg`, a
   `role=tablist` of `.seg-btn`s spanning the section) that shows **one view at a
   time** — Queue: Queue (stats, session, Add to the queue, and the Getting started
-  card under the switch) · Postings n; Profile: Details · Documents · Answers n;
+  card under the switch) · Postings n · Clean up; Profile: Details · Documents · Answers n;
   Questions: Also asked as n · Won't fill n; Settings: Behavior · Queue tabs · Review
   card; Sync: Sync · Backup; Help: How it works · Setting up sync —
   so the way back is the same one press as the way there — a jump row that only went
@@ -547,7 +552,28 @@ count a posting finished in another tab without a reload.
   is in it, so the Undo never vanishes from under the hand reaching for it); the
   Postings view is newest first (`lastAddedAt`), ten at a time (`PAGE_SIZE`), with
   the filters All · New · Done · Stale (All leaves Stale out) and **Remove stale**
-  (one press, one Undo) — see Stale, under Job-URL database.
+  (one press, one Undo) — see Stale, under Job-URL database. **Clean up**
+  (`#cleanup-section`, `shared/cleanup.ts` pure) removes a slice of the queue: Status
+  (Any · New · Done · Stale, each counted against the other filters), **Link has**
+  (any comma-separated term, anywhere in the decoded, folded URL — the top sites are
+  chips that write themselves into the box), **Keep if** (any term spares — read after
+  the domain only, path · query · `#`, so it judges the posting and never spares a whole
+  site whose name holds the word), **Added**
+  (two date boxes, either end open, with one-press chips — Today, Last 7 days… — that
+  fill them, and the range in words under them, `addedRangeText`), and **Batch** (one
+  press of "Add to the queue": the postings sharing a `lastAddedAt`, `addBatches` —
+  nothing stored, so batches sync with the log). Every filter combines (AND). The
+  preview under the button is exactly what Remove takes, every match up to
+  `PREVIEW_LIMIT` (1000). Each filter's name carries a `?` explaining exactly how it
+  matches (`CLEANUP_HELP` in help.ts, typed by `CleanupFilterKey`); its panel opens
+  after the row's control and spans the grid (`.cleanup-help`), and each name's words
+  are one `<span>`, because the name is a flex box and `trailHelp`'s split would eat
+  the space between two words. A row unticked stays kept (`cleanupKept`) through filter
+  changes, redraws and the Remove itself. **Remove asks first** (`#cleanup-confirm`,
+  the count kept live while open, naming the other browser with sync on), then
+  tombstones in one `mutateJobUrls` (`deleteUrls`) and shows "Removed n postings" with
+  an Undo, held like `#add-result` (`holdableResult`). Filter state lives in module
+  variables: `renderQueue` redraws the view on every storage change.
 - **Counts** beside a label — the section switch's "Postings 413", "Won't fill 2",
   the filter chips' "All 9" — are the shared soft badge `.cf-count`
   (primitives.css): an inset pill with a hairline and tabular figures, turning to
@@ -687,7 +713,8 @@ gallery wins on structure (which controls a state has, and how loud each one is)
 `src/shared/help.ts` is the **only** place the extension explains itself: the
 Settings `?` toggles and captions (`SETTINGS_HELP`, `Record<keyof Settings, …>` —
 a new setting fails typecheck until it is explained), the Help tab
-(`CONCEPT_HELP`, the sync guide `SYNC_SETUP_STEPS`/`SYNC_TROUBLESHOOTING`), and
+(`CONCEPT_HELP`, the sync guide `SYNC_SETUP_STEPS`/`SYNC_TROUBLESHOOTING`), the
+Clean up filters (`CLEANUP_HELP`), and
 the card's banner `?`. Copy written into a surface instead of the catalog is a
 bug. `help.test.ts` also refuses any entry that promises to send ("press Apply").
 
@@ -877,6 +904,12 @@ returns `addedUrls` (what an Undo takes out); a **tombstoned** URL is not "alrea
 there" — it is revived as a later `new` event, so a removed link can be added
 again,
 `applyStatus` records status transitions with timestamped history,
+`deleteUrls` tombstones many in one pass, and `restoreUrls` is **every** removal's
+Undo: each posting's own previous status, logged `RESTORE_GAP_MS` (1ms) after its
+tombstone — exactly, so `lastAddedAt` knows a `new` that close behind a `deleted` for
+an Undo, not a re-add, and the posting keeps its place and its batch (a hand cannot
+re-add that fast; a posting whose last event is no longer that tombstone is left
+alone),
 `jobUrlStats` aggregates for the dashboard. `urlImport.ts`
 extracts/normalizes/dedupes URLs from a pasted text blob.
 

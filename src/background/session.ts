@@ -22,7 +22,7 @@
 import type { QueueTabState, SessionState } from '../shared/messages';
 import type { JobUrlEntry, Settings } from '../shared/types';
 import { getJobUrls, getSettings, mutateJobUrls, setFillingOn, setQueueBatchStart } from '../shared/storage';
-import { finishOnClose, recordStatus } from '../shared/jobUrls';
+import { finishOnClose, recordStatus, statusForUrl } from '../shared/jobUrls';
 import { nextBatch, queueProgress } from '../shared/queue';
 import { navigableUrl } from '../shared/appLink';
 import { DEFAULT_SETTINGS } from '../shared/defaults';
@@ -307,7 +307,10 @@ export async function stopSession(): Promise<SessionState> {
  * closes nothing the session owns.
  */
 export async function skipUrl(url: string, senderTabId?: number): Promise<SessionState> {
-  await writeJobs((list) => recordStatus(list, url, 'done'));
+  // A posting removed while its tab was open (Options → Queue → Clean up) stays
+  // removed: Skip still closes the tab and moves on, but logging `done` after
+  // the tombstone would bring it back.
+  await writeJobs((list) => (statusForUrl(list, url) === 'deleted' ? list : recordStatus(list, url, 'done')));
 
   const tabs = await getTabs();
   // Skipped from the employer's form in a child tab: the slot is its parent's.

@@ -30,17 +30,25 @@ import { fieldChoices, fieldLabel, fieldValue, isDerivedField, newCustomField } 
 import { dropField, forget, lessonsFor, targetField } from '../shared/lessons';
 import { extractUrls } from '../shared/urlImport';
 import {
-  ALL_JOB_STATUSES, addUrls, applyStatus, deleteUrl, finishedAt, jobUrlStats, jobView, lastAddedAt,
-  staleSince, staleUrls, visibleUrls, type JobView,
+  ALL_JOB_STATUSES, addUrls, applyStatus, deleteUrls, finishedAt, jobUrlStats, jobView, lastAddedAt,
+  restoreUrls, staleSince, staleUrls, visibleUrls, type JobView, type RemovedPosting,
 } from '../shared/jobUrls';
+import {
+  addBatches, cleanupMatches, CLEANUP_PRESETS, dayStart, dayValue, EMPTY_CLEANUP, parseTerms, presetRange, topSites,
+  type CleanupFilter,
+} from '../shared/cleanup';
 import { MSG } from '../shared/messages';
 import {
   getProfile, saveProfile, mutateProfile, getSettings, saveSettings,
   getLessons, mutateLessons,
   getJobUrls, mutateJobUrls, getQueueBatchStart,
 } from '../shared/storage';
-import { JOB_STATUS_LABELS, JOB_VIEW_LABELS, addedText, phoneSplitLines } from '../shared/labels';
-import { formatDay, formatDayTime } from '../shared/timeText';
+import {
+  CLEANUP_PRESET_LABELS, JOB_STATUS_LABELS, JOB_VIEW_LABELS, addedRangeText, addedText, batchLabel, cleanupSummary,
+  phoneSplitLines,
+  removedText,
+} from '../shared/labels';
+import { formatDay, formatDayTime, relativeDay } from '../shared/timeText';
 import { syncBadge } from '../shared/syncBadge';
 import {
   buildSnapshot, deviceFingerprint, mergeIntoLocal, parseSnapshot, snapshotFilename,
@@ -49,11 +57,11 @@ import {
 import { SYNCED_SETTINGS, SYNC_DOMAINS } from '../shared/syncUnits';
 import { getCv, getDoc, setDoc, clearDoc } from '../shared/cvStore';
 import { previewType } from '../shared/docPreview';
-import { matchesQuery, pageOf } from '../shared/listSearch';
+import { foldText, matchesQuery, pageOf } from '../shared/listSearch';
 import { readSyncClient } from '../shared/syncConfig';
 import {
-  CONCEPT_HELP, DEVICE_ONLY_TEXT, LOCAL_SCOPE_TEXT, SETTINGS_HELP, SYNC_SCOPE_TEXT, SYNC_SETUP_STEPS,
-  SYNC_TROUBLESHOOTING, type GuideStep, type HelpEntry, type ScopeLine,
+  CLEANUP_HELP, CONCEPT_HELP, DEVICE_ONLY_TEXT, LOCAL_SCOPE_TEXT, SETTINGS_HELP, SYNC_SCOPE_TEXT, SYNC_SETUP_STEPS,
+  SYNC_TROUBLESHOOTING, type CleanupFilterKey, type GuideStep, type HelpEntry, type ScopeLine,
 } from '../shared/help';
 import { helpButton, helpPanel, richText, trailHelp } from '../ui/help';
 import { setLimitAttrs } from '../ui/limits';
@@ -1104,7 +1112,7 @@ function initHelp(): void {
 
   const concepts: Array<keyof typeof CONCEPT_HELP> = [
     'howItWorks', 'neverSubmits', 'learning', 'fieldMenu', 'customFields', 'phoneParts', 'latinNames', 'dots',
-    'leftAlone', 'sessions', 'queueChip', 'done', 'syncClient',
+    'leftAlone', 'sessions', 'queueChip', 'done', 'cleanup', 'syncClient',
   ];
   $('help-concepts').replaceChildren(...concepts.map((key) => helpPanel(CONCEPT_HELP[key])));
 
@@ -1629,7 +1637,35 @@ let lastAdded: string[] = [];
  * reaching for it.
  */
 const ADD_RESULT_MS = 10_000;
-let addResultTimer: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * A result line with an Undo — "Added 10 links", "Removed 42 postings": shown for
+ * `ADD_RESULT_MS`, with the clock stopped while the pointer is on the line or focus
+ * is in it, and started again in full once both have left. `onExpire` runs when
+ * the clock runs out: the action then stands.
+ */
+function holdableResult(el: HTMLElement, onExpire: () => void): { arm(): void; stop(): void } {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = () => {
+    clearTimeout(timer);
+    timer = undefined;
+  };
+  const arm = () => {
+    stop();
+    timer = setTimeout(onExpire, ADD_RESULT_MS);
+  };
+  const release = () => {
+    if (el.hidden || el.matches(':hover') || el.contains(document.activeElement)) return;
+    arm();
+  };
+  el.addEventListener('pointerenter', stop);
+  el.addEventListener('focusin', stop);
+  el.addEventListener('pointerleave', release);
+  el.addEventListener('focusout', () => setTimeout(release));
+  return { arm, stop };
+}
+
+let addResultClock: { arm(): void; stop(): void } | undefined;
 
 /**
  * One press: pick the links out of the paste and queue the new ones, then say
@@ -1662,16 +1698,7 @@ async function addFromPaste(): Promise<void> {
   lastAdded = added;
   $('add-result-text').textContent = text.detail ? `${text.title}. ${text.detail}` : text.title;
   $('add-result').hidden = false;
-  armAddResultTimer();
-}
-
-/** (Re)start the clock on the result line; when it runs out, the add stands. */
-function armAddResultTimer(): void {
-  clearTimeout(addResultTimer);
-  addResultTimer = setTimeout(() => {
-    hideAddResult();
-    lastAdded = [];
-  }, ADD_RESULT_MS);
+  addResultClock?.arm();
 }
 
 /**
@@ -1684,16 +1711,14 @@ async function undoAdd(): Promise<void> {
   lastAdded = [];
   hideAddResult();
   if (urls.length === 0) return;
-  const now = Date.now();
-  await mutateJobUrls((list) => urls.reduce((acc, url) => deleteUrl(acc, url, now), list));
+  await mutateJobUrls((list) => deleteUrls(list, urls));
   await renderQueue();
   setStatus($('extract-status'), `Took ${urls.length === 1 ? 'that link' : `those ${urls.length} links`} back out`, 'ok');
 }
 
 /** Take down the result line; its Undo and its clock go with it. */
 function hideAddResult(): void {
-  clearTimeout(addResultTimer);
-  addResultTimer = undefined;
+  addResultClock?.stop();
   $('add-result').hidden = true;
   $('add-result-text').textContent = '';
 }
@@ -1796,6 +1821,7 @@ function visibleEntries(list: JobUrlEntry[]): JobUrlEntry[] {
 async function renderQueue(): Promise<void> {
   const [list, settings, batch] = await Promise.all([getJobUrls(), getSettings(), getQueueBatchStart()]);
   staleLine = staleSince(settings, batch);
+  cleanupSyncOn = settings.syncEnabled;
   const stats = jobUrlStats(list, staleLine);
   renderStats(stats);
   renderFilters(stats);
@@ -1803,6 +1829,7 @@ async function renderQueue(): Promise<void> {
   await renderSession(list);
 
   setSegCount('seg-n-postings', visibleUrls(list).length);
+  renderCleanup(list);
   const shown = visibleEntries(list);
   const page = shown.slice(0, shownCount);
   const ul = $('urls-list');
@@ -1956,11 +1983,11 @@ let undoTimer: ReturnType<typeof setTimeout> | undefined;
  * later event, which is also how the other device will read it.
  */
 async function removeWithUndo(entry: JobUrlEntry): Promise<void> {
-  await mutateJobUrls((all) => deleteUrl(all, entry.url));
+  await mutateJobUrls((all) => deleteUrls(all, [entry.url]));
   await renderQueue();
 
   showToast(`Removed ${shortUrl(entry.url)}`, 'Undo', async () => {
-    await mutateJobUrls((all) => applyStatus(all, entry.url, entry.status));
+    await mutateJobUrls((all) => restoreUrls(all, [{ url: entry.url, status: entry.status }]));
     await renderQueue();
   });
 }
@@ -1982,6 +2009,401 @@ function showToast(label: string, action: string, onAction: () => void): void {
 
   clearTimeout(undoTimer);
   undoTimer = setTimeout(() => { toast.hidden = true; }, 6000);
+}
+
+/* ---------------- Clean up ---------------- */
+
+/**
+ * The most rows the preview draws. Everything that matches is listed up to here;
+ * past it the line under the list says how many more Remove would take too.
+ */
+const PREVIEW_LIMIT = 1000;
+
+/** The filter, in module state: the list redraws on every storage change. */
+let cleanupFilter: CleanupFilter = { ...EMPTY_CLEANUP };
+/** Rows the user unticked, by URL — kept through filter changes and redraws. */
+const cleanupKept = new Set<string>();
+/** What the last Remove took, as it was — what its Undo puts back. */
+let lastRemoved: RemovedPosting[] = [];
+let cleanupClock: { arm(): void; stop(): void } | undefined;
+/** The latest list seen, so a tick or a filter change redraws without a read. */
+let cleanupList: JobUrlEntry[] = [];
+/** Sync on: the confirm says the other browser loses them too. Read by `renderQueue`. */
+let cleanupSyncOn = false;
+
+/** The postings the filter takes — everything that matches, ticked or not. */
+function cleanupHits(list: JobUrlEntry[]): JobUrlEntry[] {
+  return cleanupMatches(list, cleanupFilter, staleLine);
+}
+
+/** What Remove takes now: every match the user has not unticked. */
+function cleanupTargets(list: JobUrlEntry[]): JobUrlEntry[] {
+  return cleanupHits(list).filter((e) => !cleanupKept.has(e.url));
+}
+
+/**
+ * Status chips counted against the other filters — "New 12" is how many of the
+ * postings the words, age and batch pick out are waiting — so a chip that would
+ * leave the list empty says so before it is pressed. Stale only while there is a
+ * stale line to draw it with.
+ */
+function renderCleanupStatus(list: JobUrlEntry[]): void {
+  const pool = cleanupMatches(list, { ...cleanupFilter, view: 'any' }, staleLine);
+  const counts: Record<JobView | 'any', number> = { any: pool.length, new: 0, done: 0, stale: 0 };
+  for (const e of pool) {
+    const view = jobView(e, staleLine);
+    if (view) counts[view]++;
+  }
+  const views: Array<JobView | 'any'> = ['any', 'new', 'done'];
+  if (staleLine > 0) views.push('stale');
+  if (!views.includes(cleanupFilter.view)) cleanupFilter = { ...cleanupFilter, view: 'any' };
+  $('cleanup-status').replaceChildren(...views.map((key) => {
+    const b = document.createElement('button');
+    b.className = 'filter';
+    b.type = 'button';
+    b.dataset.view = key;
+    b.setAttribute('aria-pressed', String(cleanupFilter.view === key));
+    b.append(`${key === 'any' ? 'Any' : JOB_VIEW_LABELS[key]} `, countBadge(counts[key]));
+    b.addEventListener('click', () => {
+      cleanupFilter = { ...cleanupFilter, view: key };
+      renderCleanup();
+    });
+    return b;
+  }));
+}
+
+/**
+ * The sites with the most postings, one press each to put the site into (or take
+ * it out of) "Link has" — the box stays the one source of truth, so what a chip
+ * did is written there for the user to read and edit.
+ */
+function renderCleanupSites(list: JobUrlEntry[]): void {
+  const terms = parseTerms(cleanupFilter.match);
+  const sites = topSites(list);
+  const box = $('cleanup-sites');
+  box.hidden = sites.length < 2;
+  box.replaceChildren(...sites.map(({ host, count }) => {
+    const on = terms.includes(foldText(host));
+    const b = document.createElement('button');
+    b.className = 'filter';
+    b.type = 'button';
+    b.dataset.site = host;
+    b.setAttribute('aria-pressed', String(on));
+    b.append(`${host} `, countBadge(count));
+    b.addEventListener('click', () => {
+      const input = $<HTMLInputElement>('cleanup-match');
+      const parts = input.value.split(/[,\n]/).map((t) => t.trim()).filter(Boolean);
+      const next = on ? parts.filter((t) => foldText(t) !== foldText(host)) : [...parts, host];
+      input.value = next.join(', ');
+      cleanupFilter = { ...cleanupFilter, match: input.value };
+      renderCleanup();
+    });
+    return b;
+  }));
+}
+
+/**
+ * The batches, one per press of "Add to the queue", newest first. Rebuilt only
+ * when the batches themselves change — a storage write from a queue tab must not
+ * shut a list the user has open.
+ */
+function renderCleanupBatches(list: JobUrlEntry[]): void {
+  const batches = addBatches(list);
+  if (cleanupFilter.batch !== undefined && !batches.some((b) => b.at === cleanupFilter.batch)) {
+    cleanupFilter = { ...cleanupFilter, batch: undefined };
+  }
+  const select = $<HTMLSelectElement>('cleanup-batch');
+  const now = Date.now();
+  const options: Array<[string, string]> = [
+    ['', 'Any batch'],
+    ...batches.map((b): [string, string] => [String(b.at), batchLabel(b, now)]),
+  ];
+  const shape = JSON.stringify(options);
+  if (select.dataset.shape !== shape) {
+    select.dataset.shape = shape;
+    select.replaceChildren(...options.map(([value, label]) => {
+      const opt = document.createElement('option');
+      opt.value = value;
+      opt.textContent = label;
+      return opt;
+    }));
+  }
+  select.value = cleanupFilter.batch === undefined ? '' : String(cleanupFilter.batch);
+}
+
+function cleanupRow(entry: JobUrlEntry): HTMLElement {
+  const li = document.createElement('li');
+  li.dataset.url = entry.url;
+  const tick = document.createElement('input');
+  tick.type = 'checkbox';
+  tick.className = 'cleanup-tick';
+  tick.checked = !cleanupKept.has(entry.url);
+  tick.setAttribute('aria-label', `Remove ${shortUrl(entry.url)}`);
+  tick.addEventListener('change', () => {
+    if (tick.checked) cleanupKept.delete(entry.url);
+    else cleanupKept.add(entry.url);
+    li.classList.toggle('kept', !tick.checked);
+    renderCleanupBar(cleanupHits(cleanupList));
+  });
+  li.classList.toggle('kept', !tick.checked);
+  // A whole tap's worth of target round a 20px box.
+  const tickBox = document.createElement('label');
+  tickBox.className = 'cleanup-tickbox';
+  tickBox.append(tick);
+
+  const meta = document.createElement('div');
+  meta.className = 'meta';
+  const a = document.createElement('a');
+  a.href = entry.url;
+  a.target = '_blank';
+  a.rel = 'noreferrer';
+  a.textContent = shortUrl(entry.url);
+  a.title = entry.url;
+  const sub = document.createElement('div');
+  sub.className = 'sub';
+  const chip = document.createElement('span');
+  const view = jobView(entry, staleLine);
+  chip.className = `chip ${view ? VIEW_KIND[view] : ''}`.trim();
+  chip.textContent = view ? JOB_VIEW_LABELS[view] : entry.status;
+  const info = document.createElement('small');
+  info.textContent = `added ${relativeDay(lastAddedAt(entry))}`;
+  info.title = formatDayTime(lastAddedAt(entry));
+  sub.append(chip, info);
+  meta.append(a, sub);
+
+  li.append(tickBox, meta);
+  return li;
+}
+
+/**
+ * The date boxes reach from the first day anything was added to the last — the
+ * picker opens on days that hold postings, not on an empty month.
+ */
+function renderCleanupRange(list: JobUrlEntry[]): void {
+  const days = visibleUrls(list).map(lastAddedAt);
+  const min = days.length ? dayValue(Math.min(...days)) : '';
+  const max = days.length ? dayValue(Math.max(...days)) : '';
+  const from = $<HTMLInputElement>('cleanup-from');
+  const to = $<HTMLInputElement>('cleanup-to');
+  for (const input of [from, to]) {
+    input.min = min;
+    input.max = max;
+  }
+
+  // One press each; pressed while the boxes hold exactly its range, and a press
+  // on a pressed one empties them.
+  const now = Date.now();
+  $('cleanup-ages').replaceChildren(...CLEANUP_PRESETS.map((key) => {
+    const range = presetRange(key, now);
+    const on = from.value === range.from && to.value === range.to;
+    const b = document.createElement('button');
+    b.className = 'filter';
+    b.type = 'button';
+    b.dataset.preset = key;
+    b.setAttribute('aria-pressed', String(on));
+    b.textContent = CLEANUP_PRESET_LABELS[key];
+    b.addEventListener('click', () => {
+      from.value = on ? '' : range.from;
+      to.value = on ? '' : range.to;
+      readCleanupRange();
+    });
+    return b;
+  }));
+
+  const words = addedRangeText(cleanupFilter.addedFrom, cleanupFilter.addedBefore, now);
+  const line = $('cleanup-range-text');
+  line.textContent = words;
+  line.hidden = !words;
+}
+
+/** The two date boxes into the filter: "from" is its day's start, "to" takes all of its day. */
+function readCleanupRange(): void {
+  cleanupFilter = {
+    ...cleanupFilter,
+    addedFrom: dayStart($<HTMLInputElement>('cleanup-from').value),
+    addedBefore: dayStart($<HTMLInputElement>('cleanup-to').value, true),
+  };
+  renderCleanup();
+}
+
+/** The count, the tick controls and the button: what one press would do. */
+function renderCleanupBar(hits: JobUrlEntry[]): void {
+  const ticked = hits.filter((e) => !cleanupKept.has(e.url)).length;
+  $('cleanup-summary').textContent = cleanupSummary(hits.length, ticked);
+  const remove = $<HTMLButtonElement>('cleanup-remove');
+  remove.textContent = ticked ? `Remove ${ticked} posting${ticked === 1 ? '' : 's'}` : 'Remove';
+  remove.disabled = ticked === 0;
+  $<HTMLButtonElement>('cleanup-tick-all').disabled = ticked === hits.length;
+  $<HTMLButtonElement>('cleanup-untick-all').disabled = ticked === 0;
+  const filtered = Object.entries(cleanupFilter).some(([k, v]) => v !== undefined && v !== EMPTY_CLEANUP[k as keyof CleanupFilter]);
+  $<HTMLButtonElement>('cleanup-reset').disabled = !filtered && cleanupKept.size === 0;
+
+  // An open confirm always names what Remove would take now.
+  const confirmBox = $('cleanup-confirm');
+  if (!confirmBox.hidden) {
+    if (ticked === 0) confirmBox.hidden = true;
+    else $('cleanup-confirm-label').textContent = cleanupConfirmText(ticked);
+  }
+}
+
+function cleanupConfirmText(n: number): string {
+  const shared = cleanupSyncOn ? ' Sync is on, so the other browser removes them too at the next sync.' : '';
+  return `Remove ${n} posting${n === 1 ? '' : 's'} from the queue?${shared}`;
+}
+
+/** Remove asks first, with the count; Cancel, Escape or the Remove below answer it. */
+function askCleanupRemove(): void {
+  const ticked = cleanupTargets(cleanupList).length;
+  if (ticked === 0) return;
+  $('cleanup-confirm-label').textContent = cleanupConfirmText(ticked);
+  $('cleanup-confirm').hidden = false;
+  $('cleanup-cancel').focus();
+}
+
+function closeCleanupConfirm(): void {
+  $('cleanup-confirm').hidden = true;
+}
+
+/**
+ * Draw the view from the latest list (`renderQueue` hands it over on every storage
+ * change, so the preview stays true while a queue runs). A row that held the focus
+ * gets it back: a redraw from another tab's write must not drop the user's place.
+ */
+function renderCleanup(list: JobUrlEntry[] = cleanupList): void {
+  cleanupList = list;
+  renderCleanupStatus(list);
+  renderCleanupSites(list);
+  renderCleanupBatches(list);
+  renderCleanupRange(list);
+
+  const hits = cleanupHits(list);
+  renderCleanupBar(hits);
+
+  const ul = $('cleanup-list');
+  const focusUrl = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('#cleanup-list li')?.dataset.url;
+  if (hits.length === 0) {
+    const empty = document.createElement('li');
+    empty.className = 'empty';
+    empty.textContent = visibleUrls(list).length === 0
+      ? 'The queue is empty — there is nothing to clean up.'
+      : 'Nothing matches these filters.';
+    ul.replaceChildren(empty);
+  } else {
+    ul.replaceChildren(...hits.slice(0, PREVIEW_LIMIT).map(cleanupRow));
+  }
+  if (focusUrl) {
+    ul.querySelector<HTMLInputElement>(`li[data-url="${CSS.escape(focusUrl)}"] input`)?.focus();
+  }
+  const more = $('cleanup-more');
+  const left = hits.length - PREVIEW_LIMIT;
+  more.hidden = left <= 0;
+  more.textContent = left > 0
+    ? `Showing the first ${PREVIEW_LIMIT}. ${left} more match${left === 1 ? 'es' : ''} and go too — narrow the filters to see them.`
+    : '';
+}
+
+/**
+ * One press: tombstone every ticked match, in one write, and say so beside the
+ * button with an Undo. Recomputed from the list as it is now, not the one drawn —
+ * it is the same filter, and a posting finished a moment ago is judged as it is.
+ */
+async function removeCleanup(): Promise<void> {
+  closeCleanupConfirm();
+  let removed: RemovedPosting[] = [];
+  await mutateJobUrls((list) => {
+    removed = cleanupTargets(list).map((e) => ({ url: e.url, status: e.status }));
+    return deleteUrls(list, removed.map((r) => r.url));
+  });
+  if (removed.length === 0) return;
+  // The rows the user unticked stay unticked: they were kept on purpose, and the
+  // same filter still picks them out.
+  lastRemoved = removed;
+  $('cleanup-result-text').textContent = removedText(removed.length);
+  $('cleanup-result').hidden = false;
+  cleanupClock?.arm();
+  shownCount = PAGE_SIZE;
+  await renderQueue();
+}
+
+/** Put the last removal back — each posting as it was, in its place and its batch. */
+async function undoCleanup(): Promise<void> {
+  const removed = lastRemoved;
+  hideCleanupResult();
+  if (removed.length === 0) return;
+  await mutateJobUrls((list) => restoreUrls(list, removed));
+  await renderQueue();
+}
+
+function hideCleanupResult(): void {
+  cleanupClock?.stop();
+  lastRemoved = [];
+  $('cleanup-result').hidden = true;
+  $('cleanup-result-text').textContent = '';
+}
+
+function initCleanup(): void {
+  attachHelp($('cleanup-heading'), CONCEPT_HELP.cleanup);
+  $('cleanup-section').querySelector('.hint')!.textContent = CONCEPT_HELP.cleanup.short ?? '';
+
+  // A `?` on each filter's name. The grid pairs a name with its control, so the
+  // panel goes after the control and spans both columns: placed after the name it
+  // would be a grid item of its own, and every row below would change column.
+  for (const key of Object.keys(CLEANUP_HELP) as CleanupFilterKey[]) {
+    const name = $(`cleanup-${key}-label`);
+    attachHelp(name, CLEANUP_HELP[key], (panel) => {
+      panel.classList.add('cleanup-help');
+      name.nextElementSibling!.after(panel);
+    });
+  }
+
+  const from = $<HTMLInputElement>('cleanup-from');
+  const to = $<HTMLInputElement>('cleanup-to');
+  from.addEventListener('input', readCleanupRange);
+  to.addEventListener('input', readCleanupRange);
+  const batch = $<HTMLSelectElement>('cleanup-batch');
+  batch.addEventListener('change', () => {
+    cleanupFilter = { ...cleanupFilter, batch: batch.value ? Number(batch.value) : undefined };
+    renderCleanup();
+  });
+  for (const key of ['match', 'keep'] as const) {
+    const input = $<HTMLInputElement>(`cleanup-${key}`);
+    input.addEventListener('input', () => {
+      cleanupFilter = { ...cleanupFilter, [key]: input.value };
+      renderCleanup();
+    });
+  }
+
+  $('cleanup-tick-all').addEventListener('click', () => {
+    cleanupKept.clear();
+    renderCleanup();
+  });
+  $('cleanup-untick-all').addEventListener('click', () => {
+    for (const e of cleanupHits(cleanupList)) cleanupKept.add(e.url);
+    renderCleanup();
+  });
+  $('cleanup-reset').addEventListener('click', () => {
+    cleanupFilter = { ...EMPTY_CLEANUP };
+    cleanupKept.clear();
+    $<HTMLInputElement>('cleanup-match').value = '';
+    $<HTMLInputElement>('cleanup-keep').value = '';
+    from.value = '';
+    to.value = '';
+    renderCleanup();
+  });
+
+  $('cleanup-remove').addEventListener('click', askCleanupRemove);
+  $('cleanup-cancel').addEventListener('click', () => {
+    closeCleanupConfirm();
+    $('cleanup-remove').focus();
+  });
+  $('cleanup-really').addEventListener('click', () => void removeCleanup());
+  $('cleanup-confirm').addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    closeCleanupConfirm();
+    $('cleanup-remove').focus();
+  });
+  $('cleanup-undo').addEventListener('click', () => void undoCleanup());
+  cleanupClock = holdableResult($('cleanup-result'), hideCleanupResult);
 }
 
 /* ---------------- Session ---------------- */
@@ -2077,16 +2499,10 @@ async function initUrls(): Promise<void> {
   $('add-undo-inline').addEventListener('click', () => void undoAdd());
   // The clock stops while the user is on the line — hovering it, or tabbed to
   // its Undo — and starts again in full once they leave.
-  const result = $('add-result');
-  const holdResult = () => clearTimeout(addResultTimer);
-  const releaseResult = () => {
-    if (result.hidden || result.matches(':hover') || result.contains(document.activeElement)) return;
-    armAddResultTimer();
-  };
-  result.addEventListener('pointerenter', holdResult);
-  result.addEventListener('focusin', holdResult);
-  result.addEventListener('pointerleave', releaseResult);
-  result.addEventListener('focusout', () => setTimeout(releaseResult));
+  addResultClock = holdableResult($('add-result'), () => {
+    hideAddResult();
+    lastAdded = [];
+  });
   // Typing the next paste retires the last add's Undo: the line describes a press
   // that is no longer the latest thing on this box.
   $('urls-paste').addEventListener('input', () => {
@@ -2107,16 +2523,16 @@ async function initUrls(): Promise<void> {
   });
 
   // Stale postings out in one press, with an Undo — tombstoned like every removal.
-  // The Undo logs them done again; `finishedAt` passes over that, so they come
-  // back stale, not as this batch's.
+  // The Undo (`restoreUrls`) logs them done again just after the tombstone;
+  // `finishedAt` passes over that, so they come back stale, not as this batch's.
   $('remove-stale').addEventListener('click', async () => {
     const urls = staleUrls(await getJobUrls(), staleLine);
     if (urls.length === 0) return;
-    await mutateJobUrls((all) => urls.reduce((list, url) => deleteUrl(list, url), all));
+    await mutateJobUrls((all) => deleteUrls(all, urls));
     shownCount = PAGE_SIZE;
     await renderQueue();
     showToast(`Removed ${urls.length} stale posting${urls.length === 1 ? '' : 's'}`, 'Undo', async () => {
-      await mutateJobUrls((all) => urls.reduce((list, url) => applyStatus(list, url, 'done'), all));
+      await mutateJobUrls((all) => restoreUrls(all, urls.map((url) => ({ url, status: 'done' }))));
       await renderQueue();
     });
   });
@@ -2152,7 +2568,7 @@ async function initUrls(): Promise<void> {
     // Tombstone rather than truncate. A bare `saveJobUrls([])` is undone by the
     // next sync — the other device still holds every entry, and a union can only
     // grow — so the clear would appear to work and then silently reverse itself.
-    await mutateJobUrls((all) => all.reduce((list, e) => deleteUrl(list, e.url), all));
+    await mutateJobUrls((all) => deleteUrls(all, all.map((e) => e.url)));
     confirmBox.hidden = true;
     shownCount = PAGE_SIZE;
     await renderQueue();
@@ -2161,6 +2577,7 @@ async function initUrls(): Promise<void> {
 
   document.addEventListener('click', () => closeAllMenus());
 
+  initCleanup();
   await renderQueue();
 }
 

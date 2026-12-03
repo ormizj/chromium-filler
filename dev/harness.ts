@@ -82,6 +82,10 @@ async function bootPage(name: 'popup' | 'options'): Promise<void> {
     documents: 'profile&at=cv-section',
     // The Postings view: New · Done · Stale chips, the Stale tile, Remove stale.
     postings: 'queue&at=postings-section',
+    // Clean up: "linkedin" typed into Link has, one row unticked; and right after
+    // its Remove, the line with the Undo.
+    cleanup: 'queue&at=cleanup-section',
+    'cleanup-removed': 'queue&at=cleanup-section',
     // The Sync tab, at its "What syncs" lists.
     sync: 'sync&at=sync-scope-heading',
   };
@@ -107,6 +111,33 @@ async function bootPage(name: 'popup' | 'options'): Promise<void> {
       if (!document.body.dataset.ready) return;
       obs.disconnect();
       void add();
+    }).observe(document.body, { attributes: true, attributeFilter: ['data-ready'] });
+  }
+
+  // Clean up as a user leaves it: a site typed into "Link has" and one match
+  // unticked — and, for `cleanup-removed`, Remove pressed (its line goes after
+  // ADD_RESULT_MS; hover it to keep it for a screenshot).
+  if (state === 'cleanup' || state === 'cleanup-removed') {
+    const clean = () => {
+      const match = document.getElementById('cleanup-match') as HTMLInputElement | null;
+      if (!match) return;
+      match.value = 'linkedin';
+      match.dispatchEvent(new Event('input', { bubbles: true }));
+      const tick = document.querySelector<HTMLInputElement>('#cleanup-list .cleanup-tick');
+      if (tick) {
+        tick.checked = false;
+        tick.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      if (state === 'cleanup-removed') {
+        document.getElementById('cleanup-remove')?.click();
+        document.getElementById('cleanup-really')?.click();
+      }
+    };
+    if (document.body.dataset.ready) clean();
+    else new MutationObserver((_, obs) => {
+      if (!document.body.dataset.ready) return;
+      obs.disconnect();
+      clean();
     }).observe(document.body, { attributes: true, attributeFilter: ['data-ready'] });
   }
 

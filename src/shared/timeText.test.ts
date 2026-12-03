@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { formatDay, formatDayTime, timeAgo } from './timeText';
+import { formatDay, formatDayTime, relativeDay, timeAgo } from './timeText';
 
 const NOW = Date.UTC(2026, 10, 16, 12, 0, 0); // 16 Nov 2026, 12:00 UTC
 const MIN = 60_000;
@@ -20,6 +20,28 @@ describe('timeAgo — how long ago, in the words a badge has room for', () => {
   it('says "yesterday", then gives the day', () => {
     expect(timeAgo(NOW - 30 * HOUR, NOW)).toBe('yesterday');
     expect(timeAgo(NOW - 5 * 24 * HOUR, NOW, 'en-US')).toBe(formatDay(NOW - 5 * 24 * HOUR, NOW, 'en-US'));
+  });
+});
+
+describe('relativeDay — how many days back, in words', () => {
+  const now = new Date(2026, 11, 3, 9, 0).getTime();
+  const back = (days: number, hour = 12) => new Date(2026, 11, 3 - days, hour).getTime();
+
+  it('counts calendar days, not 24-hour spans', () => {
+    expect(relativeDay(back(0, 1), now)).toBe('today');
+    expect(relativeDay(back(1, 23), now)).toBe('yesterday');
+    expect(relativeDay(back(5), now)).toBe('5 days ago');
+    expect(relativeDay(back(13), now)).toBe('13 days ago');
+  });
+
+  it('counts weeks past a fortnight, then gives the day', () => {
+    expect(relativeDay(back(14), now)).toBe('2 weeks ago');
+    expect(relativeDay(back(40), now)).toBe('5 weeks ago');
+    expect(relativeDay(back(70), now, 'en-US')).toBe('Sep 24');
+  });
+
+  it('gives the day for a time ahead of this clock', () => {
+    expect(relativeDay(back(-2), now, 'en-US')).toBe('Dec 5');
   });
 });
 

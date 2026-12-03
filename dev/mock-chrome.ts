@@ -51,17 +51,23 @@ const FRESH = new URLSearchParams(location.search).get('state') === 'fresh';
  * exist only there.
  */
 const LONG = ['questions-long', 'answers-long'].includes(new URLSearchParams(location.search).get('state') ?? '');
+/**
+ * States that act on the store as they load — Clean up types a filter and presses
+ * Remove — start from the full seed every time, or the second load would find the
+ * first one's postings already gone.
+ */
+const RESEED = ['cleanup', 'cleanup-removed'].includes(new URLSearchParams(location.search).get('state') ?? '');
 
 /** Seed realistic data on first run so the UI isn't empty. */
 function seedIfEmpty(): void {
   const all = readAll();
   // Versioned: bump it whenever the seed's shape changes, or a browser that ran the
   // harness before keeps the old store and shows none of the new data.
-  const mode = FRESH ? 'fresh' : LONG ? 'long-v1' : 'full-v10';
+  const mode = FRESH ? 'fresh' : LONG ? 'long-v2' : 'full-v11';
   // Keyed on the mode, not on a bare flag: the two share one localStorage, so
   // `?state=fresh` would otherwise inherit whatever the last page seeded — and
   // the page after it would inherit the empty store.
-  if (all.__seeded === mode) return;
+  if (all.__seeded === mode && !RESEED) return;
   if (FRESH) { writeAll({ __seeded: mode }); return; }
   if (LONG) { writeAll({ __seeded: mode, ...longSeed() }); return; }
   writeAll({
@@ -173,16 +179,21 @@ const BATCH_START = Date.now() - 4 * 3600_000;
 
 /**
  * Fourteen postings: four done in this batch, five done days ago (Stale — its
- * filter, its tile and Remove stale), five waiting.
+ * filter, its tile and Remove stale), five waiting, added in two presses of "Add
+ * to the queue" (Clean up's Batch list). Every fourth is a LinkedIn link, for
+ * Clean up's site chips and "Link has".
  */
 function seedJobUrls(): JobUrlEntry[] {
-  const hosts = ['boards.example', 'jobs.acme.test', 'careers.widget.dev'];
+  const hosts = ['boards.example', 'jobs.acme.test', 'careers.widget.dev', 'www.linkedin.com'];
   const now = Date.now();
   const day = 24 * 3600_000;
   return Array.from({ length: 14 }, (_, i) => {
     const stale = i >= 4 && i < 9;
-    const added = stale ? now - (i - 2) * day : now - i * 3600_000;
-    const entry = makeEntry(`https://${hosts[i % hosts.length]}/postings/${1000 + i}`, added);
+    // The waiting five: three from one paste nine hours ago, two from one at twelve.
+    const added = stale ? now - (i - 2) * day : i >= 12 ? now - 12 * 3600_000 : i >= 9 ? now - 9 * 3600_000 : now - i * 3600_000;
+    const host = hosts[i % hosts.length];
+    const path = host === 'www.linkedin.com' ? `jobs/view/${38000 + i}` : `postings/${1000 + i}`;
+    const entry = makeEntry(`https://${host}/${path}`, added);
     if (i < 4 || stale) return applyStatus([entry], entry.url, 'done', added + 600_000)[0];
     return entry;
   });

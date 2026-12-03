@@ -18,6 +18,8 @@ import type { JobUrlStatus, LearnNote, LearnVerb, MatchConfidence } from './type
 import { derivePhoneParts } from './phoneParts';
 import type { SyncBadgeState } from './syncBadge';
 import type { JobView } from './jobUrls';
+import type { AddBatch, CleanupPreset } from './cleanup';
+import { daysBack, formatDayTime, relativeDay } from './timeText';
 
 export interface StatusText {
   /** Capitalised, for the stat-tile caption: "Filled" / "To check" / "New". */
@@ -153,6 +155,53 @@ export function addedText(added: number, already: number): { title: string; deta
     title: `Added ${links(added)} to the queue`,
     detail: already === 0 ? '' : `${already} ${already === 1 ? 'was' : 'were'} already in it.`,
   };
+}
+
+/** What one press of Clean up's Remove took out — the line beside it, with its Undo. */
+export function removedText(n: number): string {
+  return `Removed ${n} posting${n === 1 ? '' : 's'}`;
+}
+
+/** Clean up's count above the preview: what matches, and what is ticked when not all of it. */
+export function cleanupSummary(matched: number, ticked: number): string {
+  if (matched === 0) return 'Nothing matches';
+  const head = `${matched} posting${matched === 1 ? ' matches' : 's match'}`;
+  return ticked === matched ? head : `${head} · ${ticked} ticked`;
+}
+
+/** The chips under Clean up's Added dates. */
+export const CLEANUP_PRESET_LABELS: Record<CleanupPreset, string> = {
+  today: 'Today',
+  week: 'Last 7 days',
+  month: 'Last 30 days',
+  overWeek: 'Over a week ago',
+  overMonth: 'Over a month ago',
+};
+
+/**
+ * Clean up's Added range in words, under the date boxes: `from` is the first
+ * day's start, `before` the start of the day after the last (either may be open).
+ * Empty with neither set — every posting, nothing to say.
+ */
+export function addedRangeText(from: number | undefined, before: number | undefined, now: number = Date.now()): string {
+  const last = before === undefined ? undefined : before - 1;
+  if (from === undefined && last === undefined) return '';
+  if (from !== undefined && last !== undefined) {
+    if (last < from) return 'No day is both after the first date and before the second';
+    if (daysBack(from, now) === daysBack(last, now)) return `Added ${relativeDay(from, now)}`;
+    return `Added between ${relativeDay(from, now)} and ${relativeDay(last, now)}`;
+  }
+  if (from !== undefined) {
+    const days = daysBack(from, now);
+    if (days <= 0) return 'Added today';
+    return `Added in the last ${days + 1} days`;
+  }
+  return `Added ${relativeDay(last!, now)} or earlier`;
+}
+
+/** One batch in Clean up's Batch list: one press of "Add to the queue". */
+export function batchLabel(batch: AddBatch, now: number = Date.now(), locale?: string): string {
+  return `${formatDayTime(batch.at, now, locale)} · ${batch.count} link${batch.count === 1 ? '' : 's'}`;
 }
 
 /**

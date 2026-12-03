@@ -890,6 +890,136 @@ label.fld.inline input {
   margin-top: var(--space-4);
 }
 
+/* ---------------- Clean up ---------------- */
+
+/* The filters as a two-column form — the words on the left, the control on the
+   right — and one column on a phone, each word over its control. */
+.cleanup-grid {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-4) var(--space-5);
+  margin-top: var(--space-5);
+}
+/* Each word sits on its control's first line, a tap tall, not on the middle of a
+   control with site chips under it. */
+.cleanup-k {
+  display: flex;
+  align-items: center;
+  min-height: var(--tap);
+  font-size: var(--text-md);
+  font-weight: 500;
+  color: var(--muted);
+}
+.cleanup-grid .filters {
+  align-items: center;
+  margin-top: 0;
+}
+#cleanup-status {
+  min-height: var(--tap);
+}
+.cleanup-v {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.cleanup-range {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.cleanup-range input {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.cleanup-range-to {
+  flex: 0 0 auto;
+  font-size: var(--text-md);
+  color: var(--muted);
+}
+/* A filter's explanation opens under its row, across both columns (`initCleanup`). */
+.cleanup-grid > .cleanup-help {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.cleanup-note {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.cleanup-note[hidden] {
+  display: none;
+}
+#cleanup-sites[hidden] {
+  display: none;
+}
+@media (max-width: 640px) {
+  .cleanup-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+  }
+  .cleanup-k {
+    min-height: 0;
+  }
+  .cleanup-k:not(:first-child) {
+    margin-top: var(--space-3);
+  }
+}
+
+/* What one press would do, above the list it describes. */
+.cleanup-summary {
+  flex: 1 1 auto;
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--fg);
+}
+.cleanup-ticks {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+/* Quiet buttons stay quiet when there is nothing for them to do: the page's
+   disabled button is an inset box, which here read as a pressed one. */
+.cleanup-ticks button:disabled {
+  background: none;
+  border-color: transparent;
+}
+
+/* A preview row: the tick, then the posting as the Postings list draws it. An
+   unticked row stays, faded, so the user can see what Remove will leave. */
+.cleanup-list li {
+  cursor: default;
+}
+.cleanup-list li.kept .meta {
+  opacity: 0.55;
+}
+.cleanup-list input.cleanup-tick {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  min-height: 20px;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+}
+/* The tick's target is a full tap, overlapping the row's own padding. */
+.cleanup-tickbox {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--tap);
+  min-height: var(--tap);
+  margin: calc(-1 * var(--space-3)) calc(-1 * var(--space-3)) calc(-1 * var(--space-3)) calc(-1 * var(--space-4));
+  cursor: pointer;
+}
+#cleanup-more[hidden] {
+  display: none;
+}
+
 /* ---------------- Section switch ---------------- */
 
 /* One section of a long tab at a time (Profile, Questions), so the way back is the

@@ -5,7 +5,7 @@
  */
 
 /** Lower case, no diacritics ("Résumé" is "resume"), no quote marks, one space. */
-function simplify(text: string): string {
+export function foldText(text: string): string {
   return text
     .normalize('NFD').replace(/[̀-ͯ]/g, '')
     .replace(/[“”„‘’'"«»]/g, '')
@@ -20,9 +20,9 @@ function simplify(text: string): string {
  * decides nothing about a form (where matching is exact and fails closed).
  */
 export function matchesQuery(texts: Array<string | undefined>, query: string): boolean {
-  const words = simplify(query).split(' ').filter(Boolean);
+  const words = foldText(query).split(' ').filter(Boolean);
   if (!words.length) return true;
-  const hay = simplify(texts.filter(Boolean).join(' \n '));
+  const hay = foldText(texts.filter(Boolean).join(' \n '));
   return words.every((w) => hay.includes(w));
 }
 

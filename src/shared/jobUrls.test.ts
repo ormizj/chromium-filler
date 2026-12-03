@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   ALL_JOB_STATUSES, addUrls, applyStatus, deleteUrl, finishOnClose, jobUrlStats, makeEntry,
   normalizeEntry, pruneTombstones, recordStatus, removeUrl, statusForUrl, TOMBSTONE_TTL_MS,
-  visibleUrls, lastAddedAt, finishedAt, jobView, staleSince, staleUrls,
+  visibleUrls, lastAddedAt, finishedAt, jobView, staleSince, staleUrls, deleteUrls, restoreUrls,
 } from './jobUrls';
 import type { JobUrlEntry } from './types';
 
@@ -102,6 +102,65 @@ describe('lastAddedAt — the order the posting list shows', () => {
   it('is not moved by finishing it', () => {
     const [e] = applyStatus(addUrls([], ['https://x.com/1'], 1000).list, 'https://x.com/1', 'done', 5000);
     expect(lastAddedAt(e)).toBe(1000);
+  });
+
+  /**
+   * An Undo of a removal is not a re-add: the posting goes back to its place in
+   * the list and in its batch, instead of jumping to the top as "added now".
+   */
+  it('is not moved by a removal and its Undo', () => {
+    const removed = deleteUrl(addUrls([], ['https://x.com/1'], 1000).list, 'https://x.com/1', 2000);
+    const [e] = restoreUrls(removed, [{ url: 'https://x.com/1', status: 'new' }]);
+    expect(e.status).toBe('new');
+    expect(lastAddedAt(e)).toBe(1000);
+  });
+});
+
+describe('deleteUrls — many tombstones in one pass', () => {
+  it('tombstones exactly the given postings at one time, and leaves the rest alone', () => {
+    const { list } = addUrls([], ['a://1', 'a://2', 'a://3'], 0);
+    const out = deleteUrls(list, ['a://1', 'a://3'], 10);
+    expect(out.map((e) => e.status)).toEqual(['deleted', 'new', 'deleted']);
+    expect(out[0].history.at(-1)).toEqual({ status: 'deleted', at: 10 });
+    expect(out[1]).toBe(list[1]);
+  });
+
+  it('logs nothing for a posting already removed', () => {
+    const once = deleteUrls(addUrls([], ['a://1'], 0).list, ['a://1'], 10);
+    expect(deleteUrls(once, ['a://1'], 20)[0].history).toHaveLength(2);
+  });
+});
+
+describe('restoreUrls — the Undo of a removal', () => {
+  const build = () => {
+    let { list } = addUrls([], ['a://new', 'a://done'], 0);
+    list = applyStatus(list, 'a://done', 'done', 100);
+    return list;
+  };
+
+  it('puts each posting back in its own previous status, just after its tombstone', () => {
+    const removed = deleteUrls(build(), ['a://new', 'a://done'], 1000);
+    const back = restoreUrls(removed, [
+      { url: 'a://new', status: 'new' }, { url: 'a://done', status: 'done' },
+    ]);
+    expect(back.map((e) => e.status)).toEqual(['new', 'done']);
+    expect(back[0].history.at(-1)).toEqual({ status: 'new', at: 1001 });
+    expect(finishedAt(back[1])).toBe(100);
+  });
+
+  /** Re-added (or restored) meanwhile, on this device or another: the later word stands. */
+  it('leaves alone a posting whose last word is no longer that removal', () => {
+    let list = deleteUrls(build(), ['a://new'], 1000);
+    list = addUrls(list, ['a://new'], 2000).list;
+    const back = restoreUrls(list, [{ url: 'a://new', status: 'new' }]);
+    expect(back[0].history).toHaveLength(3);
+    expect(lastAddedAt(back[0])).toBe(2000);
+  });
+
+  it('keeps a stale posting stale', () => {
+    const removed = deleteUrls(build(), ['a://done'], 1000);
+    const [, done] = restoreUrls(removed, [{ url: 'a://done', status: 'done' }]);
+    expect(jobView(done, 500)).toBe('stale');
   });
 });
 

@@ -9,7 +9,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   adoptChildTab, onTabClosed, openUrls, queueTab, sessionState, skipUrl, startSession, stopSession, urlForTab,
 } from './session';
-import { addUrls } from '../shared/jobUrls';
+import { addUrls, deleteUrls } from '../shared/jobUrls';
 import { getJobUrls, getQueueBatchStart, getSettings, saveJobUrls, saveSettings } from '../shared/storage';
 import type { JobLogStatus } from '../shared/types';
 import { closeTab, openTabs, resetChromeMock } from '../../test/setup';
@@ -216,6 +216,22 @@ describe('skipUrl', () => {
     await settled(skipUrl(url));
 
     expect((await statuses())[url]).toBe('done');
+    expect(openTabs.has(tab)).toBe(false);
+  });
+
+  /**
+   * Removed in Options → Queue (Clean up) while its tab was still open: Skip on
+   * that tab closes it and moves on, but does not bring the posting back as done.
+   */
+  it('leaves a posting removed meanwhile removed, and still closes its tab', async () => {
+    await seed(2);
+    await settled(startSession(1));
+    const [[tab, url]] = await sessionTabs();
+    await saveJobUrls(deleteUrls(await getJobUrls(), [url], 2000));
+
+    await settled(skipUrl(url, tab));
+
+    expect((await statuses())[url]).toBe('deleted');
     expect(openTabs.has(tab)).toBe(false);
   });
 });

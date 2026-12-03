@@ -45,6 +45,7 @@
           <div class="seg" role="tablist" aria-label="Queue sections">
             <button type="button" class="seg-btn" role="tab" aria-selected="true" data-sections="urls-section import-section">Queue</button>
             <button type="button" class="seg-btn" role="tab" aria-selected="false" data-sections="postings-section">Postings <span class="seg-n cf-count" id="seg-n-postings"></span></button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-sections="cleanup-section">Clean up</button>
           </div>
           <!-- First-run checklist. Built by options.ts because every step's tick
                is read from storage — a static list would lie the moment one of
@@ -123,6 +124,74 @@
             <button id="clear-cancel">Cancel</button>
             <button id="clear-really" class="btn-danger">Delete</button>
           </div>
+        </section>
+
+        <!-- Remove a slice of the queue: every filter narrows one list, the list is
+             exactly what Remove takes (untick a row to keep it), and Remove has an
+             Undo beside it. Built by options.ts (`renderCleanup`) from module state,
+             because the list redraws on every storage change while a queue runs. -->
+        <section id="cleanup-section" hidden>
+          <h2 id="cleanup-heading">Clean up</h2>
+          <p class="hint"></p>
+          <!-- Each name's words are one span: the name is a flex box (centred on its
+               control's first line), and the `?` that trailHelp binds to the last word
+               would otherwise split the words into two flex items and eat the space. -->
+          <div class="cleanup-grid">
+            <span class="cleanup-k" id="cleanup-status-label"><span>Status</span></span>
+            <div class="filters" id="cleanup-status" role="group" aria-labelledby="cleanup-status-label"></div>
+
+            <label class="cleanup-k" id="cleanup-match-label" for="cleanup-match"><span>Link has</span></label>
+            <div class="cleanup-v">
+              <input type="search" id="cleanup-match" autocomplete="off" placeholder="linkedin, indeed" />
+              <div class="filters" id="cleanup-sites" role="group" aria-label="Sites in the queue"></div>
+            </div>
+
+            <label class="cleanup-k" id="cleanup-keep-label" for="cleanup-keep"><span>Keep if</span></label>
+            <input type="search" id="cleanup-keep" autocomplete="off" placeholder="remote" />
+
+            <label class="cleanup-k" id="cleanup-added-label" for="cleanup-from"><span>Added</span></label>
+            <!-- Either end may be left empty: "to Nov 20" is everything up to it. The
+                 chips fill the boxes; the line under them says the range in words. -->
+            <div class="cleanup-v">
+              <div class="cleanup-range">
+                <input type="date" id="cleanup-from" aria-label="Added from" />
+                <span class="cleanup-range-to">to</span>
+                <input type="date" id="cleanup-to" aria-label="Added to" />
+              </div>
+              <div class="filters" id="cleanup-ages" role="group" aria-label="Added, in one press"></div>
+              <p id="cleanup-range-text" class="cleanup-note" aria-live="polite" hidden></p>
+            </div>
+
+            <label class="cleanup-k" id="cleanup-batch-label" for="cleanup-batch"><span>Batch</span></label>
+            <select id="cleanup-batch"></select>
+          </div>
+
+          <!-- Above the list, so a long preview never pushes the button out of reach. -->
+          <div class="row cleanup-bar">
+            <span id="cleanup-summary" class="cleanup-summary" role="status" aria-live="polite"></span>
+            <span class="cleanup-ticks">
+              <button id="cleanup-tick-all" class="btn-ghost">Tick all</button>
+              <button id="cleanup-untick-all" class="btn-ghost">Untick all</button>
+              <button id="cleanup-reset" class="btn-ghost">Clear filters</button>
+            </span>
+            <button id="cleanup-remove" class="btn-danger">Remove</button>
+            <!-- What one press removed, with the way back — held like #add-result. -->
+            <span id="cleanup-result" class="add-result" hidden>
+              <span id="cleanup-result-text" role="status" aria-live="polite"></span>
+              <button id="cleanup-undo" class="btn-ghost">Undo</button>
+            </span>
+          </div>
+
+          <!-- Remove asks first: how many, and that sync takes them out on the other
+               browser too. The count follows the list while this is open. -->
+          <div id="cleanup-confirm" class="confirm" hidden>
+            <span class="label" id="cleanup-confirm-label"></span>
+            <button id="cleanup-cancel">Cancel</button>
+            <button id="cleanup-really" class="btn-danger">Remove</button>
+          </div>
+
+          <ul id="cleanup-list" class="urls cleanup-list"></ul>
+          <p id="cleanup-more" class="hint" hidden></p>
         </section>
 
       </div>

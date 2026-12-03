@@ -10,7 +10,9 @@ import { describe, it, expect } from 'vitest';
 import {
   ACTION_LABELS, FLOW_TEXT, JOB_STATUS_LABELS, STATUS_TEXT,
   addedText, phoneSplitLines, pillText, queueChipText, type ActionKey,
+  removedText, cleanupSummary, batchLabel, addedRangeText, CLEANUP_PRESET_LABELS,
 } from './labels';
+import { CLEANUP_PRESETS } from './cleanup';
 import { STATUS_LABELS } from './fieldStatus';
 import { DOT_LEGEND } from './help';
 import { ALL_JOB_STATUSES } from './jobUrls';
@@ -79,6 +81,43 @@ describe('queueChipText', () => {
   it('carries the position, and stays short', () => {
     expect(queueChipText(4, 12)).toBe('Queue · 4/12');
     expect(queueChipText(0, 0)).toBe('Queue');
+  });
+});
+
+describe('Clean up — what the view says', () => {
+  it('counts what one press of Remove took out', () => {
+    expect(removedText(1)).toBe('Removed 1 posting');
+    expect(removedText(42)).toBe('Removed 42 postings');
+  });
+
+  it('says how many match, and how many of them are ticked when not all are', () => {
+    expect(cleanupSummary(0, 0)).toBe('Nothing matches');
+    expect(cleanupSummary(5, 5)).toBe('5 postings match');
+    expect(cleanupSummary(1, 1)).toBe('1 posting matches');
+    expect(cleanupSummary(42, 40)).toBe('42 postings match · 40 ticked');
+  });
+
+  it('says the Added range in words, whichever ends are set', () => {
+    const now = new Date(2026, 11, 3, 15).getTime();
+    const day = (d: number) => new Date(2026, 11, d).getTime();
+    expect(addedRangeText(undefined, undefined, now)).toBe('');
+    expect(addedRangeText(day(3), undefined, now)).toBe('Added today');
+    expect(addedRangeText(day(27 - 30), undefined, now)).toBe('Added in the last 7 days');
+    expect(addedRangeText(undefined, day(3 - 7), now)).toBe('Added 8 days ago or earlier');
+    expect(addedRangeText(undefined, day(3), now)).toBe('Added yesterday or earlier');
+    expect(addedRangeText(day(3 - 12), day(3 - 2), now)).toBe('Added between 12 days ago and 3 days ago');
+    expect(addedRangeText(day(2), day(3), now)).toBe('Added yesterday');
+    expect(addedRangeText(day(4), day(3), now)).toBe('No day is both after the first date and before the second');
+  });
+
+  it('words every Added chip', () => {
+    for (const key of CLEANUP_PRESETS) expect(CLEANUP_PRESET_LABELS[key]).toBeTruthy();
+  });
+
+  it('names a batch by its day and time and how many links are left in it', () => {
+    const at = new Date(2026, 11, 3, 14, 5).getTime();
+    expect(batchLabel({ at, count: 5 }, at, 'en-US')).toBe('Dec 3, 02:05 PM · 5 links');
+    expect(batchLabel({ at, count: 1 }, at, 'en-US')).toMatch(/· 1 link$/);
   });
 });
 

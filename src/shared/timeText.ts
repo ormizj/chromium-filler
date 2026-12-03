@@ -40,3 +40,28 @@ export function timeAgo(ts: number, now: number = Date.now(), locale?: string): 
   if (age < 48 * HOUR) return 'yesterday';
   return formatDay(ts, now, locale);
 }
+
+/** Midnight at the start of `ts`'s day on this machine. */
+function startOfDay(ts: number): number {
+  const d = new Date(ts);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+
+/** Whole calendar days from `ts`'s day back to `now`'s: 0 today, 1 yesterday. */
+export function daysBack(ts: number, now: number = Date.now()): number {
+  return Math.round((startOfDay(now) - startOfDay(ts)) / (24 * HOUR));
+}
+
+/**
+ * A day in words, counted in calendar days: "today", "yesterday", "5 days ago",
+ * "3 weeks ago" — then, past eight weeks (or for a day ahead of this clock), the
+ * day itself, because "41 weeks ago" is a sum the reader has to do.
+ */
+export function relativeDay(ts: number, now: number = Date.now(), locale?: string): string {
+  const days = daysBack(ts, now);
+  if (days < 0 || days >= 56) return formatDay(ts, now, locale);
+  if (days === 0) return 'today';
+  if (days === 1) return 'yesterday';
+  if (days < 14) return `${days} days ago`;
+  return `${Math.floor(days / 7)} weeks ago`;
+}

@@ -152,13 +152,31 @@ export function addUrls(
 }
 
 /**
+ * How long after its tombstone an Undo logs the posting's old status: one
+ * millisecond, exactly. A hand cannot re-add a link that fast, so a `new` that
+ * close behind a `deleted` is known to be an Undo (`restoreUrls`), not a re-add.
+ */
+export const RESTORE_GAP_MS = 1;
+
+/** A status event that is the Undo of the removal logged just before it. */
+function isRestore(history: JobUrlEntry['history'], i: number): boolean {
+  const prev = history[i - 1];
+  return !!prev && prev.status === 'deleted' && history[i].at - prev.at === RESTORE_GAP_MS;
+}
+
+/**
  * When a posting last joined the queue: its latest `new` event, else `addedAt`.
  * The posting list sorts newest first on this, so a link added again after a
- * removal sits with today's imports rather than where it first was.
+ * removal sits with today's imports rather than where it first was — and one
+ * press of "Add to the queue" stamps every link it adds with one time, which is
+ * what the Clean up view's batches are (`addBatches`).
+ *
+ * The Undo of a removal is passed over (`isRestore`): it puts the posting back
+ * where it was, in its own batch, instead of dating it to now.
  */
 export function lastAddedAt(entry: JobUrlEntry): number {
   for (let i = entry.history.length - 1; i >= 0; i--) {
-    if (entry.history[i].status === 'new') return entry.history[i].at;
+    if (entry.history[i].status === 'new' && !isRestore(entry.history, i)) return entry.history[i].at;
   }
   return entry.addedAt;
 }
@@ -253,6 +271,54 @@ export function deleteUrl(
   now: number = Date.now(),
 ): JobUrlEntry[] {
   return applyStatus(list, url, 'deleted', now);
+}
+
+/**
+ * Tombstone many postings in one pass, all at one time — Clean up, Remove stale,
+ * Clear all. One read and one write of the list, rather than a whole-list map per
+ * link: the background writes the same list as queue tabs close, and the shorter
+ * the read-modify-write, the smaller the window for either side to lose the other's.
+ */
+export function deleteUrls(
+  list: JobUrlEntry[],
+  urls: Iterable<string>,
+  now: number = Date.now(),
+): JobUrlEntry[] {
+  const doomed = new Set(urls);
+  if (doomed.size === 0) return list;
+  return list.map((entry) => {
+    if (!doomed.has(entry.url)) return entry;
+    const e = normalizeEntry(entry);
+    if (e.status === 'deleted') return e;
+    return { ...e, status: 'deleted', updatedAt: now, history: [...e.history, { status: 'deleted', at: now }] };
+  });
+}
+
+/** A posting as it was before a removal: what its Undo puts back. */
+export interface RemovedPosting {
+  url: string;
+  status: JobLogStatus;
+}
+
+/**
+ * The Undo of a removal: each posting goes back to **its own** previous status,
+ * logged `RESTORE_GAP_MS` after its tombstone — so `lastAddedAt` and `finishedAt`
+ * both know it for an Undo, and the posting keeps its place, its batch and its
+ * staleness. A posting whose last word is no longer that tombstone (re-added, or
+ * restored, meanwhile — here or on the other device) is left as it is.
+ */
+export function restoreUrls(list: JobUrlEntry[], removed: RemovedPosting[]): JobUrlEntry[] {
+  const before = new Map(removed.map((r) => [r.url, r.status]));
+  if (before.size === 0) return list;
+  return list.map((entry) => {
+    const status = before.get(entry.url);
+    if (status === undefined) return entry;
+    const e = normalizeEntry(entry);
+    const last = e.history.at(-1);
+    if (e.status !== 'deleted' || !last || last.status !== 'deleted') return entry;
+    const at = last.at + RESTORE_GAP_MS;
+    return { ...e, status, updatedAt: at, history: [...e.history, { status, at }] };
+  });
 }
 
 /**

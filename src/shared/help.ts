@@ -262,7 +262,7 @@ export const DEVICE_ONLY_TEXT: ScopeLine[] = [
 
 export type ConceptKey =
   | 'howItWorks' | 'neverSubmits' | 'learning' | 'fieldMenu' | 'customFields' | 'dots'
-  | 'coverLetter' | 'leftAlone' | 'sessions' | 'queueChip' | 'done'
+  | 'coverLetter' | 'leftAlone' | 'sessions' | 'queueChip' | 'done' | 'cleanup'
   | 'alreadyDone' | 'syncClient' | 'phoneParts' | 'latinNames';
 
 /**
@@ -530,6 +530,14 @@ export const CONCEPT_HELP: Record<ConceptKey, HelpEntry> = {
       + 'application went in.',
     when: 'You want to know what the two words in the queue mean.',
   },
+  cleanup: {
+    title: 'Clean up the queue',
+    short: 'Pick postings by status, site, words in the link, dates or batch, check the list, then remove them.',
+    body: 'Set the filters you need; a posting is listed only if it passes all of them. The list '
+      + 'is exactly what Remove takes — untick a row to keep it. Remove asks first, and can be '
+      + 'undone.',
+    when: 'A site you have stopped applying through, an old paste, or a pile of finished postings.',
+  },
   alreadyDone: {
     title: 'This posting is already done',
     short: 'You finished it earlier; Skip has nothing left to do.',
@@ -597,6 +605,50 @@ export const CONCEPT_HELP: Record<ConceptKey, HelpEntry> = {
     when: 'The file is only ever attached to an upload the page names as a cover '
       + 'letter. An unlabelled file input is treated as the CV, never as this — '
       + 'attaching the wrong document is worse than leaving a row for you to fill.',
+  },
+};
+
+/** The filters of Options → Queue → Clean up, each explained behind its own `?`. */
+export type CleanupFilterKey = 'status' | 'match' | 'keep' | 'added' | 'batch';
+
+/**
+ * How each Clean up filter decides, in the words its `?` opens on. Typed by the
+ * filter, so a new one fails typecheck until it is explained. Exact about the
+ * matching (`shared/cleanup.ts`): these say what a press of Remove will take.
+ */
+export const CLEANUP_HELP: Record<CleanupFilterKey, HelpEntry> = {
+  status: {
+    title: 'Status',
+    body: 'New postings are still waiting. Done ones were finished since your latest queue '
+      + 'started, and Stale ones before it. The number on each chip is how many postings that '
+      + 'choice would take.',
+  },
+  match: {
+    title: 'Link has',
+    body: 'Takes every posting whose link contains any of these words, separated by commas. '
+      + 'Capitals and accents do not matter, and a word also matches inside a longer one: dev '
+      + 'takes developer too. Leave it empty to take every posting.',
+    example: 'linkedin, indeed',
+  },
+  keep: {
+    title: 'Keep if',
+    body: 'Keeps a posting when the part of its link after the site name contains any of these '
+      + 'words. With remote, remotework.co.il/jobs/remote-dev is kept, but '
+      + 'remotework.co.il/jobs/123 is not.',
+    when: 'You are clearing out a site but want a few of its postings. For a single posting, '
+      + 'untick its row instead.',
+    example: 'remote, senior',
+  },
+  added: {
+    title: 'Added',
+    body: 'Takes postings added between these two days, both included. Leave a box empty for no '
+      + 'limit on that side, or tap a chip such as Last 7 days.',
+  },
+  batch: {
+    title: 'Batch',
+    body: 'Each press of “Add to the queue” is one batch, listed by when you pressed it. Pick one '
+      + 'to take only the links that press added.',
+    when: 'A paste you regret, without touching the links you added before or after it.',
   },
 };
 
