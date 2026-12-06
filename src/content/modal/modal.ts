@@ -18,7 +18,7 @@ import type { FieldMatch, LearnNote, MatchConfidence } from '../../shared/types'
 import type { SessionState } from '../../shared/messages';
 import { STATUS_LABELS, matchStatus } from '../../shared/fieldStatus';
 import {
-  ACTION_LABELS, PILL_ARIA, QUEUE_CONTROL_ARIA, STATUS_TEXT, SWITCH_ARIA, learnText, pillText, queueStateText,
+  ACTION_LABELS, PILL_ARIA, QUEUE_CONTROL_ARIA, STATUS_TEXT, SWITCH_ARIA, learnText, pillText, queueStateText, refusedUploadText,
 } from '../../shared/labels';
 import { flowBanner } from '../../shared/flowState';
 import { fingerprint } from '../../shared/questionText';
@@ -399,6 +399,10 @@ function rowDetail(m: FieldMatch): string {
     // The site had it before us: name the file, so the user can find it on the page.
     const what = `${m.valueToFill ?? 'The file'} is already on this page`;
     return fingerprint(m.question) === fingerprint(label) ? what : `${label} · ${what}`;
+  }
+  if (m.refused && !m.filled) {
+    const what = refusedUploadText(m.refused, m.valueToFill);
+    return fingerprint(m.question) === fingerprint(label) ? what.charAt(0).toUpperCase() + what.slice(1) : `${label} · ${what}`;
   }
   if (m.attachedOnce) {
     return fingerprint(m.question) === fingerprint(label)

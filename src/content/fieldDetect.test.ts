@@ -237,6 +237,15 @@ describe('classify — uploads', () => {
     expect(byField(run(mount('<input type="file">'))).get('resume')?.confidence).toBe('low');
   });
 
+  it('the CV\'s fallback passes over an upload that takes no document — a photo box', () => {
+    const by = byField(run(mount('<input id="photo" type="file" accept="image/*"><input id="any" type="file">')));
+    expect(idOf(by.get('resume'))).toBe('any');
+    document.body.innerHTML = '';
+    expect(byField(run(mount('<input type="file" accept=".jpg,.png">'))).has('resume')).toBe(false);
+    document.body.innerHTML = '';
+    expect(idOf(byField(run(mount('<input id="d" type="file" accept=".docx">'))).get('resume'))).toBe('d');
+  });
+
   it('matches an accented "Résumé" label', () => {
     expect(idOf(byField(run(mount('<label for="cv">Résumé (PDF)</label><input id="cv" type="file">'))).get('resume'))).toBe('cv');
   });

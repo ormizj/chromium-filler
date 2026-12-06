@@ -203,7 +203,8 @@ target from `composedPath()` (`origin`), and `userIsElsewhere` asks
    on show (a wizard's hidden step holds nothing) and filled or a confident match (a
    low guess we did not fill holds nothing against a box that plainly asks).
 3. **Uploads**: every *named* file input is claimed first; only then may `resume`
-   fall back to an unlabelled one (at `low`). The cover letter never falls back.
+   fall back to an unlabelled one (at `low`) — never one whose `accept` takes no
+   document (`takesDocuments`: a photo box). The cover letter never falls back.
 
 **Each document goes into an upload at most once per page** (`attached` in the
 engine, cleared only by `reset()` — "Reset this page"). Upload widgets re-draw a
@@ -226,6 +227,19 @@ that a failure, so nothing was recorded, the row stayed open, and every `reconsi
 (any lesson learned, any storage change in any tab), every Fill again and every
 re-draw sent the CV again. `upload-widget.html?clear=1` holds it (with
 `skipFilesOnForm` off, so the record stands alone).
+
+**A document goes in with the type its name says, and only where it is accepted**
+(`shared/docType.ts`, pure). A file picked by hand reaches a site with the type the
+browser read off its name; ours is rebuilt from storage, and a CV stored from a
+phone's picker or a cloud drive could carry a blank type — handed over as
+`application/octet-stream`, refused by every widget that checks `file.type` ("This
+input does not support…") while the same PDF picked by hand went in. `fileTypeFor`
+gives the name's type whenever the name says one, in `fileToCvFile` (so it is stored
+and synced that way) and in `cvFileToFile` (so an old stored file is mended on the
+way out). An upload whose `accept` refuses the document (`accepts`) is never handed
+it — not even from the field chip; the row says what the box takes ("takes images
+only, not cv.pdf", `refused`, `refusedUploadText`), and the document is not counted
+as attached, so a box that takes it still gets it. `upload-strict.html` holds both.
 
 **A page that already shows the document has it** (`settings.skipFilesOnForm`, on;
 read only by the Controller). Before attaching into any upload, `pageHas` asks

@@ -327,6 +327,30 @@ test('UploadKit: the CV is uploaded once, and the site\'s Remove sticks', async 
 });
 
 /*
+ * "This input does not support …": a CV stored with no type (a phone's picker, a cloud
+ * drive) reached the site as application/octet-stream, and a widget that checks the
+ * type refused it — the same PDF picked by hand went in. It goes in as a PDF now, and
+ * never into a box that takes images only.
+ */
+test('StrictUpload: a CV stored without a type goes in as a PDF, and never into the photo box', async () => {
+  const stored = await onExtensionPage((page) => page.evaluate(async () => {
+    const { cv } = await chrome.storage.local.get('cv');
+    await chrome.storage.local.set({ cv: { ...cv, type: '' } });
+    return cv;
+  }));
+  const page = await context.newPage();
+  try {
+    await page.goto(urlFor('upload-strict'));
+    await expect(page.locator('#resume-msg')).toHaveText('Uploaded cv.pdf', { timeout: 20_000 });
+    expect(await page.evaluate(() => (window as unknown as { __refused: number }).__refused)).toBe(0);
+    expect(await filesIn(page, '#photo')).toEqual([]);
+  } finally {
+    await page.close();
+    await onExtensionPage((p) => p.evaluate(async (cv) => { await chrome.storage.local.set({ cv }); }, stored));
+  }
+});
+
+/*
  * The other widget: it takes the file, lists it, and empties the same box. The attach
  * is on record from the moment the file was handed over, so nothing that looks at the
  * page again — a profile change in Options, a lesson learned, Fill again — sends it twice.

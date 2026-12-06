@@ -104,6 +104,13 @@ export const SCENARIOS = [
     expect: 'nothing is uploaded; the card says cv.pdf is already on this page',
   },
   {
+    id: 'upload-strict',
+    flow: 'fill',
+    title: 'StrictUpload — a widget that checks the file\'s type, and a photo box',
+    url: site(HOSTS.board, 'upload-strict'),
+    expect: 'the CV goes into "Résumé" as a PDF even when it was stored without a type; "Profile photo" is left empty',
+  },
+  {
     id: 'phone-code',
     flow: 'fill',
     title: 'DialCode — the phone number as a dial-code list and the rest',

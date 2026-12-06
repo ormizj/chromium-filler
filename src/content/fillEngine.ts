@@ -49,6 +49,7 @@ import { deepActiveElement, shadowRoots } from './deepDom';
 import { controlsOption, fillDropdown, isOptionElement, type DropdownOutcome } from './dropdown';
 import { isRendered } from '../shared/visible';
 import { pageShowsFile } from './uploads';
+import { acceptList, accepts } from '../shared/docType';
 
 /** How long the page must hold still before a sweep — a page reacting to a click is a burst. */
 export const SETTLE_MS = 400;
@@ -709,6 +710,8 @@ export class FillEngine {
       else if (cand.kind === 'file' && this.pageHas(row.field)) {
         row.attachedOnce = true;
         if (!this.attachedHere.has(row.field)) row.shownOnForm = true;
+      } else if (cand.kind === 'file' && this.refuses(cand, row.field)) {
+        row.refused = acceptList((cand.el as HTMLInputElement).accept);
       } else this.fillWith(entry, row.field);
     }
     this.paint(entry);
@@ -726,6 +729,17 @@ export class FillEngine {
     if (!name || !pageShowsFile(document, name)) return false;
     this.attached.add(field);
     return true;
+  }
+
+  /** The upload's `accept` does not take this document: handing it over would be refused. */
+  private refuses(cand: Candidate, field: FieldId): boolean {
+    const file = this.docFile(field);
+    return !!file && !accepts((cand.el as HTMLInputElement).accept, file.name, file.type);
+  }
+
+  private docFile(field: FieldId): File | null | undefined {
+    const { cv, cover } = this.deps.docs();
+    return field === 'resume' ? cv : field === 'coverLetter' ? cover : undefined;
   }
 
   private docName(field: FieldId): string | undefined {
@@ -841,7 +855,9 @@ export class FillEngine {
     const el = cand.el;
     if (cand.kind === 'file') {
       const file = field === 'resume' ? cv : field === 'coverLetter' ? cover : null;
-      return !!file && fillFileInput(el as HTMLInputElement, file, () => this.noteAttached(field));
+      // Not even from the field chip: the site would refuse it.
+      if (!file || this.refuses(cand, field)) return false;
+      return fillFileInput(el as HTMLInputElement, file, () => this.noteAttached(field));
     }
     const profile = this.deps.profile();
     const value = fieldValue(profile, field);
@@ -981,6 +997,7 @@ export class FillEngine {
     row.learned = true;
     row.attachedOnce = false;
     row.shownOnForm = false;
+    row.refused = undefined;
 
     if ('ignore' in target) {
       if (ours) this.empty(entry);
@@ -995,6 +1012,7 @@ export class FillEngine {
         ignored: false, field, fieldLabel: fieldLabel(this.deps.profile(), field),
         valueToFill: this.displayValue(field), source: 'lesson', confidence: 'high',
       });
+      if (cand.kind === 'file' && this.refuses(cand, field)) row.refused = acceptList((cand.el as HTMLInputElement).accept);
       if (empty || ours) {
         if (this.fillWith(entry, field, ours)) {
           row.kept = false;

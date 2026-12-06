@@ -32,6 +32,7 @@ import { deepQueryAll } from './deepDom';
 import { LIST_BUTTON_SELECTOR, isCombobox } from '../shared/widgets';
 import { countryOf } from '../shared/countries';
 import { fits } from './fill';
+import { takesDocuments } from '../shared/docType';
 
 /** One input the engine may fill. A radio group is one candidate, keyed on its first radio. */
 export interface Candidate {
@@ -714,7 +715,8 @@ export function classify(all: Candidate[], fresh: Candidate[], ctx: ClassifyCont
     }
   }
   if (!claimed.has('resume')) {
-    const [first] = files();
+    // Never onto a box that takes no document (`accept="image/*"`: a photo).
+    const [first] = files().filter((c) => takesDocuments((c.el as HTMLInputElement).accept));
     if (first) {
       result.set(first, { cand: first, field: 'resume', source: 'heuristic', confidence: 'low' });
       claimed.add('resume');

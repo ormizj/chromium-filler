@@ -218,6 +218,23 @@ describe('FillerModal — each row tells the truth about its input', () => {
     expect(same.detail).toBe('cv.pdf is already on this page');
   });
 
+  it('an upload that does not take the document says what it takes, and is left to check', () => {
+    const named = rows(render(data([match({
+      question: 'Résumé', kind: 'file', field: 'resume', fieldLabel: 'CV', valueToFill: 'cv.pdf',
+      filled: false, refused: 'images',
+    })])))[0];
+    expect(named.detail).toBe('CV · takes images only, not cv.pdf');
+    expect(named.dot).toContain('low');
+  });
+
+  it('…and leaves the name off when the question already says it', () => {
+    const same = rows(render(data([match({
+      question: 'CV', kind: 'file', field: 'resume', fieldLabel: 'CV', valueToFill: 'cv.pdf',
+      filled: false, refused: '.doc, .docx',
+    })])))[0];
+    expect(same.detail).toBe('Takes .doc, .docx only, not cv.pdf');
+  });
+
   it('a set-aside question stays in place and needs nothing', () => {
     const r = rows(render(data([unknown('Middle name', { ignored: true })])))[0];
     expect(r.tag).toBe(ACTION_LABELS.ignored);

@@ -952,3 +952,29 @@ describe('FillEngine — a phone number in parts', () => {
     expect([$('a').value, $('b').value, $('c').value]).toEqual(['', '', '']);
   });
 });
+
+describe('FillEngine — an upload that does not take the document', () => {
+  beforeEach(() => {
+    profile = { values: {} };
+    lessons = [];
+  });
+
+  it('is never handed it, and says what it takes', () => {
+    document.body.innerHTML = `
+      <label for="cv">Upload your CV</label><input id="cv" type="file" accept="image/*">`;
+    const cv = new File(['%PDF'], 'cv.pdf', { type: 'application/pdf' });
+    const e = engine({ docs: () => ({ cv, cover: null }) });
+    e.sweep();
+    expect(e.rows[0]).toMatchObject({ field: 'resume', filled: false, refused: 'images' });
+    expect(e.rows[0].attachedOnce).toBeFalsy();
+  });
+
+  it('a box that takes it is not refused', () => {
+    document.body.innerHTML = `
+      <label for="cv">Upload your CV</label><input id="cv" type="file" accept=".pdf,.docx">`;
+    const cv = new File(['%PDF'], 'cv.pdf', { type: 'application/pdf' });
+    const e = engine({ docs: () => ({ cv, cover: null }) });
+    e.sweep();
+    expect(e.rows[0].refused).toBeUndefined();
+  });
+});

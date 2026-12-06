@@ -272,6 +272,12 @@ export interface FieldMatch {
    * — the site had it before us (`settings.skipFilesOnForm`). Set with `attachedOnce`.
    */
   shownOnForm?: boolean;
+  /**
+   * An upload whose `accept` does not take the document — what it does take, in a few
+   * words (`acceptList`). Never handed the file: the site would refuse it ("this input
+   * does not support…"). Left for the user, so a box that does take it still can.
+   */
+  refused?: string;
   /** A lesson says to leave this question alone. Stays in place, needs nothing. */
   ignored?: boolean;
 }

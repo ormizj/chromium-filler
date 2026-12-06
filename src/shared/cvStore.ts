@@ -17,6 +17,7 @@
 import type { CvFile, DocKind, StoredDoc } from './types';
 import { docUnits } from './syncUnits';
 import { getStamps, stampedSet } from './storage';
+import { fileTypeFor } from './docType';
 
 /**
  * Storage key per document. `resume` is `'cv'` and not `'resumeFile'` because
@@ -55,11 +56,16 @@ export function base64ToArrayBuffer(b64: string): ArrayBuffer {
 }
 
 export async function fileToCvFile(file: File): Promise<CvFile> {
-  return { name: file.name, type: file.type, data: await blobToArrayBuffer(file) };
+  return { name: file.name, type: fileTypeFor(file.name, file.type), data: await blobToArrayBuffer(file) };
 }
 
+/**
+ * The file a site is handed. Its type is the one its name says (`fileTypeFor`), as a
+ * file picked by hand would have — a CV stored blank or generic, from a phone's picker
+ * or another device, was refused by widgets that check the type.
+ */
 export function cvFileToFile(cv: CvFile): File {
-  return new File([cv.data], cv.name, { type: cv.type || 'application/octet-stream' });
+  return new File([cv.data], cv.name, { type: fileTypeFor(cv.name, cv.type) });
 }
 
 async function getStored(kind: DocKind): Promise<StoredDoc | undefined> {

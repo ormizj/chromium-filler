@@ -341,6 +341,14 @@ export const BIND_TEXT = {
 } as const;
 
 /**
+ * An upload whose `accept` does not take the document: what it takes, and which file
+ * was left out — "takes images only, not cv.pdf". Lower case, to follow a field's name.
+ */
+export function refusedUploadText(takes: string, file: string | undefined): string {
+  return `takes ${takes} only${file ? `, not ${file}` : ''}`;
+}
+
+/**
  * The line under the field menu's items, when it is not showing everything: how many
  * more there are and that typing finds them, or that nothing matches. Nothing when
  * every value is on show.

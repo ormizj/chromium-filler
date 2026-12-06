@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>StrictUpload — Data Engineer</title>
+    <style>
+      body { font: 15px/1.6 system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; }
+      label { display: block; margin: 12px 0 4px; font-weight: 600; }
+      input[type=email] { width: 100%; padding: 8px; box-sizing: border-box; font: inherit; }
+      .msg { margin: 4px 0; color: #555; }
+    </style>
+  </head>
+  <body>
+    <!--
+      Two upload boxes a picky site draws.
+
+      "Résumé" checks the file it is given by its type, as many widgets do, and refuses
+      anything that is not application/pdf with "This input does not support …" — the
+      message a CV stored with a blank or generic type used to get, where the same PDF
+      picked by hand went in. Refusals are counted in window.__refused.
+
+      "Profile photo" takes images only (accept="image/*"). The CV must never be
+      handed to it.
+    -->
+    <h1>Data Engineer</h1>
+    <form id="apply">
+      <label for="email">Email</label>
+      <input id="email" type="email" name="email" />
+
+      <label for="resume">Résumé</label>
+      <input id="resume" type="file" name="resume" accept=".pdf,application/pdf" />
+      <p class="msg" id="resume-msg"></p>
+
+      <label for="photo">Profile photo</label>
+      <input id="photo" type="file" name="photo" accept="image/*" />
+
+      <button type="submit">Submit application</button>
+    </form>
+    <script>
+      window.__refused = 0;
+      document.getElementById('apply').addEventListener('submit', (e) => e.preventDefault());
+      const resume = document.getElementById('resume');
+      resume.addEventListener('change', () => {
+        const file = resume.files[0];
+        const msg = document.getElementById('resume-msg');
+        if (!file) return;
+        if (file.type !== 'application/pdf') {
+          window.__refused += 1;
+          msg.textContent = `This input does not support ${file.type || 'this kind of file'}.`;
+          resume.value = '';
+          return;
+        }
+        msg.textContent = `Uploaded ${file.name}`;
+      });
+    </script>
+  </body>
+</html>
