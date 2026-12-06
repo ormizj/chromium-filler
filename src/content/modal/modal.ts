@@ -38,10 +38,8 @@ export interface ModalCallbacks extends SheetCallbacks {
   onClose(): void;
   /** Take back what was just learned, and leave that question to the user. */
   onUndo?(): void;
-  /** Stop the queue: no new tabs open; the ones open, this one included, stay. */
+  /** Stop the queue: its tabs close, this one included; their postings stay waiting. */
   onStopQueue?(): void;
-  /** Carry on a stopped queue where it was. */
-  onResumeQueue?(): void;
 }
 
 export interface ModalData extends SheetData {
@@ -319,22 +317,19 @@ export class FillerModal extends Sheet<ModalData> {
   }
 
   /**
-   * The queue, in one line: its state in words and its count ("Queue running ·
-   * 9/60"), and its one control — Stop queue while it runs, Resume queue once
-   * stopped. Skip stays in the footer: that is this posting, this is the queue.
-   * Shown on a queue tab only.
+   * The queue, in one line: its state in words, its batch and its count ("Queue
+   * running · Dec 5 · 9/60"), and its one control — Stop queue while it runs. Skip
+   * stays in the footer: that is this posting, this is the queue. Shown on a queue
+   * tab only.
    */
   private sessionStrip(session: SessionState): HTMLElement {
     const strip = el('div', 'cf-session');
-    const dot = el('span', `cf-queue-dot${session.stopped ? ' stopped' : ''}`);
+    const dot = el('span', `cf-queue-dot${session.active ? '' : ' idle'}`);
     dot.setAttribute('aria-hidden', 'true');
     const text = el('span', 'cf-progress');
-    text.textContent = queueStateText(session, session.progress.done, session.progress.total);
+    text.textContent = queueStateText(session, session.progress.done, session.progress.total, session.batchName);
     strip.append(dot, text);
-    const control = session.active
-      ? queueButton('stop', () => this.cb.onStopQueue?.())
-      : session.stopped ? queueButton('resume', () => this.cb.onResumeQueue?.()) : undefined;
-    if (control) strip.append(control);
+    if (session.active) strip.append(queueButton(() => this.cb.onStopQueue?.()));
     return strip;
   }
 
@@ -454,13 +449,13 @@ function el(tag: string, className = ''): HTMLElement {
   return node;
 }
 
-/** The queue line's Stop queue or Resume queue: an outlined secondary button. */
-function queueButton(kind: 'stop' | 'resume', onClick: () => void): HTMLButtonElement {
-  const b = btn(ACTION_LABELS[kind === 'stop' ? 'stopQueue' : 'resumeQueue'], onClick);
+/** The queue line's Stop queue: an outlined secondary button. */
+function queueButton(onClick: () => void): HTMLButtonElement {
+  const b = btn(ACTION_LABELS.stopQueue, onClick);
   b.type = 'button';
   b.classList.add('cf-queue-btn');
-  b.dataset.k = `queue:${kind}`;
-  b.setAttribute('aria-label', QUEUE_CONTROL_ARIA[kind]);
+  b.dataset.k = 'queue:stop';
+  b.setAttribute('aria-label', QUEUE_CONTROL_ARIA.stop);
   return b;
 }
 

@@ -1,21 +1,20 @@
 /**
  * Options → Queue → Clean up: which postings a filter takes out, and the choices
- * the filter offers (the sites in the queue, the batches it was added in).
+ * the filter offers (the sites in the queue; the batches are `batchSummaries`).
  *
- * Pure. Nothing here is stored: a batch is the time one press of "Add to the
- * queue" stamped on every link it added (`lastAddedAt`), so batches come with the
- * job log and sync with it.
+ * Pure. Nothing here is stored: a posting's batch is in its own log (`batchOf`),
+ * so batches come with the job log and sync with it.
  *
  * Loose on purpose, like the lists' search: this picks what the user sees in a
  * preview before pressing Remove (and can undo), it decides nothing on a form.
  */
 
-import { jobView, lastAddedAt, visibleUrls, type JobView } from './jobUrls';
+import { batchOf, jobView, lastAddedAt, visibleUrls, type JobView } from './jobUrls';
 import { foldText } from './listSearch';
 import type { JobUrlEntry } from './types';
 
 export interface CleanupFilter {
-  /** `any`, or one view of a posting: waiting, done in the latest batch, stale. */
+  /** `any`, or one view of a posting: waiting, done, or done in an older batch (stale). */
   view: JobView | 'any';
   /** "Link has": any of these terms takes a posting. Empty = every posting. */
   match: string;
@@ -25,7 +24,7 @@ export interface CleanupFilter {
   addedFrom?: number;
   /** Added before this time (the start of the day after); absent = no upper end. */
   addedBefore?: number;
-  /** One batch (its add time), or every batch. */
+  /** One batch (`batchOf`), or every batch. */
   batch?: number;
 }
 
@@ -77,7 +76,7 @@ function afterHost(url: string): string {
 export function cleanupMatches(
   list: JobUrlEntry[],
   filter: CleanupFilter,
-  staleSince: number,
+  staleLine: number,
 ): JobUrlEntry[] {
   const match = parseTerms(filter.match);
   const keep = parseTerms(filter.keep);
@@ -85,11 +84,11 @@ export function cleanupMatches(
   const before = filter.addedBefore ?? Infinity;
   return visibleUrls(list)
     .filter((e) => {
-      const view = jobView(e, staleSince);
+      const view = jobView(e, staleLine);
       if (!view) return false;
       if (filter.view !== 'any' && view !== filter.view) return false;
       const added = lastAddedAt(e);
-      if (filter.batch !== undefined && added !== filter.batch) return false;
+      if (filter.batch !== undefined && batchOf(e) !== filter.batch) return false;
       if (added < from || added >= before) return false;
       if (match.length) {
         const link = matchable(e.url);
@@ -120,13 +119,6 @@ export function topSites(list: JobUrlEntry[], n = 8): SiteCount[] {
     .map(([host, count]) => ({ host, count }))
     .sort((a, b) => b.count - a.count || a.host.localeCompare(b.host))
     .slice(0, n);
-}
-
-export interface AddBatch {
-  /** When the press of "Add to the queue" was — the batch's identity. */
-  at: number;
-  /** How many of its links are still in the queue. */
-  count: number;
 }
 
 /**
@@ -168,14 +160,4 @@ export function presetRange(preset: CleanupPreset, now: number = Date.now()): { 
     case 'overWeek': return { from: '', to: back(8) };
     case 'overMonth': return { from: '', to: back(31) };
   }
-}
-
-/** The batches the queue was added in, newest first; an emptied one is gone. */
-export function addBatches(list: JobUrlEntry[]): AddBatch[] {
-  const counts = new Map<number, number>();
-  for (const e of visibleUrls(list)) {
-    const at = lastAddedAt(e);
-    counts.set(at, (counts.get(at) ?? 0) + 1);
-  }
-  return [...counts].map(([at, count]) => ({ at, count })).sort((a, b) => b.at - a.at);
 }

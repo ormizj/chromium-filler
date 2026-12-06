@@ -153,11 +153,11 @@ describe('mergeSnapshots — the rest of the state', () => {
     expect(mergeSnapshots(b, a).state['profile.values.email'].value).toBe('new@x');
   });
 
-  it('keeps the latest queue start, whichever browser started it', () => {
-    const a = snap([], { 'queue.batchStartedAt': { at: T, value: T } });
-    const b = snap([], { 'queue.batchStartedAt': { at: T + 60_000, value: T + 60_000 } });
-    expect(mergeSnapshots(a, b).state['queue.batchStartedAt'].value).toBe(T + 60_000);
-    expect(mergeSnapshots(b, a).state['queue.batchStartedAt'].value).toBe(T + 60_000);
+  it('keeps the latest queue\'s batch, whichever browser started it', () => {
+    const a = snap([], { 'queue.runBatch': { at: T, value: T - 5 } });
+    const b = snap([], { 'queue.runBatch': { at: T + 60_000, value: T - 9 } });
+    expect(mergeSnapshots(a, b).state['queue.runBatch'].value).toBe(T - 9);
+    expect(mergeSnapshots(b, a).state['queue.runBatch'].value).toBe(T - 9);
   });
 
   it('keeps both devices\' changes to different units', () => {
@@ -281,6 +281,32 @@ describe('mergeSnapshots — the properties that make two-way sync safe', () => 
 
   it('is associative — the order devices sync in does not matter', () => {
     expect(mergeSnapshots(mergeSnapshots(a, b), c)).toEqual(mergeSnapshots(a, mergeSnapshots(b, c)));
+  });
+});
+
+describe('mergeSnapshots — a posting\'s batch', () => {
+  const withBatch = entry('a://1', 'new', T + 5, { history: [{ status: 'new', at: T + 5, batch: T }] });
+  // An older build reads the same log and drops the field it does not know.
+  const stripped = entry('a://1', 'new', T + 5, { history: [{ status: 'new', at: T + 5 }] });
+  const other = entry('a://1', 'new', T + 5, { history: [{ status: 'new', at: T + 5, batch: T + 1 }] });
+  const historyOf = (s: Snapshot) => s.jobUrls[0].history;
+
+  it('survives a peer that dropped it, in either order', () => {
+    expect(historyOf(mergeSnapshots(snap([withBatch]), snap([stripped])))).toEqual([{ status: 'new', at: T + 5, batch: T }]);
+    expect(historyOf(mergeSnapshots(snap([stripped]), snap([withBatch])))).toEqual([{ status: 'new', at: T + 5, batch: T }]);
+  });
+
+  it('settles two different batches on the larger, whichever side merges', () => {
+    const ab = mergeSnapshots(snap([withBatch]), snap([other]));
+    expect(ab).toEqual(mergeSnapshots(snap([other]), snap([withBatch])));
+    expect(historyOf(ab)).toEqual([{ status: 'new', at: T + 5, batch: T + 1 }]);
+  });
+
+  it('keeps the merge commutative, associative and idempotent', () => {
+    const [a, b, c] = [snap([withBatch]), snap([stripped]), snap([other])];
+    expect(mergeSnapshots(mergeSnapshots(a, b), c)).toEqual(mergeSnapshots(a, mergeSnapshots(b, c)));
+    const once = mergeSnapshots(a, c);
+    expect(mergeSnapshots(once, once)).toEqual(once);
   });
 });
 

@@ -304,6 +304,12 @@ export type JobLogStatus = JobUrlStatus | 'deleted' | (string & {});
 export interface JobStatusEvent {
   status: JobLogStatus;
   at: number;
+  /**
+   * On a `new` event only: the batch this add joined, when that is not the add's own
+   * moment (`at`). A batch's id is the time of its first add, so the event that
+   * starts a batch carries nothing extra; a later add into it says which (`batchOf`).
+   */
+  batch?: number;
 }
 
 export interface JobUrlEntry {
@@ -327,9 +333,9 @@ export interface JobUrlEntry {
 export interface JobUrlStats {
   total: number;
   new: number;
-  /** Done in the latest batch (see `jobView`). */
+  /** Done, in the batch the latest queue ran or a newer one (see `jobView`). */
   done: number;
-  /** Done before the latest queue started. */
+  /** Done, in a batch older than the one the latest queue ran. */
   stale: number;
 }
 
@@ -405,23 +411,29 @@ export interface Settings {
    */
   keepInBrowser: boolean;
   /**
-   * How many job tabs a queue session keeps open at once. The session refills
-   * back up to this number as you finish each one, so a 60-link import never
-   * becomes 60 tabs. Lower it to 1–2 on mobile.
+   * How many job tabs a queue keeps open at once (the name predates batches — it is
+   * not one). The queue refills back up to this number as you finish each one, so a
+   * 60-link batch never becomes 60 tabs. Lower it to 1–2 on mobile.
    */
   sessionBatchSize: number;
   /**
+   * When the batch a queue was started on has nothing left waiting, carry on with
+   * the next batch that has — the one Start would offer next — instead of ending.
+   * Off by default: one Start, one batch. Read only by `carryOnBatch`.
+   */
+  queueCarriesOn: boolean;
+  /**
    * Starting a queue while the switch (`fillAutomatically`) is off turns it on for
-   * the queue, and back off once the queue is over — the session stopped and its
-   * last tab closed. A queue tab that fills nothing is not a queue. The switch is
+   * the queue, and back off once the queue is over — it ended, and the last tab it
+   * opened (an employer's form opened from one included) has closed. A queue tab that fills nothing is not a queue. The switch is
    * left alone when it was already on. Read in one place: `fillingForQueue` in
    * `background/session.ts`.
    */
   queueTurnsOn: boolean;
   /**
-   * Show postings finished before the latest queue started as **Stale**, apart
-   * from this batch's Done, and out of "All" (Options → Queue → Postings).
-   * A view only: nothing is stored differently. Read only by `staleSince`.
+   * Show done postings in a batch older than the one the latest queue ran as
+   * **Stale**, with a filter of their own (Options → Queue → Postings) and Remove
+   * stale. A view only: nothing is stored differently. Read only by `staleBefore`.
    */
   markStalePostings: boolean;
   /**

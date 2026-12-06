@@ -1249,9 +1249,9 @@ select:not([multiple]) {
 
 /* ---------------- The queue's state mark ----------------
  * The one dot the queue wears on every surface — the page chip, the card's queue
- * line, the popup's queue block. Running: filled accent. Stopped: a hollow grey
- * ring. The words beside it ("Queue running" / "Queue stopped") say the same, so
- * the state is never the colour alone. */
+ * line, the popup's queue block, Options. Running: filled accent. Idle (Options,
+ * the batch Start would run): a hollow grey ring. The words beside it ("Queue
+ * running" / "Queue") say the same, so the state is never the colour alone. */
 .cf-queue-dot {
   display: inline-block;
   width: 8px;
@@ -1261,7 +1261,7 @@ select:not([multiple]) {
   flex: none;
 }
 
-.cf-queue-dot.stopped {
+.cf-queue-dot.idle {
   background: transparent;
   box-shadow: inset 0 0 0 2px var(--muted-2);
 }

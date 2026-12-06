@@ -13,7 +13,7 @@ import { DEFAULT_PROFILE, DEFAULT_SETTINGS } from './defaults';
 import { normalizeEntry } from './jobUrls';
 import { isPhonePart } from './phoneParts';
 import {
-  diffStamps, lessonUnits, profileUnits, queueUnits, settingsUnits, type Stamps,
+  diffStamps, lessonUnits, profileUnits, queueUnits, settingsUnits, type QueueChoices, type Stamps,
 } from './syncUnits';
 
 const KEYS = {
@@ -174,22 +174,39 @@ export async function setFillingOn(on: boolean): Promise<void> {
   await patchSettings({ fillAutomatically: on });
 }
 
-/**
- * When the latest queue session started — on this browser or, by sync, the other
- * one. The line between this batch's done postings and stale ones (`jobView`).
- * 0: no queue has started yet.
- */
-export const QUEUE_BATCH_KEY = 'queueBatch';
+/** The batch the latest queue ran (`QueueChoices.runBatch`); absent: none yet. */
+export const QUEUE_RUN_KEY = 'queueRunBatch';
+/** The batch new links go into (`QueueChoices.addTarget`); absent: a new batch. */
+export const QUEUE_ADD_KEY = 'queueAddTarget';
 
-export async function getQueueBatchStart(): Promise<number> {
-  const raw = await chrome.storage.local.get(QUEUE_BATCH_KEY);
-  return (raw[QUEUE_BATCH_KEY] as number | undefined) ?? 0;
+/** The queue's synced choices, as this browser holds them. */
+export async function getQueueChoices(): Promise<QueueChoices> {
+  const raw = await chrome.storage.local.get([QUEUE_RUN_KEY, QUEUE_ADD_KEY]);
+  const out: QueueChoices = {};
+  if (typeof raw[QUEUE_RUN_KEY] === 'number') out.runBatch = raw[QUEUE_RUN_KEY] as number;
+  if (typeof raw[QUEUE_ADD_KEY] === 'number') out.addTarget = raw[QUEUE_ADD_KEY] as number;
+  return out;
 }
 
-/** Stamped like every synced unit, so the newest start wins on the other browser. */
-export async function setQueueBatchStart(at: number): Promise<void> {
-  const before = await getQueueBatchStart();
-  await stampedSet('queue', QUEUE_BATCH_KEY, at, queueUnits(before), queueUnits(at));
+/**
+ * Change one of the queue's choices, stamped like every synced unit so the newest
+ * word wins on the other browser. `undefined` clears it.
+ */
+async function setQueueChoice(key: string, field: keyof QueueChoices, value: number | undefined): Promise<void> {
+  const before = await getQueueChoices();
+  const after: QueueChoices = { ...before, [field]: value };
+  if (value === undefined) delete after[field];
+  await stampedSet('queue', key, value, queueUnits(before), queueUnits(after));
+}
+
+/** The batch a queue starts on: the line Stale is drawn at. */
+export function setRunBatch(batch: number): Promise<void> {
+  return setQueueChoice(QUEUE_RUN_KEY, 'runBatch', batch);
+}
+
+/** Where the next links go: a batch, or `undefined` for a new one. */
+export function setAddTarget(batch: number | undefined): Promise<void> {
+  return setQueueChoice(QUEUE_ADD_KEY, 'addTarget', batch);
 }
 
 export async function getJobUrls(): Promise<JobUrlEntry[]> {
@@ -230,11 +247,12 @@ export const RETIRED_SETTINGS = [
  * Forget what earlier builds stored and nothing reads any more: the captured
  * posting text (the archive export was its only reader), the typed-answer counts
  * (an answer is remembered for its question now — a count of text with no question
- * signature can never become one), and `RETIRED_SETTINGS`.
+ * signature can never become one), the queue's start line (`queueBatch` — Stale is
+ * drawn at the batch the queue ran now, `queueRunBatch`), and `RETIRED_SETTINGS`.
  * Run on update. Written raw — removing a key no build syncs is not an edit to date.
  */
 export async function dropRetiredKeys(): Promise<void> {
-  await chrome.storage.local.remove(['jobDetails', 'siteConfigs', 'deletedSiteConfigs', 'typedAnswers']);
+  await chrome.storage.local.remove(['jobDetails', 'siteConfigs', 'deletedSiteConfigs', 'typedAnswers', 'queueBatch']);
   const raw = await chrome.storage.local.get(KEYS.settings);
   const settings = raw[KEYS.settings] as Record<string, unknown> | undefined;
   if (!settings || !RETIRED_SETTINGS.some((k) => k in settings)) return;

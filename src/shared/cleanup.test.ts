@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  addBatches, cleanupMatches, dayStart, dayValue, parseTerms, presetRange, siteOf, topSites, CLEANUP_PRESETS,
+  cleanupMatches, dayStart, dayValue, parseTerms, presetRange, siteOf, topSites, CLEANUP_PRESETS,
   type CleanupFilter,
 } from './cleanup';
 import { addUrls, applyStatus, deleteUrls } from './jobUrls';
@@ -111,7 +111,7 @@ describe('cleanupMatches — what Remove would take', () => {
     expect(urls({ addedFrom: 2 * DAY, addedBefore: 10 * DAY })).toHaveLength(0);
   });
 
-  it('narrows to one batch: one press of Add to the queue', () => {
+  it('narrows to one batch', () => {
     expect(urls({ batch: 1 * DAY })).toHaveLength(3);
     expect(urls({ batch: 10 * DAY, match: 'linkedin' })).toEqual(['https://www.linkedin.com/jobs/view/3']);
   });
@@ -160,10 +160,11 @@ describe('topSites — the chips under the keyword box', () => {
   });
 });
 
-describe('addBatches — the Batch list', () => {
-  it('is one entry per press of Add to the queue, newest first, counting what is still there', () => {
-    expect(addBatches(build())).toEqual([{ at: 10 * DAY, count: 2 }, { at: 1 * DAY, count: 3 }]);
-    const list = deleteUrls(build(), ['https://jobs.acme.test/careers/ingénieur', 'https://www.linkedin.com/jobs/view/3'], NOW);
-    expect(addBatches(list)).toEqual([{ at: 1 * DAY, count: 3 }]);
+describe('cleanupMatches — a batch is every add into it', () => {
+  it('takes two presses of Add into one batch together', () => {
+    const list = addUrls(build(), ['https://boards.example/postings/late'], 11 * DAY, 10 * DAY).list;
+    const taken = cleanupMatches(list, { ...ANY, batch: 10 * DAY }, LINE).map((e) => e.url);
+    expect(taken).toHaveLength(3);
+    expect(taken).toContain('https://boards.example/postings/late');
   });
 });

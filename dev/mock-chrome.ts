@@ -21,7 +21,9 @@ import { clientProblem, normalizeClient, type SyncClient } from '../src/shared/s
 import { DEFAULT_SETTINGS } from '../src/shared/defaults';
 import type { FieldKey, JobUrlEntry, Lesson } from '../src/shared/types';
 import { applyStatus, makeEntry } from '../src/shared/jobUrls';
-import { nextBatch, queueProgress } from '../src/shared/queue';
+import { batchProgress, nextToOpen } from '../src/shared/queue';
+import { batchSummaries, nextRunBatch } from '../src/shared/batches';
+import { batchName } from '../src/shared/labels';
 
 const LS_KEY = 'cf-dev:store';
 
@@ -63,7 +65,7 @@ function seedIfEmpty(): void {
   const all = readAll();
   // Versioned: bump it whenever the seed's shape changes, or a browser that ran the
   // harness before keeps the old store and shows none of the new data.
-  const mode = FRESH ? 'fresh' : LONG ? 'long-v2' : 'full-v11';
+  const mode = FRESH ? 'fresh' : LONG ? 'long-v2' : 'full-v12';
   // Keyed on the mode, not on a bare flag: the two share one localStorage, so
   // `?state=fresh` would otherwise inherit whatever the last page seeded — and
   // the page after it would inherit the empty store.
@@ -99,7 +101,10 @@ function seedIfEmpty(): void {
     // A queue with something in it: an empty one hides every session control,
     // which is the part of the UI most worth iterating on.
     jobUrls: seedJobUrls(),
-    queueBatch: BATCH_START,
+    // The latest queue ran the middle batch (so the oldest one's done are Stale),
+    // and the links since then went into the newest, which Add to still points at.
+    queueRunBatch: BATCH_RUN,
+    queueAddTarget: BATCH_NEW,
     settings: DEFAULT_SETTINGS,
     // A cover-letter file and no CV: Options then shows a held document (with
     // Preview · Download) and an empty one, and the checklist keeps its open step.
@@ -174,28 +179,37 @@ function longSeed(): Record<string, unknown> {
   };
 }
 
-/** The latest queue started four hours ago: what was finished before it is Stale. */
-const BATCH_START = Date.now() - 4 * 3600_000;
+const HOUR = 3600_000;
+/** Three batches: six days ago (all done — Stale), yesterday (the queue's), three hours ago. */
+const BATCH_OLD = Date.now() - 6 * 24 * HOUR;
+const BATCH_RUN = Date.now() - 26 * HOUR;
+const BATCH_NEW = Date.now() - 3 * HOUR;
 
 /**
- * Fourteen postings: four done in this batch, five done days ago (Stale — its
- * filter, its tile and Remove stale), five waiting, added in two presses of "Add
- * to the queue" (Clean up's Batch list). Every fourth is a LinkedIn link, for
- * Clean up's site chips and "Link has".
+ * Fourteen postings in three batches — what Start, Add to, the Postings batch
+ * list and Clean up's Batch list name:
+ * - six days ago: five, all done — Stale (its filter, its tile, Remove stale);
+ * - yesterday, the batch the latest queue ran: four done, three waiting — two
+ *   of them added later into the same batch (Add to);
+ * - three hours ago: two waiting.
+ * Every fourth is a LinkedIn link, for Clean up's site chips and "Link has".
  */
 function seedJobUrls(): JobUrlEntry[] {
   const hosts = ['boards.example', 'jobs.acme.test', 'careers.widget.dev', 'www.linkedin.com'];
-  const now = Date.now();
-  const day = 24 * 3600_000;
   return Array.from({ length: 14 }, (_, i) => {
-    const stale = i >= 4 && i < 9;
-    // The waiting five: three from one paste nine hours ago, two from one at twelve.
-    const added = stale ? now - (i - 2) * day : i >= 12 ? now - 12 * 3600_000 : i >= 9 ? now - 9 * 3600_000 : now - i * 3600_000;
     const host = hosts[i % hosts.length];
     const path = host === 'www.linkedin.com' ? `jobs/view/${38000 + i}` : `postings/${1000 + i}`;
-    const entry = makeEntry(`https://${host}/${path}`, added);
-    if (i < 4 || stale) return applyStatus([entry], entry.url, 'done', added + 600_000)[0];
-    return entry;
+    const url = `https://${host}/${path}`;
+    if (i < 5) {
+      const entry = makeEntry(url, BATCH_OLD);
+      return applyStatus([entry], url, 'done', BATCH_OLD + (i + 1) * HOUR)[0];
+    }
+    if (i < 9) {
+      const entry = makeEntry(url, BATCH_RUN);
+      return applyStatus([entry], url, 'done', BATCH_RUN + (i + 1) * HOUR)[0];
+    }
+    if (i < 12) return makeEntry(url, i < 10 ? BATCH_RUN : BATCH_RUN + 5 * HOUR, BATCH_RUN);
+    return makeEntry(url, BATCH_NEW);
   });
 }
 seedIfEmpty();
@@ -241,7 +255,7 @@ function fakeStatus(): StatusResponse {
     reportedCount: hasRun ? REPORTED : 0,
     fresh: hasRun ? REPORTED - FILLED : 0,
     hasRun,
-    inQueue: sessionActive || isStopped(),
+    inQueue: sessionActive,
   };
 }
 
@@ -254,9 +268,8 @@ function contentReply(msg: { type?: string }): StatusResponse {
 /* --- Fake queue session: enough to drive the options queue UI. --- */
 
 let sessionActive = false;
-/** Stopped by the user — the background's `stopped`; shown while a tab is "open". */
-let sessionStopped = false;
-let sessionStartedAt = 0;
+/** The batch the simulated queue runs. */
+let sessionRun: number | undefined;
 let sessionBatch = DEFAULT_SETTINGS.sessionBatchSize;
 /** URLs the simulated session has "open"; no real tabs exist in the harness. */
 let openUrls: string[] = [];
@@ -270,39 +283,50 @@ function writeJobUrls(list: JobUrlEntry[]): void {
   changeListeners.forEach((fn) => fn({}, 'local'));
 }
 
-function isStopped(): boolean {
-  return !sessionActive && sessionStopped && openUrls.length > 0;
+/** The batch a report is about: the running one, else the one Start would run. */
+function reportedBatch(): number | undefined {
+  if (sessionActive) return sessionRun;
+  return nextRunBatch(readJobUrls(), { lastRun: readAll().queueRunBatch as number | undefined });
 }
 
 function sessionSnapshot(): SessionState {
+  const list = readJobUrls();
+  const batch = reportedBatch();
   return {
     active: sessionActive,
-    stopped: isStopped(),
     batchSize: sessionBatch,
-    // Scoped as the background scopes it: this session's finished postings, or —
-    // with none running — the next queue, what is waiting.
-    progress: queueProgress(readJobUrls(), openUrls, sessionActive || isStopped() ? sessionStartedAt : Infinity),
+    batch,
+    batchName: batch === undefined ? undefined : batchName(batch, batchSummaries(list).map((b) => b.id)),
+    // Scoped as the background scopes it: the batch's own postings.
+    progress: batchProgress(list, openUrls, batch),
   };
 }
 
+/** Start a queue on `batch` (else the one Start offers), as the background does. */
+function startQueue(batch?: number): void {
+  const run = batch ?? reportedBatch();
+  if (run === undefined) return;
+  sessionActive = true;
+  sessionRun = run;
+  openUrls = [];
+  writeAll({ ...readAll(), queueRunBatch: run, queueAddTarget: undefined });
+  topUp();
+}
+
 /**
- * `&queue=running|stopped` (on `page=popup` or `page=options`) — a queue already
- * running, or stopped with its tabs still open: the popup's session card with Stop,
- * or with Resume. Without it no queue runs until Start is pressed.
+ * `&queue=running` (on `page=popup` or `page=options`) — a queue already running:
+ * the popup's session card with Skip · Stop. Without it no queue runs until Start
+ * is pressed.
  */
 function seedQueue(mode: string | null): void {
-  if (mode !== 'running' && mode !== 'stopped') return;
-  sessionActive = true;
-  sessionStartedAt = Date.now();
-  topUp();
-  if (mode === 'stopped') { sessionActive = false; sessionStopped = true; }
+  if (mode === 'running') startQueue();
 }
 seedQueue(new URLSearchParams(location.search).get('queue'));
 
-/** Mirror the background's top-up: open enough postings to fill the window. */
+/** Mirror the background's top-up: open enough of the batch's postings to fill the window. */
 function topUp(): void {
   if (!sessionActive) return;
-  const urls = nextBatch(readJobUrls(), openUrls, sessionBatch);
+  const urls = nextToOpen(readJobUrls(), openUrls, sessionBatch, [], sessionRun);
   if (urls.length === 0) return;
   openUrls = [...openUrls, ...urls];
   // eslint-disable-next-line no-console
@@ -348,7 +372,7 @@ function fakeSyncState(): SyncState {
 }
 
 function backgroundReply(
-  msg: { type?: string; batchSize?: number; url?: string; clientId?: string; clientSecret?: string },
+  msg: { type?: string; batchSize?: number; batch?: number; url?: string; clientId?: string; clientSecret?: string },
 ): unknown {
   switch (msg?.type) {
     case MSG.SYNC_STATE:
@@ -362,21 +386,15 @@ function backgroundReply(
       return fakeSyncState();
     }
     case MSG.SESSION_START:
-      if (!sessionActive) sessionStartedAt = Date.now();
-      sessionActive = true;
-      sessionStopped = false;
       if (msg.batchSize) sessionBatch = msg.batchSize;
-      topUp();
+      if (sessionActive) topUp();
+      else startQueue(msg.batch);
+      changeListeners.forEach((fn) => fn({}, 'local'));
       return sessionSnapshot();
     case MSG.SESSION_STOP:
-      if (sessionActive) sessionStopped = true;
+      // Its tabs close; their postings stay waiting.
       sessionActive = false;
-      return sessionSnapshot();
-    case MSG.SESSION_RESUME:
-      if (!isStopped()) sessionStartedAt = Date.now();
-      sessionActive = true;
-      sessionStopped = false;
-      topUp();
+      openUrls = [];
       return sessionSnapshot();
     case MSG.SESSION_SKIP:
       if (msg.url) {
@@ -389,7 +407,7 @@ function backgroundReply(
       return sessionSnapshot();
     case MSG.QUEUE_TAB:
       return {
-        inQueue: sessionActive || isStopped(), active: sessionActive, stopped: isStopped(),
+        inQueue: sessionActive, active: sessionActive, batchName: sessionSnapshot().batchName,
         progress: sessionSnapshot().progress,
       };
     default:

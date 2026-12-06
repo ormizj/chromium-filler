@@ -63,11 +63,8 @@
   box-shadow: inset 0 0 0 2px var(--accent);
 }
 
-/* The dot is the shared `.cf-queue-dot` (primitives.css): filled while the queue
-   runs, a hollow ring once stopped. Resume, the way back, takes the accent. */
-.cf-stopped .cf-qchip-ctl {
-  color: var(--accent);
-}
+/* The dot is the shared `.cf-queue-dot` (primitives.css): filled — the chip is
+   only ever on a tab of a running queue. */
 
 @media (max-width: 640px) {
   .cf-qchip-pair {

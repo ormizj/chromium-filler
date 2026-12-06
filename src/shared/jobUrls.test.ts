@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest';
 import {
   ALL_JOB_STATUSES, addUrls, applyStatus, deleteUrl, finishOnClose, jobUrlStats, makeEntry,
   normalizeEntry, pruneTombstones, recordStatus, removeUrl, statusForUrl, TOMBSTONE_TTL_MS,
-  visibleUrls, lastAddedAt, finishedAt, jobView, staleSince, staleUrls, deleteUrls, restoreUrls,
+  visibleUrls, lastAddedAt, finishedAt, jobView, staleBefore, staleUrls, deleteUrls, restoreUrls,
+  batchOf, joinEvent,
 } from './jobUrls';
 import type { JobUrlEntry } from './types';
 
@@ -399,22 +400,22 @@ describe('finishedAt — when the posting was finished', () => {
 });
 
 describe('jobView — Stale is a view of done, never a stored status', () => {
+  // Two batches: 0 (old) and 500 (the one the latest queue ran).
   const build = (): JobUrlEntry[] => {
-    let { list } = addUrls([], ['a://old', 'a://edge', 'a://now', 'a://wait'], 0);
-    list = applyStatus(list, 'a://old', 'done', 100);
-    list = applyStatus(list, 'a://edge', 'done', 500);
-    list = applyStatus(list, 'a://now', 'done', 900);
+    let { list } = addUrls([], ['a://old', 'a://oldwait'], 0);
+    list = addUrls(list, ['a://now', 'a://wait'], 500).list;
+    list = applyStatus(list, 'a://old', 'done', 2000);
+    list = applyStatus(list, 'a://now', 'done', 100);
     return list;
   };
 
-  it('splits done at the batch line: before is stale, at or after is done', () => {
-    const list = build();
-    const view = Object.fromEntries(list.map((e) => [e.url, jobView(e, 500)]));
-    expect(view).toEqual({ 'a://old': 'stale', 'a://edge': 'done', 'a://now': 'done', 'a://wait': 'new' });
+  it('is stale when done in a batch older than the run batch — whenever it was finished', () => {
+    const view = Object.fromEntries(build().map((e) => [e.url, jobView(e, 500)]));
+    expect(view).toEqual({ 'a://old': 'stale', 'a://oldwait': 'new', 'a://now': 'done', 'a://wait': 'new' });
   });
 
-  it('marks nothing stale before any queue has started', () => {
-    expect(build().map((e) => jobView(e, 0))).toEqual(['done', 'done', 'done', 'new']);
+  it('marks nothing stale before any queue has run', () => {
+    expect(build().map((e) => jobView(e, 0))).toEqual(['done', 'new', 'done', 'new']);
   });
 
   it('has no view for a tombstone or a newer peer\'s status', () => {
@@ -425,7 +426,7 @@ describe('jobView — Stale is a view of done, never a stored status', () => {
   });
 
   it('counts stale apart from done, inside the same total', () => {
-    expect(jobUrlStats(build(), 500)).toEqual({ total: 4, new: 1, done: 2, stale: 1 });
+    expect(jobUrlStats(build(), 500)).toEqual({ total: 4, new: 2, done: 1, stale: 1 });
   });
 
   it('lists the stale postings for Remove stale', () => {
@@ -434,15 +435,100 @@ describe('jobView — Stale is a view of done, never a stored status', () => {
   });
 
   it('keeps a stale posting stale through Remove stale and its Undo', () => {
-    let list = deleteUrl(build(), 'a://old', 1000);
-    list = applyStatus(list, 'a://old', 'done', 1100);
-    expect(jobView(list[0], 500)).toBe('stale');
+    const removed = deleteUrls(build(), ['a://old'], 3000);
+    const [back] = restoreUrls(removed, [{ url: 'a://old', status: 'done' }]);
+    expect(jobView(back, 500)).toBe('stale');
   });
 });
 
-describe('staleSince — the one reader of markStalePostings', () => {
-  it('draws the line at the latest queue\'s start, or nowhere when off', () => {
-    expect(staleSince({ markStalePostings: true }, 500)).toBe(500);
-    expect(staleSince({ markStalePostings: false }, 500)).toBe(0);
+describe('staleBefore — the one reader of markStalePostings', () => {
+  it('draws the line at the batch the latest queue ran, or nowhere when off', () => {
+    expect(staleBefore({ markStalePostings: true }, 500)).toBe(500);
+    expect(staleBefore({ markStalePostings: false }, 500)).toBe(0);
+  });
+});
+
+describe('batchOf — the batch a posting is in', () => {
+  it('is its own add when it started a batch', () => {
+    expect(batchOf(addUrls([], ['a://1'], 1000).list[0])).toBe(1000);
+  });
+
+  it('is the batch an add joined', () => {
+    const [e] = addUrls([], ['a://1'], 2000, 1000).list;
+    expect(e.history).toEqual([{ status: 'new', at: 2000, batch: 1000 }]);
+    expect(batchOf(e)).toBe(1000);
+  });
+
+  it('follows a re-add of a removed link into the batch it was added to', () => {
+    let { list } = addUrls([], ['a://1'], 1000);
+    list = deleteUrl(list, 'a://1', 1500);
+    list = addUrls(list, ['a://1'], 3000, 2000).list;
+    expect(batchOf(list[0])).toBe(2000);
+  });
+
+  it('stays where it was when it is set back to new', () => {
+    let { list } = addUrls([], ['a://1'], 2000, 1000);
+    list = applyStatus(list, 'a://1', 'done', 2500);
+    list = applyStatus(list, 'a://1', 'new', 4000);
+    expect(batchOf(list[0])).toBe(1000);
+  });
+
+  it('stays where it was through a removal and its Undo', () => {
+    let { list } = addUrls([], ['a://1'], 2000, 1000);
+    list = deleteUrls(list, ['a://1'], 3000);
+    list = restoreUrls(list, [{ url: 'a://1', status: 'new' }]);
+    expect(batchOf(list[0])).toBe(1000);
+  });
+
+  it('falls back to addedAt with no add in the log', () => {
+    const e: JobUrlEntry = { id: 'x', url: 'a://1', status: 'done', addedAt: 7, updatedAt: 9, history: [{ status: 'done', at: 9 }] };
+    expect(batchOf(e)).toBe(7);
+  });
+});
+
+describe('addUrls — into a batch', () => {
+  it('leaves a link already waiting or done in its own batch', () => {
+    let { list } = addUrls([], ['a://1', 'a://2'], 1000);
+    list = applyStatus(list, 'a://2', 'done', 1100);
+    const out = addUrls(list, ['a://1', 'a://2', 'a://3'], 5000, 4000);
+    expect(out.addedUrls).toEqual(['a://3']);
+    expect(out.list.map(batchOf)).toEqual([1000, 1000, 4000]);
+  });
+
+  it('writes no batch on the event that starts one', () => {
+    expect(addUrls([], ['a://1'], 1000, 1000).list[0].history).toEqual([{ status: 'new', at: 1000 }]);
+  });
+});
+
+describe('joinEvent / normalizeEntry — the batch survives every read', () => {
+  it('keeps a batch on a new event, and drops one that says nothing', () => {
+    const e: JobUrlEntry = {
+      id: 'x', url: 'a://1', status: 'done', addedAt: 1, updatedAt: 3,
+      history: [{ status: 'new', at: 1, batch: 1 }, { status: 'new', at: 2, batch: 0.5 }, { status: 'done', at: 3, batch: 9 }],
+    };
+    expect(normalizeEntry(e).history).toEqual([
+      { status: 'new', at: 1 }, { status: 'new', at: 2, batch: 0.5 }, { status: 'done', at: 3 },
+    ]);
+  });
+
+  it('joins two copies of one event the same way in either order', () => {
+    const a = { status: 'new', at: 5 };
+    const b = { status: 'new', at: 5, batch: 3 };
+    const c = { status: 'new', at: 5, batch: 4 };
+    expect(joinEvent(a, b)).toEqual(b);
+    expect(joinEvent(b, a)).toEqual(b);
+    expect(joinEvent(b, c)).toEqual(c);
+    expect(joinEvent(c, b)).toEqual(c);
+    expect(joinEvent(b, b)).toEqual(b);
+  });
+
+  it('combines same-instant duplicates in the log, and stays idempotent', () => {
+    const e: JobUrlEntry = {
+      id: 'x', url: 'a://1', status: 'new', addedAt: 5, updatedAt: 5,
+      history: [{ status: 'new', at: 5 }, { status: 'new', at: 5, batch: 3 }],
+    };
+    const once = normalizeEntry(e);
+    expect(once.history).toEqual([{ status: 'new', at: 5, batch: 3 }]);
+    expect(normalizeEntry(once)).toEqual(once);
   });
 });

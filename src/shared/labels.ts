@@ -18,8 +18,9 @@ import type { JobUrlStatus, LearnNote, LearnVerb, MatchConfidence } from './type
 import { derivePhoneParts } from './phoneParts';
 import type { SyncBadgeState } from './syncBadge';
 import type { JobView } from './jobUrls';
-import type { AddBatch, CleanupPreset } from './cleanup';
-import { daysBack, formatDayTime, relativeDay } from './timeText';
+import type { CleanupPreset } from './cleanup';
+import type { BatchSummary } from './batches';
+import { daysBack, formatDay, formatDayTime, relativeDay } from './timeText';
 
 export interface StatusText {
   /** Capitalised, for the stat-tile caption: "Filled" / "To check" / "New". */
@@ -93,7 +94,7 @@ export type ActionKey =
   | 'skip'
   | 'skipNext'
   | 'stopQueue'
-  | 'resumeQueue'
+  | 'startQueue'
   | 'rerun'
   | 'fillAgain'
   | 'done'
@@ -108,7 +109,7 @@ export const ACTION_LABELS: Record<ActionKey, string> = {
   // The queue's own control, on the chip, the card's queue line, the popup and
   // Options. Named in full: a bare "Stop" beside a posting does not say what stops.
   stopQueue: 'Stop queue',
-  resumeQueue: 'Resume queue',
+  startQueue: 'Start queue',
   rerun: 'Re-run',
   // The footer's one visible action. "Fill again" rather than "Re-run": it is what
   // the press does to the page, and it never writes over an answer already there.
@@ -138,37 +139,90 @@ export function learnText(note: LearnNote): string {
 }
 
 /**
- * The queue chip's words. Built, not looked up — it carries the position.
- * Short on purpose: it sits in a corner of somebody else's page.
+ * A batch's short name: the day of its first add — "Dec 5" — with the time when
+ * another of `ids` began the same day ("Dec 5, 14:30"), so two never read alike.
  */
-export function queueChipText(done: number, total: number, stopped = false): string {
-  const name = stopped ? 'Queue stopped' : 'Queue';
-  return total > 0 ? `${name} · ${done}/${total}` : name;
+export function batchName(id: number, ids: readonly number[] = [], now: number = Date.now(), locale?: string): string {
+  const day = (t: number) => new Date(t).toDateString();
+  const twin = ids.some((other) => other !== id && day(other) === day(id));
+  return twin ? formatDayTime(id, now, locale) : formatDay(id, now, locale);
+}
+
+/** "Batch of Dec 5" — a batch named in a sentence or a list. */
+export function batchTitle(name: string): string {
+  return `Batch of ${name}`;
+}
+
+/**
+ * A batch in Start's picker: "Dec 5 — 51 waiting · 9 done". The list's label says
+ * "Batch", so the option does not: on a phone the words after it were cut off.
+ */
+export function batchPickText(b: Pick<BatchSummary, 'waiting' | 'done'>, name: string): string {
+  const done = b.done ? ` · ${b.done} done` : '';
+  return `${name} — ${b.waiting} waiting${done}`;
+}
+
+/**
+ * A batch in a list labelled for batches (Add to, Clean up's Batch): "Dec 5 · 12
+ * links". Where nothing beside the list says so, wrap it in `batchTitle`.
+ */
+export function batchAddText(b: Pick<BatchSummary, 'total'>, name: string): string {
+  return `${name} · ${b.total} link${b.total === 1 ? '' : 's'}`;
+}
+
+/** "Add to"'s first choice. */
+export const NEW_BATCH_TEXT = 'New batch';
+
+/** Beside a done posting's dates when it is stale: why it is apart. */
+export const STALE_ROW_NOTE = 'earlier batch';
+
+/**
+ * A posting's small line in Options: "added Dec 5 · done Dec 6 · earlier batch".
+ * It carries the state — there is no tag on the row (the filters above already
+ * say it): a done posting has its done day, a stale one says why it is apart, and
+ * a status this build does not know is named as it came.
+ */
+export function postingLine(p: { added: string; done?: string; stale?: boolean; other?: string }): string {
+  const bits = [`added ${p.added}`];
+  if (p.done) bits.push(`done ${p.done}`);
+  if (p.stale) bits.push(STALE_ROW_NOTE);
+  if (p.other) bits.push(p.other);
+  return bits.join(' · ');
+}
+
+/**
+ * The queue chip's words. Built, not looked up — it carries the batch and the
+ * position: "Queue · Dec 5 · 9/60". Short on purpose: it sits in a corner of
+ * somebody else's page.
+ */
+export function queueChipText(done: number, total: number, batch?: string): string {
+  const head = batch ? `Queue · ${batch}` : 'Queue';
+  return total > 0 ? `${head} · ${done}/${total}` : head;
 }
 
 /**
  * The queue's state in words — the card's queue line and the popup's queue block:
- * "Queue running · 9/60", "Queue stopped · 9/60". Paired with `.cf-queue-dot`.
+ * "Queue running · Dec 5 · 9/60". Paired with `.cf-queue-dot`.
  */
-export function queueStateText(state: { active?: boolean; stopped?: boolean }, done: number, total: number): string {
-  const name = state.stopped ? 'Queue stopped' : state.active ? 'Queue running' : 'Queue';
-  return total > 0 ? `${name} · ${done}/${total}` : name;
+export function queueStateText(state: { active?: boolean }, done: number, total: number, batch?: string): string {
+  const name = state.active ? 'Queue running' : 'Queue';
+  const head = batch ? `${name} · ${batch}` : name;
+  return total > 0 ? `${head} · ${done}/${total}` : head;
 }
 
 /**
- * What Stop and Resume say to a screen reader — the one word on the button does not
- * say what happens to the tabs already open.
+ * What Stop says to a screen reader — the one word on the button does not say what
+ * happens to the tabs it opened.
  */
 export const QUEUE_CONTROL_ARIA = {
-  stop: 'Stop the queue — no new tabs open; the ones open stay open',
-  resume: 'Resume the queue where it stopped',
+  stop: 'Stop the queue — its tabs close, and their postings stay waiting',
 } as const;
 
 /**
  * What one press of "Add to queue" did — the dialog's title and line, or (with
  * nothing added) the status line on its own. Built, because it carries counts.
  */
-export function addedText(added: number, already: number): { title: string; detail: string } {
+export function addedText(added: number, already: number, into?: string): { title: string; detail: string } {
   const links = (n: number) => `${n} link${n === 1 ? '' : 's'}`;
   if (added === 0) {
     return {
@@ -176,9 +230,12 @@ export function addedText(added: number, already: number): { title: string; deta
       detail: '',
     };
   }
+  // `into`: the batch's name, or NEW_BATCH_TEXT for one this add started.
+  const where = into === undefined ? '' : into === NEW_BATCH_TEXT ? 'In a new batch.' : `In the batch of ${into}.`;
+  const dup = already === 0 ? '' : `${already} ${already === 1 ? 'was' : 'were'} already in it.`;
   return {
     title: `Added ${links(added)} to the queue`,
-    detail: already === 0 ? '' : `${already} ${already === 1 ? 'was' : 'were'} already in it.`,
+    detail: [where, dup].filter(Boolean).join(' '),
   };
 }
 
@@ -224,10 +281,6 @@ export function addedRangeText(from: number | undefined, before: number | undefi
   return `Added ${relativeDay(last!, now)} or earlier`;
 }
 
-/** One batch in Clean up's Batch list: one press of "Add to the queue". */
-export function batchLabel(batch: AddBatch, now: number = Date.now(), locale?: string): string {
-  return `${formatDayTime(batch.at, now, locale)} · ${batch.count} link${batch.count === 1 ? '' : 's'}`;
-}
 
 /**
  * The sync badge's words (`shared/syncBadge.ts`). "Synced" is followed by how

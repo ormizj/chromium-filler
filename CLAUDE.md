@@ -30,7 +30,7 @@ assertion. New MCP servers load on Claude Code restart.
 For UI work also start `npm run dev` and open `http://localhost:5173/dev/`, which
 renders every surface against a mocked `chrome.*`, including a **390px phone
 frame**. `dev/frame.html?page=…` takes `popup`, `options`, `modal` and `chip`.
-The mock's seed is versioned (`full-v11` in `dev/mock-chrome.ts`): bump it
+The mock's seed is versioned (`full-v12` in `dev/mock-chrome.ts`): bump it
 whenever its shape changes, or a browser that ran the harness before keeps the old
 store.
 
@@ -41,14 +41,16 @@ store.
   ("On · learning"), the learning notes with Undo — `remembered`, `updated`,
   `wont-fill` (`&open=1` for the open card's note) — `just-learned` (a field-chip
   choice, no Undo) and `paused`. `&queue=1` (or `&session=1`)
-  makes it a queue tab, `&stopped=1` that queue stopped (the strip's Resume). Most
+  makes it a queue tab, `&batch=long` its batch named with a time (the longest
+  queue line). Most
   of these are reachable on a real page only by typing into it, which a screenshot
   cannot do.
 - **`page=chip`** is the queue chip beside the card's folded pill — the two marks
   the extension leaves on a queue tab. `&open=1` expands the card (on a phone the
-  chip then hides); `&stopped=1` is the queue stopped ("Queue stopped", Resume).
-- **`page=popup&queue=running|stopped`** — the popup's session card with Skip ·
-  Stop, or stopped with Resume (the mock's `seedQueue`).
+  chip then hides); `&batch=long` is the longest chip ("Queue · Dec 5, 02:05 PM · 9/60").
+- **`page=popup&queue=running`** (and `page=options&queue=running`) — a queue
+  already running on the seed's newest waiting batch: the popup's queue block with
+  Skip · Stop, Options' panel with Stop queue (the mock's `seedQueue`).
 - **`page=bind`** is the field chip beside a box on a fake posting, and its menu:
   `&state=closed` (a recognised box), `open` (its menu, the recent choices first),
   `new` ("Set field", dashed), `ignored` ("Not filled here") and `empty` (nothing
@@ -62,7 +64,9 @@ store.
   cover-letter file with Preview · Download beside an empty CV), `sync-guide`, `queue-added`
   (one press of "Add to queue" — the result line with its Undo; it goes after ten
   seconds, so hover it to keep it), `postings` (the Postings view: All · New · Done ·
-  Stale with their count badges, Remove stale), `cleanup` (the Clean up view with
+  Stale with their count badges, the batch list, Remove stale), `batches` (the
+  session panel: Start's batch picker), `add-to` (Add to, on the newest batch),
+  `cleanup` (the Clean up view with
   "linkedin" in Link has and one row unticked), `cleanup-removed` (the same right after
   its Remove, confirmed — the result line with its Undo; both states re-seed the store
   on every load, because they act on it), and `fresh` (an
@@ -476,7 +480,7 @@ the ink name chips, which cannot be pressed.
 (October 2026). Header: site name · `Done` chip · the report's worst-status dot ·
 the on/off switch · ×. Footer: `Fill again` (sweep again, in every frame, never
 over an answer) and on a queue tab `Skip → next`; above it, on a queue tab, the
-queue line with its Stop queue / Resume queue. **There is no coral primary** — the one thing left
+queue line with its Stop queue. **There is no coral primary** — the one thing left
 to do is the user's own submit on the site. **Reset is deliberately not on the
 card**: it blanks every field just filled and throws the report away; it lives on
 the popup as a quiet "Reset this page" link.
@@ -508,41 +512,47 @@ posting removed while its tab was open (Clean up) closes the tab and leaves the
 posting removed — logging `done` after a tombstone would bring it back. Tabs that closed while the worker slept are finished the
 same way in `liveTabs()`. A child tab finishes nothing.
 
-`content/queueChip.ts` draws "Queue · n/total" bottom-left (the pill rail is
+**Stop closes the queue's tabs and finishes none of them** (December 2026: Stop
+used to leave them open, and closing them afterwards marked every one done — Stop
+is "not now", never "done"). `stopSession` sets `active: false` at once (a top-up
+mid-stagger re-reads it before every open), then in the chain `closeQueueTabs`
+**unmaps first** — Skip's pattern, so the close the browser reports is not taken for
+a finish — and removes the tabs. Child tabs (an employer's form) stay open, let go
+of: unmapped into `queueLingerTabs`, so the page hears `inQueue: false` and
+`refreshQueue` takes its chip off; the switch waits for them (below). One press, no
+confirm; the posting a Stop closed is offered again by the next Start (it resets
+`opened`). There is no Resume: Start on the same batch carries it on, its count
+where it was, because progress is the batch's own.
+
+`content/queueChip.ts` draws "Queue · Dec 5 · n/total" bottom-left (the pill rail is
 bottom-right; on a phone it rises one row above the centred pill and hides while
 the bottom sheet is open). It is a **pair**, like the pill and its Undo: the left
-half opens the card, the right half is **Stop** while the queue runs and
-**Resume** while it is stopped (nothing once the queue is over). A queue tab asks
-`QUEUE_TAB` again whenever `jobUrls` or the session record (`QUEUE_SESSION_KEY`)
-changes, so the chip and the card's strip count a posting finished in another tab,
-and follow a Stop pressed anywhere, without a reload.
+half opens the card, the right half is **Stop** while the queue runs (nothing once
+it is over). A queue tab asks `QUEUE_TAB` again whenever `jobUrls` or the session
+record (`QUEUE_SESSION_KEY`) changes, so the chip and the card's strip count a
+posting finished in another tab, and come off a tab a Stop let go of, without a
+reload.
 
-**The queue looks the same on every surface** — one block, its state in words
-beside one dot (`.cf-queue-dot` in primitives.css: filled while running, a hollow
-grey ring once stopped), its count, and **one** control named in full — "Stop
-queue" / "Resume queue", never a bare "Stop": the chip's right half; the card's
-**queue line** above the footer ("Queue running · 9/60" + an outlined secondary
-button at the line's text size; not in the footer — the line is the queue, the
-footer is this posting; no progress dots, they went in December 2026 as noise);
-the popup's **queue block** (state + count on one line, bar, "2 open · 46 waiting",
-then Skip and Stop queue in halves — the big number and the open/waiting chips are
-gone); and Options. One press, no confirm: Stop sets `active: false, stopped: true` and opens
-nothing more; the open tabs stay. While a queue tab is still open the queue reads
-**stopped** (`isStopped` — never for a queue that drained by itself) and every
-surface offers **Resume** (`resumeSession`, `MSG.SESSION_RESUME`), which carries on
-*the same* queue — `startedAt`, `opened` and `restoreFillingOff` kept, no new batch
-line — so Resume is Stop's undo. Once the last queue tab closes the queue is over;
-starting again is a fresh queue. Words: `ACTION_LABELS.stopQueue`/`resumeQueue`,
-`QUEUE_CONTROL_ARIA`, `queueStateText` (card and popup), `queueChipText(…, stopped)`.
+**The queue looks the same on every surface** — its state in words beside one dot
+(`.cf-queue-dot` in primitives.css: filled while running, `.idle` a hollow grey
+ring), its batch, its count, and **one** control named in full — "Stop queue",
+never a bare "Stop": the chip's right half; the card's **queue line** above the
+footer ("Queue running · Dec 5 · 9/60" + an outlined secondary button at the line's
+text size; not in the footer — the line is the queue, the footer is this posting);
+the popup's **queue block** (shown only while a queue runs: state and batch + count
+on one line, bar, "2 open · 46 waiting", then Skip and Stop queue in halves); and
+Options' session panel (Start queue / Stop queue). Words:
+`ACTION_LABELS.stopQueue`/`startQueue`, `QUEUE_CONTROL_ARIA.stop` (says the tabs
+close), `queueStateText`, `queueChipText(done, total, batchName)`, `batchName`.
 
 ### Surfaces
 - **Popup** — the on/off switch in the header (the same act as the card's; off
   reads "Paused on this browser"), Fill (100%, or "Show report" when the card is
   folded — it fills one page even while paused), then Queue · Options in equal
   halves, never hidden; "Reset this page" under the
-  detail line once something was filled; the queue block (while the queue runs, or
-  is stopped with a tab open) with Skip — enabled only on a queue tab — and Stop
-  queue / Resume queue in equal halves; the popup stays open on a Stop. Queue deep-links to the URL importer. The footer carries the
+  detail line once something was filled; the queue block (while the queue runs)
+  with Skip — enabled only on a queue tab — and Stop queue in equal halves; the
+  popup stays open on a Stop. Queue deep-links to the URL importer. The footer carries the
   sync line (below) once an account is connected.
 - **Options** — six tabs: Queue · Profile · Questions · Settings · Sync · Help,
   following the `tab-`/`panel-` id convention (deep-linking comes free:
@@ -570,15 +580,22 @@ starting again is a fresh queue. Words: `ACTION_LABELS.stopQueue`/`resumeQueue`,
   tab's first view picks that view first (`showSection(page, id)`). A view's sections
   are hidden with `hidden`, so no other code may toggle `hidden` on a section inside
   a view — the checklist is a `div` for that reason. The Queue view is, in
-  order: Job queue (stats + session panel) → **Add to the queue** (`#import-section`:
-  paste, **one press** of `#add-urls`, and `#add-result` beside the button says
-  "Added 10 links to the queue" with an **Undo**, which tombstones exactly those —
+  order: Job queue (stats + session panel: idle, `#session-batch` — the batches with
+  postings waiting, the one Start offers preselected — Tabs at once and Start
+  queue; running, its batch, the tabs open and Stop queue) → **Add to the queue**
+  (`#import-section`: **Add to** (`#add-target`: New batch, then every batch — see
+  Batches), paste, **one press** of `#add-urls`, and `#add-result` beside the button says
+  "Added 10 links to the queue. In a new batch." with an **Undo**, which tombstones
+  exactly those and puts Add to back if that add moved it —
   there is no dialog. The line goes after `ADD_RESULT_MS` (10s), on the next add, or
   when the box is typed in; the clock stops while the pointer is on the line or focus
   is in it, so the Undo never vanishes from under the hand reaching for it); the
   Postings view is newest first (`lastAddedAt`), ten at a time (`PAGE_SIZE`), with
-  the filters All · New · Done · Stale (All leaves Stale out) and **Remove stale**
-  (one press, one Undo) — see Stale, under Job-URL database. **Clean up**
+  the filters All · New · Done · Stale (All is every posting), a batch list
+  (`#url-batch`, which the chips' counts and Remove stale follow) and **Remove
+  stale** (one press, one Undo) — see Stale, under Job-URL database. **A row carries
+  no status tag** (the filters say it): its small line does — `postingLine`, "added
+  Dec 5 · done Dec 6 · earlier batch". **Clean up**
   (`#cleanup-section`, `shared/cleanup.ts` pure) removes a slice of the queue: Status
   (Any · New · Done · Stale, each counted against the other filters), **Link has**
   (any comma-separated term, anywhere in the decoded, folded URL — the top sites are
@@ -586,9 +603,9 @@ starting again is a fresh queue. Words: `ACTION_LABELS.stopQueue`/`resumeQueue`,
   the domain only, path · query · `#`, so it judges the posting and never spares a whole
   site whose name holds the word), **Added**
   (two date boxes, either end open, with one-press chips — Today, Last 7 days… — that
-  fill them, and the range in words under them, `addedRangeText`), and **Batch** (one
-  press of "Add to the queue": the postings sharing a `lastAddedAt`, `addBatches` —
-  nothing stored, so batches sync with the log). Every filter combines (AND). The
+  fill them, and the range in words under them, `addedRangeText`), and **Batch** (the
+  queue's own batches, `batchSummaries` — `batchOf` per posting, so they sync with
+  the log). Every filter combines (AND). The
   preview under the button is exactly what Remove takes, every match up to
   `PREVIEW_LIMIT` (1000). Each filter's name carries a `?` explaining exactly how it
   matches (`CLEANUP_HELP` in help.ts, typed by `CleanupFilterKey`); its panel opens
@@ -887,45 +904,58 @@ run out of room and why — screen edge (accent) vs minimum size (warn), in colo
 without which "flush" is reachable only by luck.
 
 ### Queue sessions
-`src/shared/queue.ts` (pure) — `nextBatch` picks the waiting URLs that fit the
-free slots, and `queueProgress` summarizes for the headers. The queue is **derived** from the
-job-URL database (status `new`), never copied.
+`src/shared/queue.ts` (pure) — `nextToOpen` picks the batch's waiting URLs that fit
+the free slots, and `batchProgress` summarizes the batch for the headers. The queue
+is **derived** from the job-URL database (status `new`), never copied.
+
+**A queue runs one batch** (`shared/batches.ts`, pure; December 2026 — the user works
+through postings in rounds). A batch is the links added between one queue start
+and the next, or into a batch picked in Add to; it is named by the day it began
+(`batchName`, with the time when two began on one day). `batchSummaries` lists them,
+newest first; `nextRunBatch` is what Start offers — the batch the last queue ran
+while it has postings waiting, else the newest that has; `carryOnBatch` is the one
+reader of `settings.queueCarriesOn` (off by default): when the batch drains, carry
+on with the next instead of ending. **Add to** (`resolveAddTarget`/`batchForAdd`):
+after a queue start the next add begins a new batch and Add to moves onto it, so the
+adds after it join; a batch picked there sticks until the next start. Both choices
+are synced units (`queue.runBatch`, `queue.addTarget` — `getQueueChoices`,
+`setRunBatch`, `setAddTarget`).
 
 `src/background/session.ts` drives it: at most `settings.sessionBatchSize` job
 tabs exist at once, and *finishing one opens the next* — closing it (which marks
 it done) or `SESSION_SKIP`. Opens are staggered (`STAGGER_MS`) and serialized
 through a promise chain, because two events landing together would otherwise both
 claim the same slot. State splits by lifetime: `{ active, batchSize, startedAt,
-opened, restoreFillingOff }` in `chrome.storage.local`, the tab maps in
-`chrome.storage.session`.
+batch, opened, restoreFillingOff, endedAt }` in `chrome.storage.local`, the tab maps
+(and `queueLingerTabs`) in `chrome.storage.session`. `startSession(size, batch)`
+records `runBatch`, points Add to at a new batch, and resets `opened`; while one
+runs it only resizes.
 
-**Progress is this queue's, not the database's.** `queueProgress(list, inFlight,
-since)` counts a posting when it is waiting/open, or `done` with its latest `done`
-event at or after `since`. The session passes `startedAt` while it runs or still
-has a tab open, and `Infinity` otherwise (the *next* queue: what is waiting). A
-queue of 10 started today reads x/10, never x/110 with yesterday's hundred.
+**Progress is the batch's, not the database's.** `batchProgress(list, inFlight,
+batch)` counts the batch's own postings — waiting, open, done. A batch stopped at
+9/60 and started again reads 9/60; yesterday's batch never inflates today's total.
+Idle, the surfaces report the batch Start would run.
 
 **The switch follows the queue** (`settings.queueTurnsOn`, on by default, read
 only in `fillingForQueue`): a fresh `startSession` with `fillAutomatically` off
 turns it on and records `restoreFillingOff`; `restoreFillingIfOver` turns it back
-off once the session is inactive *and* its last queue tab has closed — at drain,
-at Stop with nothing open, or on the last close after a Stop. Not at Stop itself:
-Stop leaves tabs open for an application in progress, and `pause()` would strip
-its card and outlines. A resize keeps the flag; a switch that was already on is
-never touched.
+off once the session is inactive, its last queue tab has closed *and* every
+employer form a Stop left open (`queueLingerTabs`) has closed too — the user may be
+mid-application there, and `pause()` would strip its card and outlines. A resize
+keeps the flag; a switch that was already on is never touched.
 
 A posting with a tab on it is still `new` — there is no `opened` status — so the
 session record keeps **`opened`, every URL this session has opened**, and
-`nextBatch` skips them (`seen`). Without it a tab whose finish lost a race would
+`nextToOpen` skips them (`seen`). Without it a tab whose finish lost a race would
 reopen at the next top-up. A fresh
 `startSession` resets it (a resize keeps it). The session's own job-list writes
 (`finishPostings`, Skip) are serialized through `writeJobs`, because two tabs
 closing together each read-modify-write the whole list. Likewise `topUp` adds each
 tab it opens to the map **as it is now**, never to a copy taken before the stagger:
-a tab closed meanwhile was written back, a dead slot a stopped queue never topped up
-again to notice. (The `test/setup.ts` storage mock clones on get and set, as Chrome
-does — handing out the stored object had hidden that race.) Never restore
-the old behaviour of opening every URL in one loop — 60 links meant 60 tabs.
+a tab closed meanwhile was written back as a dead slot. (The `test/setup.ts`
+storage mock clones on get and set, as Chrome does — handing out the stored object
+had hidden that race.) Never restore the old behaviour of opening every URL in one
+loop — 60 links meant 60 tabs.
 
 ### Job-URL database
 `src/shared/jobUrls.ts` (pure) — `addUrls` dedupes by URL (the unique key) and
@@ -957,15 +987,22 @@ events the mapping made identical collapse but different consecutive ones stay.
 tie-break for two events in one millisecond, and `ALL_JOB_STATUSES` is derived
 from it.
 
-**Stale is a view of `done`, never a status** (`jobView`, `JOB_VIEW_LABELS`). A
-fresh queue session draws a line (`setQueueBatchStart`, `queueBatch` in storage):
-postings finished at or after it are this batch's Done, earlier ones Stale.
-Nothing is written to a posting, so `done` stays the user's word and no timer
-assigns anything; before any queue has started nothing is stale. The line is one
-synced unit, `queue.batchStartedAt` (domain `jobs`, stamps in `queueStamps`), so
-both browsers draw it where the latest queue — on either — started; a peer that
-does not know the unit carries it. `staleSince` is the one reader of
-`settings.markStalePostings` (off: no line). When a posting was finished is
+**A posting's batch** is on its add event: `{status: 'new', at, batch}`, the
+`batch` written only when the add joins an existing batch (`addEvent`); `batchOf`
+is `batch ?? at` of its latest `new` event that is not a removal's Undo — so an
+older posting is a batch of its own, and setting a posting back to New keeps its
+batch. `addUrls(list, urls, now, batch)` leaves a link already there in its batch.
+Two copies of one event (same status and time) join by `joinEvent` — one with a
+batch beats one without, the larger batch wins — in `normalizeEntry` and the sync
+merge alike, so the merge stays commutative and an older build that drops the
+field loses nothing once both are updated.
+
+**Stale is a view of `done`, never a status** (`jobView`, `JOB_VIEW_LABELS`): a done
+posting whose batch is older than the batch the latest queue ran (`queue.runBatch`,
+on either browser). Nothing is written to a posting, so `done` stays the user's word
+and no timer assigns anything; before any queue has run nothing is stale.
+`staleBefore` is the one reader of `settings.markStalePostings` (off: no line).
+When a posting was finished is
 `finishedAt`: its latest move into `done`, passing over a `done` logged straight
 after a `deleted` — that is an Undo of a removal, not a finish, so Remove stale's
 Undo brings postings back stale and a restored row does not read "done today".
@@ -1201,7 +1238,8 @@ deep-links there rather than carrying a copy, and `CONCEPT_HELP.syncClient` says
   (`aria-disabled`, never the `disabled` property, so the press can still explain
   itself) and `skipPosting` refuses.
 - **Closing a queue tab only ever moves `new` → `done`** (`finishOnClose`). A
-  child tab finishes nothing.
+  child tab finishes nothing. **Stop finishes nothing**: it unmaps the queue's tabs
+  before closing them, and their postings stay `new`.
 - **Everything syncs except `LOCAL_SETTINGS` and the OAuth client/tokens**, and
   every synced thing is listed in the Sync tab's "What syncs", rendered from the
   model. A new kind of synced data needs a `SyncDomain` and its wording.

@@ -150,24 +150,32 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
     short: 'Starting a queue while filling is paused turns it on until the queue is over.',
     body: 'If the on/off switch is off when you start a queue, starting it turns the switch '
       + 'on, so the queue’s tabs are filled. Once the queue is over — it ran out, or you '
-      + 'stopped it and closed its last tab — the switch goes back off. If it was already on, '
-      + 'it is left on.',
+      + 'stopped it — and the last tab it opened has closed, an employer’s form opened from '
+      + 'one included, the switch goes back off. If it was already on, it is left on.',
     when: 'Turn it off if a paused extension should stay paused, queue or not.',
   },
   markStalePostings: {
-    title: 'Set older postings apart',
-    short: 'Postings finished before your latest queue are shown as Stale.',
-    body: 'Starting a queue draws a line. Postings you finish after it are Done; the ones '
-      + 'finished before it are Stale, with their own filter, and left out of All. Nothing '
-      + 'about a posting changes — it is only how the list is shown — and Remove stale '
-      + 'clears them out in one press, with an Undo.',
-    when: 'Turn it off to see every finished posting as Done, as one list.',
+    title: 'Set older batches apart',
+    short: 'Done postings in batches older than your latest queue’s are shown as Stale.',
+    body: 'Starting a queue on a batch draws a line. Done postings in that batch, or a newer '
+      + 'one, are Done; done postings in older batches are Stale, with a filter of their own. '
+      + 'Nothing about a posting changes — it is only how the list is shown — and Remove '
+      + 'stale clears them out in one press, with an Undo.',
+    when: 'Turn it off to see every finished posting as Done.',
   },
   sessionBatchSize: {
     title: 'Tabs at once',
-    body: 'How many job tabs a queue session keeps open. Finishing one — skipping it or '
-      + 'closing it — opens the next, so 60 imported links never become 60 tabs.',
+    body: 'How many job tabs a queue keeps open. Finishing one — skipping it or closing it — '
+      + 'opens the next, so 60 links never become 60 tabs.',
     when: 'Keep it at 1–2 on a phone, where more job pages will not fit in memory.',
+  },
+  queueCarriesOn: {
+    title: 'Carry on to the next batch',
+    short: 'When the batch you started is done, the queue goes on to the next one.',
+    body: 'A queue runs one batch. With this on, when nothing in it is left to open, the queue '
+      + 'carries on with the batch Start would offer next — the newest other batch with '
+      + 'postings waiting — instead of ending.',
+    when: 'Turn it on to work through everything waiting in one go.',
   },
   modalLayout: {
     title: 'Card size & position',
@@ -220,7 +228,11 @@ export interface ScopeLine {
  * `SETTINGS_HELP` titles, generated from `SYNCED_SETTINGS`.
  */
 export const SYNC_SCOPE_TEXT: Record<SyncDomain, ScopeLine> = {
-  jobs: { title: 'Your job list', detail: 'Every posting, whether it is new or done, and when your latest queue started.' },
+  jobs: {
+    title: 'Your job list',
+    detail: 'Every posting — new or done, and the batch it is in — the batch your latest queue ran, '
+      + 'and the batch new links go into.',
+  },
   profile: { title: 'Your details', detail: 'Everything filled in under Profile → Your details.' },
   wordings: { title: 'Other ways sites ask', detail: 'The extra wordings you gave your details, on the Questions tab.' },
   customFields: { title: 'Your answers', detail: 'The ones you added and the ones it remembered, with their wordings.' },
@@ -262,7 +274,7 @@ export const DEVICE_ONLY_TEXT: ScopeLine[] = [
 
 export type ConceptKey =
   | 'howItWorks' | 'neverSubmits' | 'learning' | 'fieldMenu' | 'customFields' | 'dots'
-  | 'coverLetter' | 'leftAlone' | 'sessions' | 'queueChip' | 'done' | 'cleanup'
+  | 'coverLetter' | 'leftAlone' | 'sessions' | 'batches' | 'queueChip' | 'done' | 'cleanup'
   | 'alreadyDone' | 'syncClient' | 'phoneParts' | 'latinNames';
 
 /**
@@ -502,27 +514,34 @@ export const CONCEPT_HELP: Record<ConceptKey, HelpEntry> = {
   },
   sessions: {
     title: 'Queue sessions',
-    short: 'A fixed number of job tabs at a time, so a big import never becomes a wall of tabs.',
-    body: 'A session keeps a fixed number of job tabs open — not all of them. Each one '
-      + 'you finish, by closing or skipping it, opens the next posting that is waiting. '
-      + 'Stop and resume whenever — from a queue tab\'s chip, the review card, the popup '
-      + 'or here. Stop opens nothing more and leaves the tabs already open alone; while '
-      + 'one of them is still open, Resume carries on the same queue where it was. The '
-      + 'queue is the postings still marked new, so nothing is lost by stopping. Starting '
-      + 'one also begins a new batch: postings finished '
-      + 'before it are shown as Stale under Postings, apart from this batch’s Done.',
-    when: 'A session left running is remembered across a browser restart, but it does '
-      + 'not re-open anything on its own: the button still reads Stop session, so press '
-      + 'Stop and then Start to pick it up.',
+    short: 'A fixed number of job tabs at a time, one batch at a time.',
+    body: 'A queue runs one batch, keeping a fixed number of its job tabs open — not all of '
+      + 'them. Each one you finish, by closing or skipping it, opens the next posting waiting '
+      + 'in the batch. Stop it from a queue tab’s chip, the review card, the popup or here: '
+      + 'Stop closes the tabs the queue opened and opens nothing more, and their postings stay '
+      + 'waiting — anything half typed on those pages is lost. A form you opened from one of '
+      + 'them stays open. Start the batch again and it carries on, its count where it was.',
+    when: 'A queue left running is remembered across a browser restart, but it does not '
+      + 're-open anything on its own: press Stop and then Start to pick it up.',
+  },
+  batches: {
+    title: 'Batches',
+    short: 'The links you add between one queue and the next, worked through together.',
+    body: 'New links go into a batch, named by the day it began. After you start a queue, the '
+      + 'next links you add begin a new batch, and the ones after them join it. To keep adding '
+      + 'to an earlier batch, pick it in Add to: links keep going there until you start a queue '
+      + 'again. Start offers the batch your last queue ran while anything in it is waiting, '
+      + 'else the newest batch with postings waiting — and you can pick any other.',
+    when: 'Stale postings are the done ones in batches older than the one your latest queue ran.',
   },
   queueChip: {
     title: 'The Queue chip',
-    short: 'Marks a tab the queue opened, with how far through the queue you are.',
+    short: 'Marks a tab the queue opened, with its batch and how far through it you are.',
     body: 'A tab the queue opened carries a small “Queue” chip in its corner, so you can '
       + 'tell a posting from the queue from a page you opened yourself. A tab opened from '
       + 'it — the employer\'s own form behind “Apply on company website” — carries it too. '
-      + 'Tap it to open the review card. Its Stop half stops the queue — no new tabs '
-      + 'open, and the ones already open stay — and then reads Resume.',
+      + 'Tap it to open the review card. Its Stop half stops the queue: the tabs it opened '
+      + 'close, and their postings stay waiting.',
   },
   done: {
     title: 'New and Done',
@@ -623,9 +642,9 @@ export type CleanupFilterKey = 'status' | 'match' | 'keep' | 'added' | 'batch';
 export const CLEANUP_HELP: Record<CleanupFilterKey, HelpEntry> = {
   status: {
     title: 'Status',
-    body: 'New postings are still waiting. Done ones were finished since your latest queue '
-      + 'started, and Stale ones before it. The number on each chip is how many postings that '
-      + 'choice would take.',
+    body: 'New postings are still waiting. Stale ones are done, in a batch older than the one '
+      + 'your latest queue ran; Done ones are the rest of the finished. The number on each chip '
+      + 'is how many postings that choice would take.',
   },
   match: {
     title: 'Link has',
@@ -650,9 +669,10 @@ export const CLEANUP_HELP: Record<CleanupFilterKey, HelpEntry> = {
   },
   batch: {
     title: 'Batch',
-    body: 'Each press of “Add to the queue” is one batch, listed by when you pressed it. Pick one '
-      + 'to take only the links that press added.',
-    when: 'A paste you regret, without touching the links you added before or after it.',
+    body: 'Takes only the postings in one batch — the links added between one queue and the '
+      + 'next, or into a batch you picked in Add to. Each is listed by the day it began, with '
+      + 'how many of its links are left.',
+    when: 'Clearing out a round you are finished with, without touching the others.',
   },
 };
 

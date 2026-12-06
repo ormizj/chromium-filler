@@ -27,7 +27,7 @@
  * idempotent — the storage edge prunes; see syncSnapshot.ts.
  */
 
-import { normalizeEntry, statusRank } from './jobUrls';
+import { joinEvent, normalizeEntry, statusRank } from './jobUrls';
 import { comparable, isLessonUnit, type Stamped, type UnitMap } from './syncUnits';
 import type { JobLogStatus, JobStatusEvent, JobUrlEntry, Lesson } from './types';
 
@@ -114,9 +114,18 @@ function byTime(x: JobStatusEvent, y: JobStatusEvent): number {
   return x.status < y.status ? -1 : x.status > y.status ? 1 : 0;
 }
 
+/**
+ * The union of two logs. Two records of one event (`status at`) are joined
+ * (`joinEvent`: the one naming a batch, else the larger batch) rather than the
+ * second one winning — which side came second must never decide anything.
+ */
 function mergeHistory(a: JobStatusEvent[], b: JobStatusEvent[]): JobStatusEvent[] {
   const seen = new Map<string, JobStatusEvent>();
-  for (const e of [...a, ...b]) seen.set(eventKey(e), e);
+  for (const e of [...a, ...b]) {
+    const k = eventKey(e);
+    const prev = seen.get(k);
+    seen.set(k, prev ? joinEvent(prev, e) : e);
+  }
   return [...seen.values()].sort(byTime);
 }
 

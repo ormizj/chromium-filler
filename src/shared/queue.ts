@@ -12,14 +12,15 @@
  */
 
 import type { JobUrlEntry } from './types';
-import { finishedAt, visibleUrls } from './jobUrls';
+import { batchOf, visibleUrls } from './jobUrls';
 
 /** Statuses that mean "this posting still needs to be looked at". */
 const WAITING = 'new';
 
 /**
- * The URLs to open right now: the oldest waiting entries, enough to bring the
- * number of open tabs back up to `batchSize`.
+ * The URLs to open right now: the oldest waiting entries of the running batch,
+ * enough to bring the number of open tabs back up to `batchSize` (tabs at once —
+ * the setting's name predates batches).
  *
  * `inFlight` is passed in rather than inferred from status because status does
  * not say it: a posting with a tab on it is still `new` until the user finishes
@@ -30,11 +31,13 @@ const WAITING = 'new';
  * race) is still `new`, and must not come straight back.
  * It takes no slot — only `inFlight` does.
  */
-export function nextBatch(
+export function nextToOpen(
   list: JobUrlEntry[],
   inFlight: string[],
   batchSize: number,
   seen: string[] = [],
+  /** Only this batch's postings (`batchOf`) — the one the queue is running. */
+  batch?: number,
 ): string[] {
   const slots = Math.min(batchSize, batchSize - inFlight.length);
   if (slots <= 0) return [];
@@ -43,13 +46,14 @@ export function nextBatch(
   for (const entry of list) {
     if (out.length >= slots) break;
     if (entry.status !== WAITING || open.has(entry.url)) continue;
+    if (batch !== undefined && batchOf(entry) !== batch) continue;
     out.push(entry.url);
   }
   return out;
 }
 
 export interface QueueProgress {
-  /** The postings in scope: waiting, open, and done within the scope (see `queueProgress`). */
+  /** The batch's postings: waiting, open, and done (see `batchProgress`). */
   total: number;
   /** Waiting to be opened. */
   queued: number;
@@ -61,20 +65,13 @@ export interface QueueProgress {
   ratio: number;
 }
 
-/** One mark in the session strip's progress row. */
 /**
- * Summarize the queue for the popup, modal, and options headers.
- *
- * `since` scopes it to one session. A posting belongs to the session when it is
- * still waiting (it will be opened) or was finished at or after `since` — so a
- * queue of 10 started today reads x/10, not x/110 with yesterday's hundred in
- * it. Links imported mid-session are waiting, so they join the total; a posting
- * finished on the other browser during the session counts, because sync carries
- * the event's time. The session passes its `startedAt`, or `Infinity` when none
- * is running: then this is the *next* queue — what is waiting, nothing done yet.
- * The default `0` is the whole database.
+ * Summarize one batch for the popup, card, chip and Options headers: its own
+ * postings, waiting, open or done — so a batch of 60 stopped at 9 and started again
+ * reads 9/60, however long ago those nine were finished. Links added to the batch
+ * while it runs join its total. Without a batch, the whole database.
  */
-export function queueProgress(rawList: JobUrlEntry[], inFlight: string[], since = 0): QueueProgress {
+export function batchProgress(rawList: JobUrlEntry[], inFlight: string[], batch?: number): QueueProgress {
   // A tombstone is a posting the user removed; counting it would leave the
   // session reporting progress against a denominator it can never finish.
   const list = visibleUrls(rawList);
@@ -83,11 +80,12 @@ export function queueProgress(rawList: JobUrlEntry[], inFlight: string[], since 
   let done = 0;
   let live = 0;
   for (const entry of list) {
+    if (batch !== undefined && batchOf(entry) !== batch) continue;
     if (entry.status === WAITING) {
       // A waiting posting with a tab on it is in flight, not queued.
       if (open.has(entry.url)) live++;
       else queued++;
-    } else if (entry.status === 'done' && finishedAt(entry) >= since) {
+    } else if (entry.status === 'done') {
       done++;
     }
   }

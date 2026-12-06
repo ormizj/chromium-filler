@@ -77,11 +77,17 @@
             <!-- The label's text is a span so the `?` can hang off the words
                  rather than off the <label>: inside the label, a click anywhere on
                  the help button would also be a click on the number input. -->
+            <!-- Which batch Start runs: the one it offers is preselected
+                 (`nextRunBatch`). Hidden while a queue runs, and with nothing waiting. -->
+            <label class="batch-pick" id="session-batch-row">
+              <span id="session-batch-label">Batch</span>
+              <select id="session-batch"></select>
+            </label>
             <label class="batch">
               <span id="batch-label">Tabs at once</span>
               <input type="number" id="batch-size" min="1" max="20" step="1" />
             </label>
-            <button id="session-toggle" class="primary">Start session</button>
+            <button id="session-toggle" class="primary">Start queue</button>
           </div>
         </section>
 
@@ -91,6 +97,12 @@
           <h2>Add to the queue</h2>
           <p class="hint">Paste a messy blob of text — every link in it is picked out, tidied and added once.</p>
           <textarea id="urls-paste" rows="5" placeholder="Paste anything containing links…"></textarea>
+          <!-- Which batch the next links join: New batch after a queue start, then the
+               batch that add began; another picked here sticks until the next start. -->
+          <label class="add-target">
+            <span id="add-target-label">Add to</span>
+            <select id="add-target"></select>
+          </label>
           <div class="row">
             <button id="add-urls">Add to queue</button>
             <span id="extract-status" class="status" role="status" aria-live="polite"></span>
@@ -108,7 +120,10 @@
         <section id="postings-section" hidden>
           <h2>Postings</h2>
           <div class="filters" id="url-filters" role="group" aria-label="Filter by status"></div>
-          <input type="search" id="url-search" class="search" placeholder="Search by host or path…" />
+          <div class="url-tools">
+            <select id="url-batch" aria-label="Batch"></select>
+            <input type="search" id="url-search" class="search" placeholder="Search by host or path…" />
+          </div>
 
           <ul id="urls-list" class="urls"></ul>
           <div class="more-row"><button id="show-more" hidden>Show more</button></div>
@@ -435,6 +450,10 @@
             <div class="setrow">
               <div class="setrow-text"><h5></h5></div>
               <label class="switch"><input type="checkbox" id="mark-stale" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
+            </div>
+            <div class="setrow">
+              <div class="setrow-text"><h5></h5></div>
+              <label class="switch"><input type="checkbox" id="queue-carries-on" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
             </div>
           </div>
 

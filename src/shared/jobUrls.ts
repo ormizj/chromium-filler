@@ -4,7 +4,7 @@
  * unions. A posting is `new` (waiting) or `done`.
  */
 
-import type { JobLogStatus, JobUrlEntry, JobUrlStats, JobUrlStatus, Settings } from './types';
+import type { JobLogStatus, JobStatusEvent, JobUrlEntry, JobUrlStats, JobUrlStatus, Settings } from './types';
 
 /**
  * How far through the flow each status is. There are two statuses now — a
@@ -72,15 +72,47 @@ function newId(): string {
   return (globalThis.crypto?.randomUUID?.() ?? `id-${Math.random().toString(36).slice(2)}`);
 }
 
-export function makeEntry(url: string, now: number): JobUrlEntry {
+/**
+ * A `new` event at `at`, in `batch`. The batch is written only when it is not the
+ * event's own moment: a batch's id is the time of its first add, so the add that
+ * starts one says it by its time alone, and every log an older build wrote reads the
+ * same way — each add its own batch, which is what Clean up called a batch before.
+ */
+function addEvent(at: number, batch: number = at): JobStatusEvent {
+  return batch === at ? { status: 'new', at } : { status: 'new', at, batch };
+}
+
+export function makeEntry(url: string, now: number, batch: number = now): JobUrlEntry {
   return {
     id: newId(),
     url,
     status: 'new',
     addedAt: now,
     updatedAt: now,
-    history: [{ status: 'new', at: now }],
+    history: [addEvent(now, batch)],
   };
+}
+
+/** An event as this build keeps it: a batch only on a `new` that joined another. */
+function cleanEvent(e: JobStatusEvent): JobStatusEvent {
+  const status = currentStatus(e.status);
+  const batch = e.batch;
+  if (status === 'new' && typeof batch === 'number' && Number.isFinite(batch) && batch !== e.at) {
+    return { status, at: e.at, batch };
+  }
+  return { status, at: e.at };
+}
+
+/**
+ * Two records of one event (`status` at `at`) as one: the one that names a batch
+ * beats one that does not (an older build drops the field), and between two batches
+ * the larger. A plain maximum — commutative, associative and idempotent, which is
+ * what lets the sync merge and `normalizeEntry` use it in any order.
+ */
+export function joinEvent(a: JobStatusEvent, b: JobStatusEvent): JobStatusEvent {
+  if (b.batch === undefined) return a;
+  if (a.batch === undefined) return b;
+  return b.batch > a.batch ? b : a;
 }
 
 /** Fields the two-step flow wrote, which nothing reads any more. */
@@ -100,15 +132,19 @@ const DROPPED_FIELDS = ['openedAt', 'appliedAt', 'sourceUrl', 'redirectUrl'] as 
 export function normalizeEntry(entry: JobUrlEntry): JobUrlEntry {
   const status = currentStatus(entry.status ?? 'new');
   const addedAt = entry.addedAt ?? Date.now();
-  const seen = new Set<string>();
-  const history = (entry.history?.length ? entry.history : [{ status, at: addedAt }])
-    .map((e) => ({ status: currentStatus(e.status), at: e.at }))
-    .filter((e) => {
-      const key = `${e.status} ${e.at}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+  const seen = new Map<string, number>();
+  const history: JobStatusEvent[] = [];
+  for (const raw of entry.history?.length ? entry.history : [{ status, at: addedAt }]) {
+    const e = cleanEvent(raw);
+    const key = `${e.status} ${e.at}`;
+    const at = seen.get(key);
+    if (at === undefined) {
+      seen.set(key, history.length);
+      history.push(e);
+    } else {
+      history[at] = joinEvent(history[at], e);
+    }
+  }
   const out: JobUrlEntry = {
     ...entry,
     status,
@@ -133,6 +169,7 @@ export function addUrls(
   list: JobUrlEntry[],
   urls: string[],
   now: number = Date.now(),
+  batch: number = now,
 ): { list: JobUrlEntry[]; added: number; addedUrls: string[] } {
   const index = new Map(list.map((e, i) => [e.url, i]));
   let out = [...list];
@@ -141,10 +178,12 @@ export function addUrls(
     const at = index.get(url);
     if (at === undefined) {
       index.set(url, out.length);
-      out.push(makeEntry(url, now));
+      out.push(makeEntry(url, now, batch));
       addedUrls.push(url);
     } else if (isDeleted(out[at])) {
-      out = applyStatus(out, url, 'new', now);
+      // A link already waiting or done is "already in the queue" and stays in its own
+      // batch; a removed one comes back into the batch it is being added to.
+      out = applyStatus(out, url, 'new', now, batch);
       addedUrls.push(url);
     }
   }
@@ -167,18 +206,36 @@ function isRestore(history: JobUrlEntry['history'], i: number): boolean {
 /**
  * When a posting last joined the queue: its latest `new` event, else `addedAt`.
  * The posting list sorts newest first on this, so a link added again after a
- * removal sits with today's imports rather than where it first was — and one
- * press of "Add to the queue" stamps every link it adds with one time, which is
- * what the Clean up view's batches are (`addBatches`).
+ * removal sits with today's imports rather than where it first was. Which batch
+ * it is in is `batchOf`.
  *
  * The Undo of a removal is passed over (`isRestore`): it puts the posting back
  * where it was, in its own batch, instead of dating it to now.
  */
 export function lastAddedAt(entry: JobUrlEntry): number {
+  const add = latestAdd(entry);
+  return add ? add.at : entry.addedAt;
+}
+
+function latestAdd(entry: JobUrlEntry): JobStatusEvent | undefined {
   for (let i = entry.history.length - 1; i >= 0; i--) {
-    if (entry.history[i].status === 'new' && !isRestore(entry.history, i)) return entry.history[i].at;
+    if (entry.history[i].status === 'new' && !isRestore(entry.history, i)) return entry.history[i];
   }
-  return entry.addedAt;
+  return undefined;
+}
+
+/**
+ * The batch a posting is in: the batch its latest add joined, else that add's own
+ * time (it started one). A batch's id is the time of its first add, so an add
+ * logged by an older build — no `batch` on it — is a batch of its own, exactly as
+ * Clean up counted batches before. The Undo of a removal is passed over, so a
+ * restored posting stays in its batch; setting one back to New keeps it there too
+ * (`applyStatus`).
+ */
+export function batchOf(entry: JobUrlEntry): number {
+  const add = latestAdd(entry);
+  if (!add) return entry.addedAt;
+  return add.batch ?? add.at;
 }
 
 /** Update a URL's status, appending to history and stamping timestamps. */
@@ -187,16 +244,19 @@ export function applyStatus(
   url: string,
   status: JobLogStatus,
   now: number = Date.now(),
+  batch?: number,
 ): JobUrlEntry[] {
   return list.map((entry) => {
     if (entry.url !== url) return entry;
     const e = normalizeEntry(entry);
     if (e.status === status) return e; // no-op, don't spam history
+    // Back to New is a later add: it keeps the posting in its batch unless told otherwise.
+    const event = status === 'new' ? addEvent(now, batch ?? batchOf(e)) : { status, at: now };
     const next: JobUrlEntry = {
       ...e,
       status,
       updatedAt: now,
-      history: [...e.history, { status, at: now }],
+      history: [...e.history, event],
     };
     return next;
   });
@@ -217,8 +277,8 @@ export function finishOnClose(list: JobUrlEntry[], url: string, now: number = Da
 }
 
 /** Append an entry for `url` unless the database already has one. */
-function ensureUrl(list: JobUrlEntry[], url: string, now: number): JobUrlEntry[] {
-  return list.some((e) => e.url === url) ? list : [...list, makeEntry(url, now)];
+function ensureUrl(list: JobUrlEntry[], url: string, now: number, batch?: number): JobUrlEntry[] {
+  return list.some((e) => e.url === url) ? list : [...list, makeEntry(url, now, batch)];
 }
 
 /**
@@ -237,8 +297,10 @@ export function recordStatus(
   url: string,
   status: JobLogStatus,
   now: number = Date.now(),
+  /** The batch a posting the database has never seen joins (the queue's, on a queue tab). */
+  batch?: number,
 ): JobUrlEntry[] {
-  return applyStatus(ensureUrl(list, url, now), url, status, now);
+  return applyStatus(ensureUrl(list, url, now, batch), url, status, now);
 }
 
 /**
@@ -368,40 +430,41 @@ export function finishedAt(entry: JobUrlEntry): number {
 }
 
 /**
- * How a posting is shown: waiting, done in the latest batch, or **stale** — done
- * before it. Stale is a *view* of `done`, never a stored status: the log says
- * only `new` and `done`, the user's own word, and where the line falls is the
- * start of the latest queue (`staleSince`; 0 = no line, nothing is stale).
+ * How a posting is shown: waiting, done, or **stale** — done in a batch older than
+ * the one the latest queue ran (`staleBefore`; 0 = no line, nothing is stale).
+ * Stale is a *view* of `done`, never a stored status: the log says only `new` and
+ * `done`, the user's own word. When it was finished does not matter — the batch
+ * does: a posting finished today in an older batch is that batch's business.
  * A tombstone or a newer peer's status has no view.
  */
 export type JobView = 'new' | 'done' | 'stale';
 
-export function jobView(entry: JobUrlEntry, staleSince: number): JobView | undefined {
+export function jobView(entry: JobUrlEntry, staleBefore: number): JobView | undefined {
   if (entry.status === 'new') return 'new';
   if (entry.status !== 'done') return undefined;
-  return staleSince > 0 && finishedAt(entry) < staleSince ? 'stale' : 'done';
+  return staleBefore > 0 && batchOf(entry) < staleBefore ? 'stale' : 'done';
 }
 
 /**
- * Where the stale line falls, given the latest queue's start: the one place
+ * Where the stale line falls, given the batch the latest queue ran: the one place
  * `settings.markStalePostings` is read. Off, there is no line (0).
  */
-export function staleSince(settings: Pick<Settings, 'markStalePostings'>, batchStart: number): number {
-  return settings.markStalePostings ? batchStart : 0;
+export function staleBefore(settings: Pick<Settings, 'markStalePostings'>, runBatch: number): number {
+  return settings.markStalePostings ? runBatch : 0;
 }
 
 /** The postings Remove stale takes out. */
-export function staleUrls(list: JobUrlEntry[], staleSince: number): string[] {
-  return visibleUrls(list).filter((e) => jobView(e, staleSince) === 'stale').map((e) => e.url);
+export function staleUrls(list: JobUrlEntry[], staleLine: number): string[] {
+  return visibleUrls(list).filter((e) => jobView(e, staleLine) === 'stale').map((e) => e.url);
 }
 
-export function jobUrlStats(list: JobUrlEntry[], staleSince = 0): JobUrlStats {
+export function jobUrlStats(list: JobUrlEntry[], staleLine = 0): JobUrlStats {
   const visible = visibleUrls(list);
   const stats: JobUrlStats = { total: visible.length, new: 0, done: 0, stale: 0 };
   // A status from a newer peer counts toward `total` and nothing else — there is
   // no honest bucket for it, and inventing one would misreport the queue.
   for (const e of visible) {
-    const view = jobView(e, staleSince);
+    const view = jobView(e, staleLine);
     if (view) stats[view]++;
   }
   return stats;

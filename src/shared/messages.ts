@@ -38,12 +38,13 @@ export const MSG = {
   OPEN_URLS: 'CF_OPEN_URLS',
   /** popup/content -> background: open the options page. */
   OPEN_OPTIONS: 'CF_OPEN_OPTIONS',
-  /** options -> background: begin a queue session keeping `batchSize` tabs open. */
+  /**
+   * options -> background: begin a queue session on `batch` (else the one Start
+   * offers), keeping `batchSize` tabs open — or resize the running one.
+   */
   SESSION_START: 'CF_SESSION_START',
-  /** any surface -> background: stop refilling (open tabs are left alone). */
+  /** any surface -> background: stop — the queue's tabs close; their postings stay waiting. */
   SESSION_STOP: 'CF_SESSION_STOP',
-  /** any surface -> background: carry on a stopped queue, where it was. */
-  SESSION_RESUME: 'CF_SESSION_RESUME',
   /** any surface -> background: report session progress. */
   SESSION_STATE: 'CF_SESSION_STATE',
   /** popup/modal -> background: mark this posting done, close it, open the next. */
@@ -82,20 +83,19 @@ export const MSG = {
 /** Session snapshot shown by the popup, the options queue, and the modal strip. */
 /**
  * The `chrome.storage.local` key of the queue session's record. Written only by the
- * background (`session.ts`); a queue tab watches it, so Stop or Resume pressed
- * anywhere redraws its chip and the card's strip.
+ * background (`session.ts`); a queue tab watches it, so Stop pressed anywhere
+ * redraws its chip and the card's strip.
  */
 export const QUEUE_SESSION_KEY = 'queueSession';
 
 export interface SessionState {
   active: boolean;
-  /**
-   * Stopped by the user, with a queue tab still open: every surface offers Resume.
-   * False once the last queue tab closes, and for a queue that drained by itself.
-   */
-  stopped?: boolean;
   batchSize: number;
-  /** Every entry counted for the progress bar. */
+  /** The batch running, or idle the one Start would run; absent: nothing waits. */
+  batch?: number;
+  /** That batch's short name ("Dec 5"). */
+  batchName?: string;
+  /** That batch's postings, counted for the progress bar. */
   progress: QueueProgress;
 }
 
@@ -113,8 +113,8 @@ export interface QueueTabState {
   progress?: QueueProgress;
   /** The queue is running — the chip and the card offer Stop. */
   active?: boolean;
-  /** The queue was stopped and can be resumed — the chip and the card offer Resume. */
-  stopped?: boolean;
+  /** The batch it runs, by its short name ("Dec 5"). */
+  batchName?: string;
 }
 
 export interface StatusResponse {
@@ -184,9 +184,8 @@ export type Message =
       at?: string;
       focus?: string;
     }
-  | { type: typeof MSG.SESSION_START; batchSize?: number }
+  | { type: typeof MSG.SESSION_START; batchSize?: number; batch?: number }
   | { type: typeof MSG.SESSION_STOP }
-  | { type: typeof MSG.SESSION_RESUME }
   | { type: typeof MSG.SESSION_STATE }
   | { type: typeof MSG.SESSION_SKIP; url: string }
   | { type: typeof MSG.QUEUE_TAB }

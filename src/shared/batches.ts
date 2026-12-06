@@ -1,0 +1,105 @@
+/**
+ * The queue's batches — pure.
+ *
+ * A batch is a round of postings: the links added between one queue start and the
+ * next, unless the user chose otherwise. Nothing describes a batch but its
+ * postings: its id is the time of its first add, and each posting knows its own
+ * (`batchOf`), so batches sync with the job list and an emptied one is simply gone.
+ *
+ *   adding      links go into the "Add to" batch (`resolveAddTarget`): a new one
+ *               after a queue start, then that one, or an older one the user picks
+ *   Start       runs one batch: the one last run while it has anything waiting,
+ *               else the newest that has (`nextRunBatch`)
+ *   carry on    with `queueCarriesOn`, a drained batch hands over to the next
+ *               (`carryOnBatch`) instead of ending the queue
+ *   Stale       done postings in a batch older than the last run (`jobView`)
+ */
+
+import type { JobUrlEntry, Settings } from './types';
+import { batchOf, visibleUrls } from './jobUrls';
+
+export interface BatchSummary {
+  /** The time of the batch's first add — its identity. */
+  id: number;
+  /** Its postings still in the queue (not removed). */
+  total: number;
+  /** Waiting: `new`. */
+  waiting: number;
+  done: number;
+}
+
+/** Every batch with a posting still in the queue, newest first. */
+export function batchSummaries(list: JobUrlEntry[]): BatchSummary[] {
+  const byId = new Map<number, BatchSummary>();
+  for (const e of visibleUrls(list)) {
+    const id = batchOf(e);
+    const b = byId.get(id) ?? { id, total: 0, waiting: 0, done: 0 };
+    b.total++;
+    if (e.status === 'new') b.waiting++;
+    else if (e.status === 'done') b.done++;
+    byId.set(id, b);
+  }
+  return [...byId.values()].sort((a, b) => b.id - a.id);
+}
+
+export interface RunBatchOptions {
+  /** The batch the latest queue ran: preferred while it has anything waiting. */
+  lastRun?: number;
+  /** Never this batch (the one that just drained). */
+  except?: number;
+  /** Postings already opened — they do not count as waiting. */
+  seen?: readonly string[];
+}
+
+/** The batches with a posting waiting that has not been opened, newest first. */
+function waitingBatches(list: JobUrlEntry[], seen: readonly string[] = []): number[] {
+  const opened = new Set(seen);
+  const ids = new Set<number>();
+  for (const e of visibleUrls(list)) {
+    if (e.status === 'new' && !opened.has(e.url)) ids.add(batchOf(e));
+  }
+  return [...ids].sort((a, b) => b - a);
+}
+
+/**
+ * The batch Start offers: the one the latest queue ran while it still has
+ * something waiting — a stopped round is carried on, not abandoned — else the
+ * newest batch that has. Undefined: nothing waits.
+ */
+export function nextRunBatch(list: JobUrlEntry[], opts: RunBatchOptions = {}): number | undefined {
+  const ids = waitingBatches(list, opts.seen).filter((id) => id !== opts.except);
+  if (opts.lastRun !== undefined && ids.includes(opts.lastRun)) return opts.lastRun;
+  return ids[0];
+}
+
+/**
+ * The batch a queue goes on to when `current` has nothing left to open: the one
+ * Start would offer next. The one place `settings.queueCarriesOn` is read — off,
+ * a drained batch ends the queue.
+ */
+export function carryOnBatch(
+  settings: Pick<Settings, 'queueCarriesOn'>,
+  list: JobUrlEntry[],
+  current: number,
+  seen: readonly string[],
+): number | undefined {
+  if (!settings.queueCarriesOn) return undefined;
+  return nextRunBatch(list, { except: current, seen });
+}
+
+/** "Add to": a batch, or a new one. */
+export type AddTarget = number | 'new';
+
+/**
+ * The stored "Add to" as the list stands: a batch that has lost every posting
+ * (removed, or a stale choice synced from the other browser) is a new batch again.
+ */
+export function resolveAddTarget(stored: number | null | undefined, list: JobUrlEntry[]): AddTarget {
+  if (typeof stored !== 'number') return 'new';
+  return batchSummaries(list).some((b) => b.id === stored) ? stored : 'new';
+}
+
+/** The batch an add made at `now` goes into: the one chosen, or a new one dated now. */
+export function batchForAdd(target: AddTarget, now: number): number {
+  return target === 'new' ? now : target;
+}

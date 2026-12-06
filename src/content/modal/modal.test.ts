@@ -337,26 +337,15 @@ describe('FillerModal — the queue', () => {
     expect(stop.classList.contains('primary')).toBe(false);
     stop.click();
     expect(onStopQueue).toHaveBeenCalled();
-    expect(shadow.querySelector('[data-k="queue:resume"]')).toBeNull();
   });
 
-  it('says a stopped queue is stopped, and offers Resume', () => {
-    const onResumeQueue = vi.fn();
-    const shadow = render(
-      data([match()], { queue: { ...QUEUE, active: false, stopped: true } }),
-      callbacks({ onResumeQueue }),
-    );
-    expect(shadow.querySelector('.cf-session .cf-progress')!.textContent).toBe('Queue stopped · 3/12');
-    expect(shadow.querySelector('.cf-session .cf-queue-dot')!.classList.contains('stopped')).toBe(true);
-    expect(shadow.querySelector('[data-k="queue:stop"]')).toBeNull();
-    const resume = shadow.querySelector<HTMLButtonElement>('.cf-session [data-k="queue:resume"]')!;
-    expect(resume.textContent).toBe(ACTION_LABELS.resumeQueue);
-    resume.click();
-    expect(onResumeQueue).toHaveBeenCalled();
+  it('names the batch it runs', () => {
+    const shadow = render(data([match()], { queue: { ...QUEUE, batchName: 'Dec 5' } }));
+    expect(shadow.querySelector('.cf-session .cf-progress')!.textContent).toBe('Queue running · Dec 5 · 3/12');
   });
 
-  it('offers neither once the queue is over', () => {
-    const shadow = render(data([match()], { queue: { ...QUEUE, active: false, stopped: false } }));
+  it('offers no control once the queue is over', () => {
+    const shadow = render(data([match()], { queue: { ...QUEUE, active: false } }));
     expect(shadow.querySelector('[data-k^="queue:"]')).toBeNull();
   });
 

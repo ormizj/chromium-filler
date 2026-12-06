@@ -6,7 +6,7 @@
  * one thing that says "this tab is part of the queue", and how far through it the
  * user is. It sits in the opposite corner from the card's pill and is a pair, like
  * the pill and its Undo: the left half opens the card, the right half stops the
- * queue — and, stopped while a queue tab is still open, resumes it. It is a shadow
+ * queue — which closes this tab too, its posting still waiting. It is a shadow
  * root of its own so the page's styles cannot reach it and the engine never
  * mistakes it for an input (`QUEUE_CHIP_HOST_ID` is in `extensionUi`'s
  * own-selector list).
@@ -21,10 +21,8 @@ import chipCss from './queueChip.css?inline';
 export interface QueueChipCallbacks {
   /** Open the review card. */
   onOpen(): void;
-  /** Stop the queue: no new tabs open, the open ones stay. */
+  /** Stop the queue: its tabs close, and their postings stay waiting. */
   onStop(): void;
-  /** Carry on a stopped queue where it was. */
-  onResume(): void;
 }
 
 export class QueueChip {
@@ -57,28 +55,25 @@ export class QueueChip {
   render(state: QueueTabState): void {
     const done = state.progress?.done ?? 0;
     const total = state.progress?.total ?? 0;
-    const stopped = !!state.stopped;
-    const text = queueChipText(done, total, stopped);
-    this.pair.classList.toggle('cf-stopped', stopped);
+    const text = queueChipText(done, total, state.batchName);
     this.button.replaceChildren();
     const dot = document.createElement('span');
-    dot.className = `cf-queue-dot${stopped ? ' stopped' : ''}`;
+    dot.className = 'cf-queue-dot';
     dot.setAttribute('aria-hidden', 'true');
     const label = document.createElement('span');
     label.textContent = text;
     this.button.append(dot, label);
     this.button.setAttribute('aria-label', `${text} — this tab was opened by your queue. Open the review.`);
 
-    // Stop while it runs, Resume while stopped, nothing once the queue is over.
-    const kind = state.active ? 'stop' : stopped ? 'resume' : undefined;
-    if (!kind) {
+    // Stop while it runs; nothing once the queue is over.
+    if (!state.active) {
       this.control.remove();
       return;
     }
-    this.control.textContent = ACTION_LABELS[kind === 'stop' ? 'stopQueue' : 'resumeQueue'];
-    this.control.setAttribute('aria-label', QUEUE_CONTROL_ARIA[kind]);
-    this.control.dataset.k = `queue:${kind}`;
-    this.control.onclick = () => (kind === 'stop' ? this.cb.onStop() : this.cb.onResume());
+    this.control.textContent = ACTION_LABELS.stopQueue;
+    this.control.setAttribute('aria-label', QUEUE_CONTROL_ARIA.stop);
+    this.control.dataset.k = 'queue:stop';
+    this.control.onclick = () => this.cb.onStop();
     if (!this.control.isConnected) this.pair.append(this.control);
   }
 

@@ -1086,7 +1086,7 @@ test('Session: a new queue counts only itself, and turns a paused extension on u
       status: 'done', addedAt: long, updatedAt: long + 1000,
       history: [{ status: 'new', at: long }, { status: 'done', at: long + 1000 }],
     })),
-    ...urls.map((url) => jobEntry(url)),
+    ...batchEntries(urls),
   ]);
   await patchSettings({ fillAutomatically: false, queueTurnsOn: true });
   const switchOn = () => onExtensionPage((page) => page.evaluate(
@@ -1116,11 +1116,11 @@ test('Session: a new queue counts only itself, and turns a paused extension on u
     // Filled, because starting the queue turned the switch on — and counted out
     // of this queue's two postings, not the four in the database.
     await expect(first.locator('#email')).toHaveValue('ada@example.com', { timeout: 20_000 });
-    await expect(first.locator('#chromium-filler-queue-chip .cf-qchip')).toContainText('Queue · 0/2', { timeout: 20_000 });
+    await expect(first.locator('#chromium-filler-queue-chip .cf-qchip')).toContainText(/Queue · .+ · 0\/2/, { timeout: 20_000 });
 
     // Finishing one moves the other tab's chip without a reload.
     await first.close();
-    await expect(second.locator('#chromium-filler-queue-chip .cf-qchip')).toContainText('Queue · 1/2', { timeout: 20_000 });
+    await expect(second.locator('#chromium-filler-queue-chip .cf-qchip')).toContainText(/Queue · .+ · 1\/2/, { timeout: 20_000 });
 
     // The last tab closing ends the queue — and the switch goes back off.
     await second.close();
@@ -1134,10 +1134,10 @@ test('Session: a new queue counts only itself, and turns a paused extension on u
   }
 });
 
-test('Session: Stop on the page stops the queue, and Resume carries it on', async () => {
+test('Session: Stop closes the queue\'s tabs, their postings stay waiting, and Start carries the batch on', async () => {
   test.setTimeout(120_000);
   const urls = queueSeedUrls().slice(0, 3);
-  await seedJobUrls(urls.map((url) => jobEntry(url)));
+  await seedJobUrls(batchEntries(urls));
 
   const jobTabs = (): Page[] => context.pages().filter((p) => p.url().includes('quick-board.html?job=plain&n='));
   const waitFor = async (predicate: () => boolean, what: string, timeoutMs = 30_000) => {
@@ -1150,56 +1150,55 @@ test('Session: Stop on the page stops the queue, and Resume carries it on', asyn
   };
   const chip = (p: Page) => p.locator('#chromium-filler-queue-chip .cf-qchip');
   const chipControl = (p: Page) => p.locator('#chromium-filler-queue-chip .cf-qchip-ctl');
+  const start = () => onExtensionPage((page) => page.evaluate(
+    ([type, batchSize]) => chrome.runtime.sendMessage({ type, batchSize }),
+    [MSG.SESSION_START, 1] as [string, number],
+  ));
 
   try {
-    await onExtensionPage((page) => page.evaluate(
-      ([type, batchSize]) => chrome.runtime.sendMessage({ type, batchSize }),
-      [MSG.SESSION_START, 1] as [string, number],
-    ));
+    await start();
     await waitFor(() => jobTabs().length === 1, 'the first job tab');
     const first = jobTabs()[0];
     await first.waitForLoadState();
-    await expect(chip(first)).toContainText('Queue · 0/3', { timeout: 20_000 });
+    await expect(chip(first)).toContainText(/Queue · .+ · 0\/3/, { timeout: 20_000 });
 
-    // Stop, from the chip's own half: it says so, and offers Resume.
-    await expect(chipControl(first)).toHaveText('Stop queue');
-    await chipControl(first).click();
-    await expect(chip(first)).toContainText('Queue stopped · 0/3', { timeout: 10_000 });
-    await expect(chipControl(first)).toHaveText('Resume queue');
-
-    // The card's queue strip follows, and its Resume carries on the same queue.
-    await openCard(first);
-    await expect(first.locator('.cf-session .cf-progress')).toHaveText('Queue stopped · 0/3');
-    await first.locator('.cf-session [data-k="queue:resume"]').click();
-    await expect(chip(first)).toContainText('Queue · 0/3', { timeout: 10_000 });
-    await expect(first.locator('.cf-session [data-k="queue:stop"]')).toBeVisible();
-
-    // Running again: finishing this posting opens the next, and the count goes on.
+    // Finishing a posting opens the next, and the count goes on.
     const firstUrl = first.url();
     await first.close();
     await waitFor(() => jobTabs().length === 1 && jobTabs()[0].url() !== firstUrl, 'the next posting');
     const second = jobTabs()[0];
     await second.waitForLoadState();
-    await expect(chip(second)).toContainText('Queue · 1/3', { timeout: 20_000 });
-
-    // Stopped, a finished posting opens nothing more.
-    await chipControl(second).click();
-    await expect(chip(second)).toContainText('Queue stopped', { timeout: 10_000 });
+    await expect(chip(second)).toContainText(/Queue · .+ · 1\/3/, { timeout: 20_000 });
     const secondUrl = second.url();
-    await second.close();
-    await waitForJobUrl(secondUrl, (e) => e.status === 'done');
+
+    // Stop, from the chip's own half: the tab closes, and its posting is not done.
+    await expect(chipControl(second)).toHaveText('Stop queue');
+    await chipControl(second).click();
+    await waitFor(() => jobTabs().length === 0, 'the queue tab to close');
     await new Promise((r) => setTimeout(r, 2_000));
     expect(jobTabs()).toHaveLength(0);
+    // The first, closed by hand, is done; the one Stop closed is still waiting.
+    const statuses = Object.fromEntries((await readJobUrls()).map((e) => [e.url, e.status]));
+    expect(statuses[firstUrl]).toBe('done');
+    expect(statuses[secondUrl]).toBe('new');
     const state = await onExtensionPage((page) => page.evaluate(
       (type) => chrome.runtime.sendMessage({ type }), MSG.SESSION_STATE as string,
-    )) as { active: boolean; stopped?: boolean };
-    // The last queue tab closed: the queue is over, not "stopped" any more.
-    expect(state).toMatchObject({ active: false, stopped: false });
+    )) as { active: boolean; progress: { done: number; total: number } };
+    expect(state).toMatchObject({ active: false, progress: { done: 1, total: 3 } });
+
+    // Start again: the same batch, its count where it was, the stopped posting first.
+    await start();
+    await waitFor(() => jobTabs().length === 1, 'the queue to start again');
+    const again = jobTabs()[0];
+    expect(again.url()).toBe(secondUrl);
+    await again.waitForLoadState();
+    await expect(chip(again)).toContainText(/Queue · .+ · 1\/3/, { timeout: 20_000 });
   } finally {
     await onExtensionPage((page) => page.evaluate(
       (type) => chrome.runtime.sendMessage({ type }), MSG.SESSION_STOP as string,
     ));
-    await Promise.all(jobTabs().map((p) => p.close()));
+    await new Promise((r) => setTimeout(r, 2_000));
+    await Promise.all(jobTabs().map((p) => p.close().catch(() => {})));
   }
 });
 
@@ -1626,6 +1625,11 @@ function jobEntry(url: string, over: Partial<JobUrlEntry> = {}): JobUrlEntry {
   };
 }
 
+/** Waiting postings added together — one batch, as one press of Add makes. */
+function batchEntries(urls: string[], at = Date.now()): JobUrlEntry[] {
+  return urls.map((url) => jobEntry(url, { addedAt: at, updatedAt: at, history: [{ status: 'new', at }] }));
+}
+
 test('Sync: the redirect URI is this browser\'s, and Connect waits for a client', async () => {
   await onExtensionPage(async (page) => {
     await page.click('#tab-sync');
@@ -1971,7 +1975,7 @@ test('Options: the postings list shows ten, newest first, and Show more adds ten
   });
 });
 
-test('Options: postings finished before the latest queue are Stale, out of All, and Remove stale has an Undo', async () => {
+test('Options: done postings in batches older than the latest queue\'s are Stale, in All, and Remove stale has an Undo', async () => {
   const line = Date.now() - 3_600_000;
   const done = (url: string, at: number) => jobEntry(url, {
     status: 'done', addedAt: at - 1000, updatedAt: at,
@@ -1983,23 +1987,27 @@ test('Options: postings finished before the latest queue are Stale, out of All, 
     done('https://stale.example/old-1', line - 86_400_000),
     done('https://stale.example/old-2', line - 2 * 86_400_000),
   ]);
-  await onExtensionPage((p) => p.evaluate(async (at) => { await chrome.storage.local.set({ queueBatch: at }); }, line));
+  // The latest queue ran the batch that began at `line`: the two older batches' done are Stale.
+  await onExtensionPage((p) => p.evaluate(async (at) => { await chrome.storage.local.set({ queueRunBatch: at }); }, line));
 
   try {
     await onExtensionPage(async (page) => {
       await page.click('#tab-queue');
       await showSection(page, 'postings-section');
       const chip = (name: string) => page.locator('#url-filters .filter', { hasText: name });
-      await expect(chip('All')).toHaveText('All 2');
+      // All is every posting, the stale ones included.
+      await expect(chip('All')).toHaveText('All 4');
       await expect(chip('Stale')).toHaveText('Stale 2');
       // The count is the soft badge, its own element beside the word.
       await expect(chip('Stale').locator('.cf-count')).toHaveText('2');
-      await expect(page.locator('#urls-list li')).toHaveCount(2);
-      await expect(page.locator('#urls-list')).not.toContainText('old-1');
+      await expect(page.locator('#urls-list li')).toHaveCount(4);
+      // No tag on a row: its small line says why a stale one is apart.
+      await expect(page.locator('#urls-list li .chip')).toHaveCount(0);
+      await expect(page.locator('#urls-list li', { hasText: 'old-1' })).toContainText('earlier batch');
+      await expect(page.locator('#urls-list li', { hasText: 'this-batch' })).not.toContainText('earlier batch');
 
       await chip('Stale').click();
       await expect(page.locator('#urls-list li')).toHaveCount(2);
-      await expect(page.locator('#urls-list li .chip').first()).toHaveText('Stale');
 
       await page.click('#remove-stale');
       await expect(page.locator('#toast-label')).toHaveText('Removed 2 stale postings');
@@ -2011,7 +2019,7 @@ test('Options: postings finished before the latest queue are Stale, out of All, 
       await expect(chip('Done')).toHaveText('Done 1');
     });
   } finally {
-    await onExtensionPage((p) => p.evaluate(async () => { await chrome.storage.local.remove('queueBatch'); }));
+    await onExtensionPage((p) => p.evaluate(async () => { await chrome.storage.local.remove('queueRunBatch'); }));
   }
 });
 
@@ -2074,31 +2082,41 @@ test('Options: Clean up previews what a keyword takes, keeps an unticked row, an
   });
 });
 
-test('Options: Clean up\'s Batch takes only the links of one press of Add to the queue', async () => {
+test('Options: Add to keeps adding to the batch a press began, and Clean up\'s Batch takes only that batch', async () => {
   await seedJobUrls([]);
+  await onExtensionPage((p) => p.evaluate(async () => { await chrome.storage.local.remove('queueAddTarget'); }));
   await onExtensionPage(async (page) => {
     await page.click('#tab-queue');
+    const addTo = page.locator('#add-target');
+    await expect(addTo).toHaveValue('new');
     await page.fill('#urls-paste', 'https://first.example/a https://first.example/b https://first.example/c');
     await page.click('#add-urls');
-    await expect(page.locator('#add-result-text')).toHaveText('Added 3 links to the queue');
-    // A later press is a later batch, even inside the same millisecond's neighbourhood.
-    await page.waitForTimeout(5);
+    await expect(page.locator('#add-result-text')).toHaveText('Added 3 links to the queue. In a new batch.');
+    // That press began a batch, and Add to follows it: the next links join it.
+    await expect(addTo).not.toHaveValue('new');
+    await expect(addTo.locator('option:checked')).toContainText('3 links');
+    await page.fill('#urls-paste', 'https://first.example/d');
+    await page.click('#add-urls');
+    await expect(page.locator('#add-result-text')).toHaveText(/^Added 1 link to the queue\. In the batch of .+\.$/);
+
+    // New batch, picked by hand: a batch of its own.
+    await addTo.selectOption('new');
     await page.fill('#urls-paste', 'https://second.example/a https://second.example/b');
     await page.click('#add-urls');
-    await expect(page.locator('#add-result-text')).toHaveText('Added 2 links to the queue');
+    await expect(page.locator('#add-result-text')).toHaveText('Added 2 links to the queue. In a new batch.');
 
     await showSection(page, 'cleanup-section');
     const batch = page.locator('#cleanup-batch');
     await expect(batch.locator('option')).toHaveCount(3);
     await expect(batch.locator('option').nth(1)).toContainText('2 links');
-    await expect(batch.locator('option').nth(2)).toContainText('3 links');
+    await expect(batch.locator('option').nth(2)).toContainText('4 links');
     await batch.selectOption({ index: 2 });
-    await expect(page.locator('#cleanup-list li')).toHaveCount(3);
+    await expect(page.locator('#cleanup-list li')).toHaveCount(4);
     await expect(page.locator('#cleanup-list')).not.toContainText('second.example');
 
     await page.click('#cleanup-remove');
     await page.click('#cleanup-really');
-    await expect(page.locator('#cleanup-result-text')).toHaveText('Removed 3 postings');
+    await expect(page.locator('#cleanup-result-text')).toHaveText('Removed 4 postings');
     // The emptied batch is gone from the list, and the choice falls back to every batch.
     await expect(batch.locator('option')).toHaveCount(2);
     await expect(batch).toHaveValue('');
@@ -2107,6 +2125,7 @@ test('Options: Clean up\'s Batch takes only the links of one press of Add to the
   const left = (await readJobUrls()).filter((e) => e.status !== 'deleted').map((e) => e.url).sort();
   expect(left).toEqual(['https://second.example/a', 'https://second.example/b']);
   await seedJobUrls([]);
+  await onExtensionPage((p) => p.evaluate(async () => { await chrome.storage.local.remove('queueAddTarget'); }));
 });
 
 test('Options: Clean up\'s status and dates narrow the preview, with counts that match', async () => {
@@ -2122,7 +2141,7 @@ test('Options: Clean up\'s status and dates narrow the preview, with counts that
     done('https://age.example/old-stale', line - 10 * day),
     done('https://age.example/recent-stale', line - 2 * day),
   ]);
-  await onExtensionPage((p) => p.evaluate(async (at) => { await chrome.storage.local.set({ queueBatch: at }); }, line));
+  await onExtensionPage((p) => p.evaluate(async (at) => { await chrome.storage.local.set({ queueRunBatch: at }); }, line));
   try {
     await onExtensionPage(async (page) => {
       await page.click('#tab-queue');
@@ -2155,7 +2174,7 @@ test('Options: Clean up\'s status and dates narrow the preview, with counts that
       await expect(page.locator('#cleanup-to')).toHaveValue('');
     });
   } finally {
-    await onExtensionPage((p) => p.evaluate(async () => { await chrome.storage.local.remove('queueBatch'); }));
+    await onExtensionPage((p) => p.evaluate(async () => { await chrome.storage.local.remove('queueRunBatch'); }));
     await seedJobUrls([]);
   }
 });

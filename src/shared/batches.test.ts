@@ -1,0 +1,77 @@
+import { describe, it, expect } from 'vitest';
+import {
+  batchForAdd, batchSummaries, carryOnBatch, nextRunBatch, resolveAddTarget,
+} from './batches';
+import { addUrls, applyStatus, deleteUrls } from './jobUrls';
+import type { JobUrlEntry } from './types';
+
+/** Batch 100: a, b (b done). Batch 200: c, d, e — e joined later. Batch 300: f, removed. */
+function build(): JobUrlEntry[] {
+  let { list } = addUrls([], ['a', 'b'], 100);
+  list = applyStatus(list, 'b', 'done', 150);
+  list = addUrls(list, ['c', 'd'], 200).list;
+  list = addUrls(list, ['e'], 250, 200).list;
+  list = addUrls(list, ['f'], 300).list;
+  return deleteUrls(list, ['f'], 310);
+}
+
+describe('batchSummaries — the batches, newest first', () => {
+  it('counts each batch, and drops one emptied by removals', () => {
+    expect(batchSummaries(build())).toEqual([
+      { id: 200, total: 3, waiting: 3, done: 0 },
+      { id: 100, total: 2, waiting: 1, done: 1 },
+    ]);
+  });
+
+  it('counts a newer peer\'s status in the total only', () => {
+    const list = applyStatus(build(), 'a', 'interviewing', 400);
+    expect(batchSummaries(list)[1]).toEqual({ id: 100, total: 2, waiting: 0, done: 1 });
+  });
+});
+
+describe('nextRunBatch — what Start offers', () => {
+  it('carries on the batch last run while it has anything waiting', () => {
+    expect(nextRunBatch(build(), { lastRun: 100 })).toBe(100);
+  });
+
+  it('else the newest batch with something waiting', () => {
+    expect(nextRunBatch(build())).toBe(200);
+    const list = applyStatus(build(), 'a', 'done', 500);
+    expect(nextRunBatch(list, { lastRun: 100 })).toBe(200);
+  });
+
+  it('skips the batch named, and what was already opened', () => {
+    expect(nextRunBatch(build(), { except: 200 })).toBe(100);
+    expect(nextRunBatch(build(), { except: 100, seen: ['c', 'd', 'e'] })).toBeUndefined();
+  });
+
+  it('is nothing when nothing waits', () => {
+    expect(nextRunBatch([])).toBeUndefined();
+  });
+});
+
+describe('carryOnBatch — the one reader of queueCarriesOn', () => {
+  it('goes on to the next batch with something waiting, only when the setting is on', () => {
+    expect(carryOnBatch({ queueCarriesOn: true }, build(), 200, ['c', 'd', 'e'])).toBe(100);
+    expect(carryOnBatch({ queueCarriesOn: false }, build(), 200, ['c', 'd', 'e'])).toBeUndefined();
+  });
+
+  it('never carries on into the batch that just drained', () => {
+    expect(carryOnBatch({ queueCarriesOn: true }, build(), 100, ['a'])).toBe(200);
+    expect(carryOnBatch({ queueCarriesOn: true }, build(), 200, ['a', 'c', 'd', 'e'])).toBeUndefined();
+  });
+});
+
+describe('resolveAddTarget / batchForAdd — where new links go', () => {
+  it('keeps a batch that still has postings, else a new batch', () => {
+    expect(resolveAddTarget(100, build())).toBe(100);
+    expect(resolveAddTarget(300, build())).toBe('new');
+    expect(resolveAddTarget(undefined, build())).toBe('new');
+    expect(resolveAddTarget(null, build())).toBe('new');
+  });
+
+  it('starts a batch at the moment of the add, or joins the one chosen', () => {
+    expect(batchForAdd('new', 999)).toBe(999);
+    expect(batchForAdd(100, 999)).toBe(100);
+  });
+});

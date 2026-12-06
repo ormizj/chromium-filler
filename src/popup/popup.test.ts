@@ -242,31 +242,23 @@ describe('queue session', () => {
     expect(stop.parentElement).toBe(document.getElementById('session-skip')!.parentElement);
   });
 
-  it('Stop stops the queue and leaves the popup open, saying it is stopped', async () => {
+  it('Stop stops the queue and leaves the popup open, the block gone', async () => {
     mockSession(session());
     await mountPopup(matched({ inQueue: true }));
-    // The background now answers with the queue stopped, its tabs still open.
-    const sent = mockSession({ ...session(), active: false, stopped: true });
+    // The background now answers with the queue stopped: its tabs are closing.
+    const sent = mockSession({ ...session(), active: false });
     (document.getElementById('session-stop') as HTMLButtonElement).click();
     await flush();
     await flush();
     expect(sent).toContainEqual(expect.objectContaining({ type: MSG.SESSION_STOP }));
     expect(window.close).not.toHaveBeenCalled();
-    expect(document.getElementById('session')!.hidden).toBe(false);
-    expect(document.getElementById('session-state')!.textContent).toBe('Queue stopped');
-    expect(document.getElementById('session-dot')!.classList.contains('stopped')).toBe(true);
-    expect(document.getElementById('session-stop')!.textContent).toBe(ACTION_LABELS.resumeQueue);
+    expect(document.getElementById('session')!.hidden).toBe(true);
   });
 
-  it('a stopped queue shows its card with Resume, and Resume carries it on', async () => {
-    const sent = mockSession({ ...session(), active: false, stopped: true });
-    await mountPopup(matched({ inQueue: true }));
-    expect(document.getElementById('session')!.hidden).toBe(false);
-    const resume = document.getElementById('session-stop') as HTMLButtonElement;
-    expect(resume.textContent).toBe(ACTION_LABELS.resumeQueue);
-    resume.click();
-    await flush();
-    expect(sent).toContainEqual(expect.objectContaining({ type: MSG.SESSION_RESUME }));
+  it('names the batch the queue runs', async () => {
+    mockSession({ ...session(), batchName: 'Dec 5' });
+    await mountPopup(matched());
+    expect(document.getElementById('session-state')!.textContent).toBe('Queue running · Dec 5');
   });
 
   // The queue *is* the links. Sending a bare OPEN_OPTIONS made this button

@@ -18,7 +18,6 @@ const resetBtn = document.getElementById('reset') as HTMLButtonElement;
 const openOptions = document.getElementById('open-options') as HTMLAnchorElement;
 const openQueue = document.getElementById('open-queue') as HTMLAnchorElement;
 const sessionBox = document.getElementById('session')!;
-const sessionDot = document.getElementById('session-dot')!;
 const sessionState = document.getElementById('session-state')!;
 const sessionCount = document.getElementById('session-count')!;
 const sessionDetail = document.getElementById('session-detail')!;
@@ -105,28 +104,26 @@ function render(): void {
 function renderSession(): void {
   const p = session?.progress;
   const active = !!session?.active;
-  // Stopped with a queue tab still open: the card stays, with Resume.
-  const stopped = !active && !!session?.stopped;
-  sessionBox.hidden = !(active || stopped);
+  // Only while a queue runs: a stopped one has closed its tabs, and starting a
+  // batch again is Options' business.
+  sessionBox.hidden = !active;
 
-  if (!(active || stopped) || !p) return;
-  // The state in words beside its dot, this queue's count on the same line
-  // (`queueProgress` counts what was finished since the session started, not
-  // yesterday's queue), the bar, and what is left: the tabs on it now and the
-  // postings still to come.
-  sessionDot.classList.toggle('stopped', stopped);
-  sessionState.textContent = stopped ? 'Queue stopped' : 'Queue running';
+  if (!active || !p) return;
+  // The state in words beside its dot, the batch's own count on the same line
+  // (`batchProgress`: a batch stopped at 9/60 and started again reads 9/60), the
+  // bar, and what is left: the batch's name, the tabs on it now and the postings
+  // still to come.
+  sessionState.textContent = session?.batchName ? `Queue running · ${session.batchName}` : 'Queue running';
   sessionCount.textContent = `${p.done}/${p.total} done`;
   sessionBar.style.width = `${Math.round(p.ratio * 100)}%`;
   sessionDetail.textContent = `${p.inFlight} open · ${p.queued} waiting`;
   // Only offer Skip on a page that is one of the session's postings — the
   // background answers that from the tab, and the content script passes it on.
   sessionSkip.disabled = !status?.inQueue;
-  // The queue's own control, on any tab: Stop while it runs, Resume once stopped.
-  const kind = stopped ? 'resume' : 'stop';
-  sessionStop.textContent = ACTION_LABELS[stopped ? 'resumeQueue' : 'stopQueue'];
-  sessionStop.setAttribute('aria-label', QUEUE_CONTROL_ARIA[kind]);
-  sessionStop.dataset.k = `queue:${kind}`;
+  // The queue's own control, on any tab.
+  sessionStop.textContent = ACTION_LABELS.stopQueue;
+  sessionStop.setAttribute('aria-label', QUEUE_CONTROL_ARIA.stop);
+  sessionStop.dataset.k = 'queue:stop';
 }
 
 /**
@@ -186,12 +183,11 @@ sessionSkip.addEventListener('click', async () => {
   window.close();
 });
 
-// Stop or Resume the queue. The popup stays open on the answer — the card then
-// says "Queue stopped" with Resume, which is the way back from a stray press.
+// Stop the queue: its tabs close, their postings stay waiting. The popup stays open
+// on the answer — the block goes, and starting the batch again carries it on.
 sessionStop.addEventListener('click', async () => {
-  const resume = sessionStop.dataset.k === 'queue:resume';
   sessionStop.disabled = true;
-  await sendBg(resume ? MSG.SESSION_RESUME : MSG.SESSION_STOP);
+  await sendBg(MSG.SESSION_STOP);
   session = await sendBg<SessionState>(MSG.SESSION_STATE);
   sessionStop.disabled = false;
   render();

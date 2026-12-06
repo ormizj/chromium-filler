@@ -126,8 +126,8 @@ button.reset-link {
 /* ---------------- Queue session ---------------- */
 
 /**
- * Shown while a queue runs, or is stopped with a tab still open: the queue in one
- * recessed block — the state in words beside its dot ("Queue running"), the count
+ * Shown while a queue runs: the queue in one recessed block — the state in words
+ * beside its dot ("Queue running · Dec 5"), the batch's count
  * on the same line, the bar, one line of what is open and waiting, then Skip and
  * Stop queue in equal halves. One block, so everything about the queue is in one
  * place and nothing else in the popup is about it.

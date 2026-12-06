@@ -30,21 +30,23 @@ import { fieldChoices, fieldLabel, fieldValue, isDerivedField, newCustomField } 
 import { dropField, forget, lessonsFor, targetField } from '../shared/lessons';
 import { extractUrls } from '../shared/urlImport';
 import {
-  ALL_JOB_STATUSES, addUrls, applyStatus, deleteUrls, finishedAt, jobUrlStats, jobView, lastAddedAt,
-  restoreUrls, staleSince, staleUrls, visibleUrls, type JobView, type RemovedPosting,
+  ALL_JOB_STATUSES, addUrls, applyStatus, batchOf, deleteUrls, finishedAt, jobUrlStats, jobView, lastAddedAt,
+  restoreUrls, staleBefore, staleUrls, visibleUrls, type JobView, type RemovedPosting,
 } from '../shared/jobUrls';
 import {
-  addBatches, cleanupMatches, CLEANUP_PRESETS, dayStart, dayValue, EMPTY_CLEANUP, parseTerms, presetRange, topSites,
+  cleanupMatches, CLEANUP_PRESETS, dayStart, dayValue, EMPTY_CLEANUP, parseTerms, presetRange, topSites,
   type CleanupFilter,
 } from '../shared/cleanup';
 import { MSG } from '../shared/messages';
 import {
   getProfile, saveProfile, mutateProfile, getSettings, saveSettings,
   getLessons, mutateLessons,
-  getJobUrls, mutateJobUrls, getQueueBatchStart,
+  getJobUrls, mutateJobUrls, getQueueChoices, setAddTarget,
 } from '../shared/storage';
+import { batchForAdd, batchSummaries, resolveAddTarget, type AddTarget, type BatchSummary } from '../shared/batches';
 import {
-  CLEANUP_PRESET_LABELS, JOB_STATUS_LABELS, JOB_VIEW_LABELS, addedRangeText, addedText, batchLabel, cleanupSummary,
+  ACTION_LABELS, CLEANUP_PRESET_LABELS, JOB_STATUS_LABELS, JOB_VIEW_LABELS, NEW_BATCH_TEXT, QUEUE_CONTROL_ARIA,
+  addedRangeText, addedText, batchAddText, batchName, batchTitle, batchPickText, cleanupSummary, postingLine,
   phoneSplitLines,
   removedText,
 } from '../shared/labels';
@@ -1112,7 +1114,7 @@ function initHelp(): void {
 
   const concepts: Array<keyof typeof CONCEPT_HELP> = [
     'howItWorks', 'neverSubmits', 'learning', 'fieldMenu', 'customFields', 'phoneParts', 'latinNames', 'dots',
-    'leftAlone', 'sessions', 'queueChip', 'done', 'cleanup', 'syncClient',
+    'leftAlone', 'sessions', 'batches', 'queueChip', 'done', 'cleanup', 'syncClient',
   ];
   $('help-concepts').replaceChildren(...concepts.map((key) => helpPanel(CONCEPT_HELP[key])));
 
@@ -1255,6 +1257,7 @@ async function initSettings(): Promise<void> {
   const keepInBrowser = $<HTMLInputElement>('keep-in-browser');
   const queueTurnsOn = $<HTMLInputElement>('queue-turns-on');
   const markStale = $<HTMLInputElement>('mark-stale');
+  const carriesOn = $<HTMLInputElement>('queue-carries-on');
 
   const settings = await getSettings();
   fillAuto.checked = settings.fillAutomatically;
@@ -1268,6 +1271,7 @@ async function initSettings(): Promise<void> {
   keepInBrowser.checked = settings.keepInBrowser;
   queueTurnsOn.checked = settings.queueTurnsOn;
   markStale.checked = settings.markStalePostings;
+  carriesOn.checked = settings.queueCarriesOn;
 
   const persist = async () => {
     const s = await getSettings();
@@ -1284,6 +1288,7 @@ async function initSettings(): Promise<void> {
       keepInBrowser: keepInBrowser.checked,
       queueTurnsOn: queueTurnsOn.checked,
       markStalePostings: markStale.checked,
+      queueCarriesOn: carriesOn.checked,
     });
     void renderQueue();
     setStatus($('settings-status'), 'Saved', 'ok');
@@ -1291,6 +1296,7 @@ async function initSettings(): Promise<void> {
 
   for (const control of [
     fillAuto, learnTyping, fieldMenu, splitPhones, latinNames, skipFiles, showPill, openCard, keepInBrowser, queueTurnsOn, markStale,
+    carriesOn,
   ]) {
     control.addEventListener('change', persist);
   }
@@ -1311,6 +1317,7 @@ async function initSettings(): Promise<void> {
   attachRowHelp(keepInBrowser, SETTINGS_HELP.keepInBrowser);
   attachRowHelp(queueTurnsOn, SETTINGS_HELP.queueTurnsOn);
   attachRowHelp(markStale, SETTINGS_HELP.markStalePostings);
+  attachRowHelp(carriesOn, SETTINGS_HELP.queueCarriesOn);
   attachHelp($('queue-settings-heading'), CONCEPT_HELP.sessions);
 
   // What the stored rectangle *is* — that a drag on a page does not write it, that
@@ -1629,6 +1636,11 @@ function previewData(layout: ModalLayout): ModalData {
 
 /** The links the last "Add to queue" added — what the line's Undo takes out. */
 let lastAdded: string[] = [];
+/**
+ * What the last add did to Add to: the target it replaced, when that add began a
+ * new batch and Add to moved onto it. Undo puts it back. `false`: it moved nothing.
+ */
+let lastAddedTarget: { prev: number | undefined } | false = false;
 
 /**
  * How long the "Added N links" line and its Undo stay. Longer than the status
@@ -1680,13 +1692,27 @@ async function addFromPaste(): Promise<void> {
     setStatus($('extract-status'), 'No links found in that text', 'err');
     return;
   }
+  // Into the Add to batch: a new one (its id is now), or the one picked there.
+  const [current, { addTarget }] = await Promise.all([getJobUrls(), getQueueChoices()]);
+  const target: AddTarget = resolveAddTarget(addTarget, current);
+  const now = Date.now();
+  const batch = batchForAdd(target, now);
   let added: string[] = [];
+  let ids: number[] = [];
   await mutateJobUrls((list) => {
-    const res = addUrls(list, found);
+    const res = addUrls(list, found, now, batch);
     added = res.addedUrls;
+    ids = batchSummaries(res.list).map((b) => b.id);
     return res.list;
   });
-  const text = addedText(added.length, found.length - added.length);
+  // A new batch began: the next adds join it, until a queue starts (`startSession`).
+  lastAddedTarget = false;
+  if (target === 'new' && added.length > 0) {
+    lastAddedTarget = { prev: typeof addTarget === 'number' ? addTarget : undefined };
+    await setAddTarget(batch);
+  }
+  const into = target === 'new' ? NEW_BATCH_TEXT : batchName(batch, ids);
+  const text = addedText(added.length, found.length - added.length, into);
   textarea.value = '';
   hideAddResult();
   shownCount = PAGE_SIZE;
@@ -1708,10 +1734,14 @@ async function addFromPaste(): Promise<void> {
  */
 async function undoAdd(): Promise<void> {
   const urls = lastAdded;
+  const moved = lastAddedTarget;
   lastAdded = [];
+  lastAddedTarget = false;
   hideAddResult();
   if (urls.length === 0) return;
   await mutateJobUrls((list) => deleteUrls(list, urls));
+  // The batch that add began is empty again: Add to goes back where it was.
+  if (moved) await setAddTarget(moved.prev);
   await renderQueue();
   setStatus($('extract-status'), `Took ${urls.length === 1 ? 'that link' : `those ${urls.length} links`} back out`, 'ok');
 }
@@ -1725,10 +1755,14 @@ function hideAddResult(): void {
 
 /* ---------------- Queue ---------------- */
 
-/** All = new + this batch's done; Stale is its own filter (`jobView`). */
+/** All is every posting, stale ones included; each view has its own filter too. */
 let urlFilter: JobView | 'all' = 'all';
-/** Where the stale line falls (`staleSince`), read once per `renderQueue`. 0: no line. */
+/** The Postings view's batch (`batchOf`); undefined: every batch. */
+let urlBatch: number | undefined;
+/** Where the stale line falls (`staleBefore`), read once per `renderQueue`. 0: no line. */
 let staleLine = 0;
+/** The batches as the last `renderQueue` saw them, newest first. */
+let batchList: BatchSummary[] = [];
 let urlQuery = '';
 let shownCount = PAGE_SIZE;
 
@@ -1745,12 +1779,26 @@ function shortUrl(url: string): string {
   }
 }
 
-/** A row chip's tone. Stale is faded, never coloured like a status that needs anything. */
-const VIEW_KIND: Record<JobView, string> = {
-  new: '',
-  done: 'ok',
-  stale: 'idle',
-};
+/** A batch's short name, told apart from the others in the list. */
+function nameOfBatch(id: number): string {
+  return batchName(id, batchList.map((b) => b.id));
+}
+
+/**
+ * A posting's small line: its days, and why a stale one is apart. The row carries
+ * no tag — the filters above say which view it is in.
+ */
+function postingInfo(entry: JobUrlEntry, day: (ts: number) => string = fmtDate): string {
+  const view = jobView(entry, staleLine);
+  const doneAt = entry.status === 'done' ? finishedAt(entry) : undefined;
+  return postingLine({
+    added: day(lastAddedAt(entry)),
+    done: doneAt ? day(doneAt) : undefined,
+    stale: view === 'stale',
+    // A status from a newer peer, arriving by sync, is named as it came.
+    other: view ? undefined : entry.status,
+  });
+}
 
 /** A count, drawn as the page's soft badge (`.cf-count`). */
 function countBadge(n: number): HTMLElement {
@@ -1786,7 +1834,7 @@ function renderFilters(stats: JobUrlStats): void {
   // A Stale filter with nothing left under it (removed, or the setting turned off)
   // falls back to All rather than showing an empty list with no chip pressed.
   if (urlFilter !== 'all' && !views.includes(urlFilter)) urlFilter = 'all';
-  const counts: Record<JobView | 'all', number> = { ...stats, all: stats.total - stats.stale };
+  const counts: Record<JobView | 'all', number> = { ...stats, all: stats.total };
   const box = $('url-filters');
   box.replaceChildren(...(['all', ...views] as const).map((key) => {
     const b = document.createElement('button');
@@ -1803,6 +1851,55 @@ function renderFilters(stats: JobUrlStats): void {
   }));
 }
 
+/** The postings in the Postings view's batch, or every one. */
+function inUrlBatch(list: JobUrlEntry[]): JobUrlEntry[] {
+  return urlBatch === undefined ? visibleUrls(list) : visibleUrls(list).filter((e) => batchOf(e) === urlBatch);
+}
+
+/**
+ * The Postings view's batch list: every batch, newest first. Rebuilt only when the
+ * batches change, so a storage write from a queue tab does not shut it under the
+ * hand. A batch that has gone falls back to every batch.
+ */
+function renderUrlBatch(): void {
+  if (urlBatch !== undefined && !batchList.some((b) => b.id === urlBatch)) urlBatch = undefined;
+  const select = $<HTMLSelectElement>('url-batch');
+  const options: Array<[string, string]> = [
+    ['', 'Every batch'],
+    // No label beside this list: each option says it is a batch.
+    ...batchList.map((b): [string, string] => [String(b.id), batchTitle(batchAddText(b, nameOfBatch(b.id)))]),
+  ];
+  fillSelectOnce(select, options);
+  select.value = urlBatch === undefined ? '' : String(urlBatch);
+  select.hidden = batchList.length < 2;
+}
+
+/** Replace a select's options only when they changed (an open list stays open). */
+function fillSelectOnce(select: HTMLSelectElement, options: Array<[string, string]>): void {
+  const shape = JSON.stringify(options);
+  if (select.dataset.shape === shape) return;
+  select.dataset.shape = shape;
+  select.replaceChildren(...options.map(([value, label]) => {
+    const opt = document.createElement('option');
+    opt.value = value;
+    opt.textContent = label;
+    return opt;
+  }));
+}
+
+/**
+ * Add to: New batch, then every batch, newest first — what the next press of Add
+ * joins (`resolveAddTarget`: a batch that has emptied reads as New batch).
+ */
+function renderAddTarget(list: JobUrlEntry[], stored: number | undefined): void {
+  const select = $<HTMLSelectElement>('add-target');
+  fillSelectOnce(select, [
+    ['new', NEW_BATCH_TEXT],
+    ...batchList.map((b): [string, string] => [String(b.id), batchAddText(b, nameOfBatch(b.id))]),
+  ]);
+  if (document.activeElement !== select) select.value = String(resolveAddTarget(stored, list));
+}
+
 function visibleEntries(list: JobUrlEntry[]): JobUrlEntry[] {
   const q = urlQuery.trim().toLowerCase();
   // Removed postings stay in the database as tombstones so a sync cannot
@@ -1810,22 +1907,25 @@ function visibleEntries(list: JobUrlEntry[]): JobUrlEntry[] {
   // Newest first: the links just added are the ones being looked for. Stable, so
   // one paste keeps its own order. Sorted here, not in storage — sync re-sorts
   // the stored list by URL.
-  return visibleUrls(list).filter((e) => {
-    const view = jobView(e, staleLine);
-    if (urlFilter === 'all' ? view === 'stale' : view !== urlFilter) return false;
+  return inUrlBatch(list).filter((e) => {
+    if (urlFilter !== 'all' && jobView(e, staleLine) !== urlFilter) return false;
     if (q && !e.url.toLowerCase().includes(q)) return false;
     return true;
   }).sort((a, b) => lastAddedAt(b) - lastAddedAt(a));
 }
 
 async function renderQueue(): Promise<void> {
-  const [list, settings, batch] = await Promise.all([getJobUrls(), getSettings(), getQueueBatchStart()]);
-  staleLine = staleSince(settings, batch);
+  const [list, settings, choices] = await Promise.all([getJobUrls(), getSettings(), getQueueChoices()]);
+  staleLine = staleBefore(settings, choices.runBatch ?? 0);
   cleanupSyncOn = settings.syncEnabled;
-  const stats = jobUrlStats(list, staleLine);
-  renderStats(stats);
+  batchList = batchSummaries(list);
+  renderStats(jobUrlStats(list, staleLine));
+  renderUrlBatch();
+  // The chips' counts and Remove stale follow the batch picked beside them.
+  const stats = jobUrlStats(inUrlBatch(list), staleLine);
   renderFilters(stats);
   $('remove-stale').hidden = stats.stale === 0;
+  renderAddTarget(list, choices.addTarget);
   await renderSession(list);
 
   setSegCount('seg-n-postings', visibleUrls(list).length);
@@ -1844,9 +1944,7 @@ async function renderQueue(): Promise<void> {
     // filter." to someone who had not set one.
     empty.textContent = visibleUrls(list).length === 0
       ? 'No postings yet — paste some links under “Add to the queue”.'
-      : urlFilter === 'all' && !urlQuery.trim() && stats.stale > 0
-        ? 'Nothing in this batch yet — older postings are under Stale.'
-        : 'Nothing matches this filter.';
+      : 'Nothing matches this filter.';
     ul.replaceChildren(empty);
   } else {
     ul.replaceChildren(...page.map(urlRow));
@@ -1871,21 +1969,11 @@ function urlRow(entry: JobUrlEntry): HTMLElement {
 
   const sub = document.createElement('div');
   sub.className = 'sub';
-  const chip = document.createElement('span');
-  // A status this build does not know (a newer peer's, arriving by sync) gets no
-  // tone rather than a broken class, and is shown under its own name.
-  const view = jobView(entry, staleLine);
-  chip.className = `chip ${view ? VIEW_KIND[view] : ''}`.trim();
-  chip.textContent = view ? JOB_VIEW_LABELS[view] : entry.status;
-
   const info = document.createElement('small');
-  const bits = [`added ${fmtDate(lastAddedAt(entry))}`];
-  const doneAt = entry.status === 'done' ? finishedAt(entry) : undefined;
-  if (doneAt) bits.push(`done ${fmtDate(doneAt)}`);
-  info.textContent = bits.join(' · ');
+  info.textContent = postingInfo(entry);
   info.title = entry.history.map((h) => `${h.status} @ ${new Date(h.at).toLocaleString()}`).join('\n');
 
-  sub.append(chip, info);
+  sub.append(info);
   meta.append(a, sub);
 
   const actions = document.createElement('div');
@@ -2103,31 +2191,21 @@ function renderCleanupSites(list: JobUrlEntry[]): void {
 }
 
 /**
- * The batches, one per press of "Add to the queue", newest first. Rebuilt only
- * when the batches themselves change — a storage write from a queue tab must not
- * shut a list the user has open.
+ * The batches — the queue's own, the ones Start and Add to name — newest first.
+ * Rebuilt only when the batches themselves change: a storage write from a queue
+ * tab must not shut a list the user has open.
  */
 function renderCleanupBatches(list: JobUrlEntry[]): void {
-  const batches = addBatches(list);
-  if (cleanupFilter.batch !== undefined && !batches.some((b) => b.at === cleanupFilter.batch)) {
+  const batches = batchSummaries(list);
+  if (cleanupFilter.batch !== undefined && !batches.some((b) => b.id === cleanupFilter.batch)) {
     cleanupFilter = { ...cleanupFilter, batch: undefined };
   }
   const select = $<HTMLSelectElement>('cleanup-batch');
-  const now = Date.now();
-  const options: Array<[string, string]> = [
+  const ids = batches.map((b) => b.id);
+  fillSelectOnce(select, [
     ['', 'Any batch'],
-    ...batches.map((b): [string, string] => [String(b.at), batchLabel(b, now)]),
-  ];
-  const shape = JSON.stringify(options);
-  if (select.dataset.shape !== shape) {
-    select.dataset.shape = shape;
-    select.replaceChildren(...options.map(([value, label]) => {
-      const opt = document.createElement('option');
-      opt.value = value;
-      opt.textContent = label;
-      return opt;
-    }));
-  }
+    ...batches.map((b): [string, string] => [String(b.id), batchAddText(b, batchName(b.id, ids))]),
+  ]);
   select.value = cleanupFilter.batch === undefined ? '' : String(cleanupFilter.batch);
 }
 
@@ -2161,14 +2239,10 @@ function cleanupRow(entry: JobUrlEntry): HTMLElement {
   a.title = entry.url;
   const sub = document.createElement('div');
   sub.className = 'sub';
-  const chip = document.createElement('span');
-  const view = jobView(entry, staleLine);
-  chip.className = `chip ${view ? VIEW_KIND[view] : ''}`.trim();
-  chip.textContent = view ? JOB_VIEW_LABELS[view] : entry.status;
   const info = document.createElement('small');
-  info.textContent = `added ${relativeDay(lastAddedAt(entry))}`;
+  info.textContent = postingInfo(entry, (ts) => relativeDay(ts));
   info.title = formatDayTime(lastAddedAt(entry));
-  sub.append(chip, info);
+  sub.append(info);
   meta.append(a, sub);
 
   li.append(tickBox, meta);
@@ -2418,37 +2492,49 @@ function sendBg<T>(type: string, extra: Record<string, unknown> = {}): Promise<T
 }
 
 let session: SessionState | undefined;
+/** The batch picked in Start's list, while it is still offered; else Start's own. */
+let pickedBatch: number | undefined;
 
+/**
+ * The queue's panel. Running: its batch, the tabs open and Stop queue. Idle: the
+ * batches with postings waiting, the one Start offers (`nextRunBatch`, reported as
+ * `session.batch`) picked unless the user picked another, and Start queue.
+ */
 async function renderSession(list: JobUrlEntry[]): Promise<void> {
   session = await sendBg<SessionState>(MSG.SESSION_STATE);
   const lead = $('session-lead');
   const sub = $('session-sub');
   const toggle = $<HTMLButtonElement>('session-toggle');
   const batch = $<HTMLInputElement>('batch-size');
-
+  const pickRow = $('session-batch-row');
+  const pick = $<HTMLSelectElement>('session-batch');
   const p = session?.progress;
-  const queued = p?.queued ?? list.filter((e) => e.status === 'new').length;
 
   if (session?.active) {
-    lead.textContent = `Running — ${p?.inFlight ?? 0} tab(s) open`;
-    toggle.textContent = 'Stop session';
+    pickRow.hidden = true;
+    const running = session.batchName ? `Running · ${session.batchName}` : 'Running';
+    lead.textContent = `${running} — ${p?.inFlight ?? 0} tab(s) open`;
+    sub.textContent = p && p.total > 0 ? `${p.done}/${p.total} done · ${p.queued} waiting` : '';
+    toggle.textContent = ACTION_LABELS.stopQueue;
+    toggle.setAttribute('aria-label', QUEUE_CONTROL_ARIA.stop);
     toggle.className = '';
-  } else if (session?.stopped) {
-    // Stopped — here, on a page, or from the popup — with a queue tab still open:
-    // Resume carries on the same queue, its count where it was.
-    lead.textContent = `Stopped — ${p?.inFlight ?? 0} tab(s) still open`;
-    toggle.textContent = 'Resume session';
-    toggle.className = 'primary';
     toggle.disabled = false;
   } else {
-    lead.textContent = queued > 0 ? `${queued} posting(s) waiting` : 'Queue is empty';
-    toggle.textContent = 'Start session';
+    const waiting = batchSummaries(list).filter((b) => b.waiting > 0);
+    if (pickedBatch !== undefined && !waiting.some((b) => b.id === pickedBatch)) pickedBatch = undefined;
+    const chosen = pickedBatch ?? session?.batch;
+    fillSelectOnce(pick, waiting.map((b): [string, string] => [String(b.id), batchPickText(b, nameOfBatch(b.id))]));
+    if (chosen !== undefined && document.activeElement !== pick) pick.value = String(chosen);
+    pickRow.hidden = waiting.length === 0;
+    const b = waiting.find((w) => String(w.id) === pick.value);
+    lead.textContent = b ? `${b.waiting} posting(s) waiting` : 'Queue is empty';
+    // The batch's own tally: a batch stopped at 9/60 reads 9/60 here, and goes on from it.
+    sub.textContent = b && b.done > 0 ? `${b.done}/${b.total} done` : '';
+    toggle.textContent = ACTION_LABELS.startQueue;
+    toggle.removeAttribute('aria-label');
     toggle.className = 'primary';
-    toggle.disabled = queued === 0;
+    toggle.disabled = !b;
   }
-  // This queue's tally — the postings finished since it started, out of those
-  // plus what is left (`queueProgress`), not every posting ever done.
-  sub.textContent = p && p.total > 0 ? `${p.done}/${p.total} done` : '';
 
   if (document.activeElement !== batch) {
     batch.value = String(session?.batchSize ?? (await getSettings()).sessionBatchSize);
@@ -2457,6 +2543,7 @@ async function renderSession(list: JobUrlEntry[]): Promise<void> {
 
 async function initSession(): Promise<void> {
   const batch = $<HTMLInputElement>('batch-size');
+  const pick = $<HTMLSelectElement>('session-batch');
 
   // A phone cannot hold five job pages in memory, let alone on screen.
   if (matchMedia('(pointer: coarse)').matches) {
@@ -2464,12 +2551,13 @@ async function initSession(): Promise<void> {
     if (settings.sessionBatchSize > 2) batch.placeholder = '2 suggested on mobile';
   }
 
-  // The one setting on this page with no `?` — its catalog entry has been written
-  // since the session landed and nothing rendered it. Not `attachRowHelp`: this
-  // control is not in a `.setrow`, it is a bare labelled input in the session
-  // card. The panel goes after that whole card, because the anchor sits inside a
-  // `<label>` and a panel there would be part of the input's click target.
+  // Not `attachRowHelp`: these controls are not in a `.setrow`, they are bare
+  // labelled inputs in the session card. The panels go after that whole card,
+  // because the anchors sit inside a `<label>` and a panel there would be part of
+  // the control's click target.
   attachHelp($('batch-label'), SETTINGS_HELP.sessionBatchSize,
+    (panel) => $('session-panel').after(panel));
+  attachHelp($('session-batch-label'), CONCEPT_HELP.batches,
     (panel) => $('session-panel').after(panel));
 
   batch.addEventListener('change', async () => {
@@ -2483,13 +2571,21 @@ async function initSession(): Promise<void> {
     await renderQueue();
   });
 
+  pick.addEventListener('change', () => {
+    pickedBatch = Number(pick.value);
+    void renderQueue();
+  });
+
   $('session-toggle').addEventListener('click', async () => {
     if (session?.active) {
       await sendBg(MSG.SESSION_STOP);
-    } else if (session?.stopped) {
-      await sendBg(MSG.SESSION_RESUME);
     } else {
-      await sendBg(MSG.SESSION_START, { batchSize: Number(batch.value) || undefined });
+      const chosen = Number(pick.value);
+      await sendBg(MSG.SESSION_START, {
+        batchSize: Number(batch.value) || undefined,
+        batch: Number.isFinite(chosen) && pick.value !== '' ? chosen : undefined,
+      });
+      pickedBatch = undefined;
     }
     await renderQueue();
   });
@@ -2505,6 +2601,19 @@ async function initUrls(): Promise<void> {
   $('urls-section').querySelector('.hint')!.textContent = CONCEPT_HELP.sessions.short ?? '';
 
   $('add-urls').addEventListener('click', () => void addFromPaste());
+  // Add to: a batch picked here sticks — every add joins it — until a queue starts.
+  $('add-target').addEventListener('change', async (e) => {
+    const value = (e.target as HTMLSelectElement).value;
+    await setAddTarget(value === 'new' ? undefined : Number(value));
+    lastAddedTarget = false;
+  });
+  attachHelp($('add-target-label'), CONCEPT_HELP.batches);
+  $('url-batch').addEventListener('change', (e) => {
+    const value = (e.target as HTMLSelectElement).value;
+    urlBatch = value === '' ? undefined : Number(value);
+    shownCount = PAGE_SIZE;
+    void renderQueue();
+  });
   $('add-undo-inline').addEventListener('click', () => void undoAdd());
   // The clock stops while the user is on the line — hovering it, or tabbed to
   // its Undo — and starts again in full once they leave.
@@ -2535,7 +2644,7 @@ async function initUrls(): Promise<void> {
   // The Undo (`restoreUrls`) logs them done again just after the tombstone;
   // `finishedAt` passes over that, so they come back stale, not as this batch's.
   $('remove-stale').addEventListener('click', async () => {
-    const urls = staleUrls(await getJobUrls(), staleLine);
+    const urls = staleUrls(inUrlBatch(await getJobUrls()), staleLine);
     if (urls.length === 0) return;
     await mutateJobUrls((all) => deleteUrls(all, urls));
     shownCount = PAGE_SIZE;

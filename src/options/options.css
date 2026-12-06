@@ -351,6 +351,7 @@ select {
 .setrow select,
 .setrow textarea,
 .session-panel input,
+.session-panel select,
 .urls li input,
 .urls li select {
   background-color: var(--surface);
@@ -852,6 +853,48 @@ label.fld.inline input {
   width: 72px;
   text-align: center;
   min-height: var(--tap);
+}
+
+/* Start's batch picker, and Add to's: the word, then the list, on one line —
+   the list takes what is left, and on a phone the whole width. */
+.batch-pick,
+.add-target {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-md);
+  color: var(--muted);
+  min-width: 0;
+}
+.batch-pick {
+  flex: 1 1 100%;
+}
+.batch-pick select,
+.add-target select {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  color: var(--fg);
+}
+.add-target {
+  margin-bottom: var(--space-4);
+}
+
+/* The Postings view's batch list beside its search box. */
+.url-tools {
+  display: flex;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+  flex-wrap: wrap;
+}
+.url-tools select {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 100%;
+}
+.url-tools .search {
+  flex: 1 1 200px;
+  margin-top: 0;
 }
 
 /* Filter chips replace a <select> that was impossible to scan on a phone. */

@@ -42,18 +42,13 @@ describe('QueueChip', () => {
     expect(cb.onOpen).not.toHaveBeenCalled();
   });
 
-  it('says stopped, and offers Resume', () => {
-    const { cb, root } = make({ inQueue: true, active: false, stopped: true, progress: PROGRESS });
-    expect(root.querySelector('.cf-qchip')!.textContent).toBe('Queue stopped · 4/12');
-    expect(root.querySelector('.cf-qchip-pair')!.classList.contains('cf-stopped')).toBe(true);
-    const resume = root.querySelector<HTMLButtonElement>('.cf-qchip-ctl')!;
-    expect(resume.textContent).toBe(ACTION_LABELS.resumeQueue);
-    resume.click();
-    expect(cb.onResume).toHaveBeenCalled();
+  it('names the batch it runs', () => {
+    const { root } = make({ inQueue: true, active: true, batchName: 'Dec 5', progress: PROGRESS });
+    expect(root.querySelector('.cf-qchip')!.textContent).toBe('Queue · Dec 5 · 4/12');
   });
 
   it('carries no control once the queue is over', () => {
-    const { root } = make({ inQueue: true, active: false, stopped: false, progress: PROGRESS });
+    const { root } = make({ inQueue: true, active: false, progress: PROGRESS });
     expect(root.querySelector('.cf-qchip-ctl')).toBeNull();
   });
 

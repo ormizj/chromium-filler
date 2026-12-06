@@ -10,7 +10,7 @@ import { describe, it, expect } from 'vitest';
 import {
   ACTION_LABELS, FLOW_TEXT, JOB_STATUS_LABELS, STATUS_TEXT,
   addedText, phoneSplitLines, pillText, queueChipText, queueStateText, type ActionKey,
-  removedText, cleanupSummary, batchLabel, addedRangeText, CLEANUP_PRESET_LABELS,
+  removedText, cleanupSummary, batchName, batchPickText, batchAddText, NEW_BATCH_TEXT, postingLine, addedRangeText, CLEANUP_PRESET_LABELS,
 } from './labels';
 import { CLEANUP_PRESETS } from './cleanup';
 import { STATUS_LABELS } from './fieldStatus';
@@ -85,13 +85,12 @@ describe('queueChipText', () => {
 
   it('names the queue\'s state in words, for the card and the popup', () => {
     expect(queueStateText({ active: true }, 9, 60)).toBe('Queue running · 9/60');
-    expect(queueStateText({ active: false, stopped: true }, 9, 60)).toBe('Queue stopped · 9/60');
     expect(queueStateText({ active: false }, 0, 0)).toBe('Queue');
   });
 
-  it('says when the queue is stopped', () => {
-    expect(queueChipText(4, 12, true)).toBe('Queue stopped · 4/12');
-    expect(queueChipText(0, 0, true)).toBe('Queue stopped');
+  it('names the batch it is running', () => {
+    expect(queueChipText(4, 12, 'Dec 5')).toBe('Queue · Dec 5 · 4/12');
+    expect(queueStateText({ active: true }, 9, 60, 'Dec 5')).toBe('Queue running · Dec 5 · 9/60');
   });
 });
 
@@ -125,10 +124,27 @@ describe('Clean up — what the view says', () => {
     for (const key of CLEANUP_PRESETS) expect(CLEANUP_PRESET_LABELS[key]).toBeTruthy();
   });
 
-  it('names a batch by its day and time and how many links are left in it', () => {
+  it('names a batch by its day, with the time only when another began that day', () => {
     const at = new Date(2026, 11, 3, 14, 5).getTime();
-    expect(batchLabel({ at, count: 5 }, at, 'en-US')).toBe('Dec 3, 02:05 PM · 5 links');
-    expect(batchLabel({ at, count: 1 }, at, 'en-US')).toMatch(/· 1 link$/);
+    const other = new Date(2026, 11, 3, 9, 0).getTime();
+    expect(batchName(at, [at], at, 'en-US')).toBe('Dec 3');
+    expect(batchName(at, [at, other], at, 'en-US')).toBe('Dec 3, 02:05 PM');
+  });
+
+  it('words a batch in Start\'s picker and in Add to', () => {
+    expect(batchPickText({ waiting: 51, done: 9 }, 'Dec 5')).toBe('Dec 5 — 51 waiting · 9 done');
+    expect(batchPickText({ waiting: 3, done: 0 }, 'Dec 5')).toBe('Dec 5 — 3 waiting');
+    expect(batchAddText({ total: 12 }, 'Dec 5')).toBe('Dec 5 · 12 links');
+    expect(batchAddText({ total: 1 }, 'Dec 5')).toBe('Dec 5 · 1 link');
+  });
+});
+
+describe('postingLine — a posting\'s state, without a tag', () => {
+  it('says when it was added and done, and why a stale one is apart', () => {
+    expect(postingLine({ added: 'Dec 5' })).toBe('added Dec 5');
+    expect(postingLine({ added: 'Dec 5', done: 'Dec 6' })).toBe('added Dec 5 · done Dec 6');
+    expect(postingLine({ added: 'Dec 1', done: 'Dec 2', stale: true })).toBe('added Dec 1 · done Dec 2 · earlier batch');
+    expect(postingLine({ added: 'Dec 1', other: 'archived' })).toBe('added Dec 1 · archived');
   });
 });
 
@@ -143,6 +159,11 @@ describe('addedText — what one press of "Add to queue" did', () => {
 
   it('says nothing about duplicates when there were none', () => {
     expect(addedText(3, 0).detail).toBe('');
+  });
+
+  it('says which batch the links went into', () => {
+    expect(addedText(3, 0, NEW_BATCH_TEXT).detail).toBe('In a new batch.');
+    expect(addedText(3, 1, 'Dec 5').detail).toBe('In the batch of Dec 5. 1 was already in it.');
   });
 
   it('says so when every link was already queued', () => {

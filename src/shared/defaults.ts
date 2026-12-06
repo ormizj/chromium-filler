@@ -30,6 +30,7 @@ export const DEFAULT_SETTINGS: Settings = {
   // Two: a phone cannot hold more job pages in memory, and on a laptop two tabs
   // is still one to work in and one loading behind it.
   sessionBatchSize: 2,
+  queueCarriesOn: false,
   // On: a queue started with the switch off would open tabs that fill nothing.
   queueTurnsOn: true,
   // On: a list of every posting ever finished buries this batch's.

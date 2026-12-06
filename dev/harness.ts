@@ -80,8 +80,12 @@ async function bootPage(name: 'popup' | 'options'): Promise<void> {
     'answers-long': 'profile&at=custom-section',
     // The two stored documents: the seeded cover letter with Preview · Download, no CV.
     documents: 'profile&at=cv-section',
-    // The Postings view: New · Done · Stale chips, the Stale tile, Remove stale.
+    // The Postings view: All · New · Done · Stale chips, the Stale tile, Remove
+    // stale, the batch list beside the search.
     postings: 'queue&at=postings-section',
+    // The Queue view: Start's batch picker in the session panel, and Add to.
+    batches: 'queue&at=urls-section',
+    'add-to': 'queue&at=import-section',
     // Clean up: "linkedin" typed into Link has, one row unticked; and right after
     // its Remove, the line with the Undo.
     cleanup: 'queue&at=cleanup-section',
@@ -210,6 +214,7 @@ const LABELS: Record<string, string> = {
 const SESSION: SessionState = {
   active: true,
   batchSize: 5,
+  batchName: 'Dec 5',
   progress: { total: 60, queued: 46, inFlight: 5, done: 9, ratio: 9 / 60 },
 };
 
@@ -346,7 +351,6 @@ function modalCallbacks(self: () => FillerModal | undefined): ModalCallbacks {
     onClose: () => self()?.minimize(),
     onUndo: () => console.log('[harness] undo'),
     onStopQueue: () => console.log('[harness] stop queue'),
-    onResumeQueue: () => console.log('[harness] resume queue'),
     onFold: (c) => console.log('[harness] modal folded', c),
     onLayoutChange: (l) => console.log('[harness] layout', l),
   };
@@ -366,21 +370,23 @@ function bootModal(): void {
     ...BASE_MODAL,
     ...(MODAL_STATES[state] ?? {}),
     // `?session=1` (or `&queue=1`) is a queue tab: the strip and Skip → next.
-    // `&stopped=1` is that queue stopped: the strip says so and offers Resume.
     queue: params.get('session') === '1' || params.get('queue') === '1' ? harnessSession() : undefined,
   });
 }
 
-/** The harness's queue, running — or, with `&stopped=1`, stopped with this tab open. */
+/**
+ * The harness's queue, running. `&batch=long` names its batch with a time too
+ * ("Dec 5, 02:05 PM") — two batches began that day — the longest a chip gets.
+ */
 function harnessSession(): SessionState {
-  return params.get('stopped') === '1' ? { ...SESSION, active: false, stopped: true } : SESSION;
+  return params.get('batch') === 'long' ? { ...SESSION, batchName: 'Dec 5, 02:05 PM' } : SESSION;
 }
 
 /**
  * The queue chip in its corner, and the card's pill in the other — the two things
  * the extension leaves on a page. `&open=1` expands the card, which on a phone
- * hides the chip (the sheet covers the bottom of the screen). `&stopped=1` is the
- * queue stopped: the chip reads "Queue stopped" and its right half Resume.
+ * hides the chip (the sheet covers the bottom of the screen). `&batch=long` gives
+ * the batch its longest name.
  */
 function bootChip(): void {
   fakePosting();
@@ -388,9 +394,8 @@ function bootChip(): void {
   const chip = new QueueChip({
     onOpen: () => console.log('[harness] chip pressed'),
     onStop: () => console.log('[harness] stop queue'),
-    onResume: () => console.log('[harness] resume queue'),
   });
-  chip.render({ inQueue: true, active: session.active, stopped: session.stopped, progress: session.progress });
+  chip.render({ inQueue: true, active: session.active, batchName: session.batchName, progress: session.progress });
   let modal: FillerModal;
   modal = new FillerModal({
     ...modalCallbacks(() => modal),

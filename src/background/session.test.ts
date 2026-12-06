@@ -7,11 +7,11 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
-  adoptChildTab, onTabClosed, openUrls, queueTab, resumeSession, sessionState, skipUrl, startSession, stopSession,
+  adoptChildTab, onTabClosed, openUrls, queueTab, sessionState, skipUrl, startSession, stopSession,
   urlForTab,
 } from './session';
 import { addUrls, deleteUrls } from '../shared/jobUrls';
-import { getJobUrls, getQueueBatchStart, getSettings, saveJobUrls, saveSettings } from '../shared/storage';
+import { getJobUrls, getQueueChoices, getSettings, saveJobUrls, saveSettings, setAddTarget } from '../shared/storage';
 import type { JobLogStatus } from '../shared/types';
 import { closeTab, openTabs, resetChromeMock } from '../../test/setup';
 
@@ -20,6 +20,12 @@ const URLS = ['https://j.test/1', 'https://j.test/2', 'https://j.test/3', 'https
 /** Seed the job database with `n` waiting postings. */
 async function seed(n: number): Promise<void> {
   await saveJobUrls(addUrls([], URLS.slice(0, n), 1000).list);
+}
+
+/** Two batches: j.test/1–2 added at 1000, j.test/3–4 at 5000 (the newer). */
+async function seedTwoBatches(): Promise<void> {
+  const first = addUrls([], URLS.slice(0, 2), 1000).list;
+  await saveJobUrls(addUrls(first, URLS.slice(2, 4), 5000).list);
 }
 
 /** Run a promise that awaits STAGGER_MS delays, driving the fake clock for it. */
@@ -70,17 +76,24 @@ describe('startSession — the first window', () => {
     expect(state.progress.queued).toBe(3);
   });
 
-  it('draws the batch line at a fresh start, and a resize leaves it', async () => {
+  it('records the batch it runs — synced — and points Add to at a new batch', async () => {
     await seed(5);
-    expect(await getQueueBatchStart()).toBe(0);
+    await setAddTarget(1000);
+    expect((await getQueueChoices()).runBatch).toBeUndefined();
     vi.setSystemTime(1_000_000);
     await settled(startSession(2));
-    expect(await getQueueBatchStart()).toBe(1_000_000);
-    vi.setSystemTime(2_000_000);
-    await settled(startSession(3));
-    expect(await getQueueBatchStart()).toBe(1_000_000);
+    expect(await getQueueChoices()).toEqual({ runBatch: 1000 });
     const stamps = (await chrome.storage.local.get('queueStamps')).queueStamps as Record<string, number>;
-    expect(stamps['queue.batchStartedAt']).toBe(1_000_000);
+    expect(stamps['queue.runBatch']).toBe(1_000_000);
+    expect(stamps['queue.addTarget']).toBe(1_000_000);
+  });
+
+  it('a resize keeps the batch it runs', async () => {
+    await seedTwoBatches();
+    await settled(startSession(1, 1000));
+    const state = await settled(startSession(2, 5000));
+    expect(state.batch).toBe(1000);
+    expect((await sessionTabs()).map(([, u]) => u)).toEqual(['https://j.test/1', 'https://j.test/2']);
   });
 
   it('opens fewer than batchSize when the queue is shorter', async () => {
@@ -206,7 +219,7 @@ describe('finishing a posting opens the next one', () => {
     await settled(Promise.all([refill, stopping, closing]));
 
     expect(await sessionTabs()).toEqual([]);
-    expect((await sessionState()).stopped).toBe(false);
+    expect((await sessionState()).active).toBe(false);
   });
 
   it('ends the session once the queue drains and the last tab closes', async () => {
@@ -262,133 +275,127 @@ describe('skipUrl', () => {
   });
 });
 
-describe('stopSession', () => {
-  it('stops refilling but leaves the open tabs alone — the user is mid-application', async () => {
-    await seed(4);
-    await settled(startSession(2));
-    const [[t1]] = await sessionTabs();
-
-    await stopSession();
-    closeTab(t1);
-    await settled(onTabClosed(t1));
-
-    expect(openTabs.size).toBe(1);
-    expect((await statuses())['https://j.test/3']).toBe('new');
+describe('a queue runs one batch', () => {
+  it('opens only the batch Start offers — the newest with postings waiting', async () => {
+    await seedTwoBatches();
+    const state = await settled(startSession(4));
+    expect(state.batch).toBe(5000);
+    expect((await sessionTabs()).map(([, u]) => u)).toEqual(['https://j.test/3', 'https://j.test/4']);
+    expect(state.progress).toMatchObject({ total: 2, inFlight: 2 });
   });
 
-  it('a stopped session can be resumed, keeping the tabs it still has', async () => {
-    await seed(4);
-    await settled(startSession(2));
-    await stopSession();
+  it('runs the batch it is given', async () => {
+    await seedTwoBatches();
+    await settled(startSession(4, 1000));
+    expect((await sessionTabs()).map(([, u]) => u)).toEqual(['https://j.test/1', 'https://j.test/2']);
+  });
 
-    const state = await settled(startSession(2));
+  it('ends when its batch drains, though another has postings waiting', async () => {
+    await seedTwoBatches();
+    await settled(startSession(2, 5000));
+    for (const [tab] of await sessionTabs()) {
+      closeTab(tab);
+      await settled(onTabClosed(tab));
+    }
+    expect((await sessionState()).active).toBe(false);
+    expect(openTabs.size).toBe(0);
+  });
+
+  it('carries on to the next batch with "Carry on to the next batch" on', async () => {
+    await saveSettings({ ...(await getSettings()), queueCarriesOn: true });
+    await seedTwoBatches();
+    await settled(startSession(2, 5000));
+    for (const [tab] of await sessionTabs()) {
+      closeTab(tab);
+      await settled(onTabClosed(tab));
+    }
+    const state = await sessionState();
     expect(state.active).toBe(true);
-    expect(openTabs.size).toBe(2); // already full, nothing extra opened
+    expect(state.batch).toBe(1000);
+    expect((await sessionTabs()).map(([, u]) => u)).toEqual(['https://j.test/1', 'https://j.test/2']);
+    expect((await getQueueChoices()).runBatch).toBe(1000);
+  });
+
+  it('names its batch to the surfaces', async () => {
+    await seed(2);
+    const state = await settled(startSession(1));
+    expect(state.batchName).toBeTruthy();
+    const [[tab]] = await sessionTabs();
+    expect((await queueTab(tab)).batchName).toBe(state.batchName);
   });
 });
 
-describe('Stop and Resume — from the page, the card or the popup', () => {
-  it('Stop marks the queue stopped while one of its tabs is still open', async () => {
+describe('Stop — the queue\'s tabs close, and their postings stay waiting', () => {
+  it('closes every queue tab and finishes none of their postings', async () => {
     await seed(4);
     await settled(startSession(2));
+    const tabs = await sessionTabs();
 
-    const state = await stopSession();
-    expect(state.active).toBe(false);
-    expect(state.stopped).toBe(true);
+    await settled(stopSession());
+    // However the browser reports the closes, they are not the user's "done".
+    for (const [tab] of tabs) await settled(onTabClosed(tab));
+
+    expect(openTabs.size).toBe(0);
+    expect(await sessionTabs()).toEqual([]);
+    expect(new Set(Object.values(await statuses()))).toEqual(new Set(['new']));
+    expect((await sessionState()).active).toBe(false);
   });
 
-  it('is no longer stopped once its last tab has closed — the queue is over', async () => {
-    await seed(4);
+  it('a tab it closed is no longer a queue tab', async () => {
+    await seed(3);
     await settled(startSession(1));
     const [[tab]] = await sessionTabs();
-    await stopSession();
+    expect(await queueTab(tab)).toMatchObject({ inQueue: true, active: true });
 
-    closeTab(tab);
-    await settled(onTabClosed(tab));
-
-    expect((await sessionState()).stopped).toBe(false);
+    await settled(stopSession());
+    expect((await queueTab(tab)).inQueue).toBe(false);
   });
 
-  it('Stop on a queue that is not running marks nothing', async () => {
-    await seed(2);
-    const state = await stopSession();
-    expect(state.stopped).toBe(false);
-  });
-
-  it('a queue that drained by itself is not stopped, so it offers no Resume', async () => {
-    await seed(1);
-    await settled(startSession(2));
-    const [[tab]] = await sessionTabs();
-    closeTab(tab);
-    await settled(onTabClosed(tab));
-    const state = await sessionState();
-    expect(state.active).toBe(false);
-    expect(state.stopped).toBe(false);
-  });
-
-  it('Resume carries on the same queue: same start, same opened, no new batch line', async () => {
-    await seed(4);
-    vi.setSystemTime(1_000_000);
+  it('leaves an employer form opened from a queue tab open, let go of', async () => {
+    await seed(3);
     await settled(startSession(1));
-    const [[tab, url]] = await sessionTabs();
-    await stopSession();
+    const [[tab]] = await sessionTabs();
+    const child = await chrome.tabs.create({ url: 'https://employer.test/apply' });
+    await adoptChildTab(child.id!, tab);
 
-    vi.setSystemTime(2_000_000);
-    const state = await settled(resumeSession());
+    await settled(stopSession());
+
+    expect(openTabs.has(child.id!)).toBe(true);
+    expect((await queueTab(child.id!)).inQueue).toBe(false);
+    expect((await statuses())['https://j.test/1']).toBe('new');
+  });
+
+  it('opens nothing more when pressed while the window is still opening', async () => {
+    await seed(4);
+    const starting = startSession(3);
+    await vi.advanceTimersByTimeAsync(10);
+    const stopping = stopSession();
+    await settled(Promise.all([starting, stopping]));
+
+    expect(await sessionTabs()).toEqual([]);
+    expect(openTabs.size).toBe(0);
+    expect(new Set(Object.values(await statuses()))).toEqual(new Set(['new']));
+  });
+
+  it('Start carries the batch on: its count where it was, the postings Stop closed offered again', async () => {
+    await seed(4);
+    await settled(startSession(1));
+    const [[t1]] = await sessionTabs();
+    closeTab(t1);
+    await settled(onTabClosed(t1)); // j.test/1 done; j.test/2 opens
+    await settled(stopSession());
+
+    const state = await settled(startSession(1));
     expect(state.active).toBe(true);
-    expect(state.stopped).toBe(false);
-    expect(await getQueueBatchStart()).toBe(1_000_000);
-    const record = (await chrome.storage.local.get('queueSession')).queueSession as { startedAt: number; opened: string[] };
-    expect(record.startedAt).toBe(1_000_000);
-    expect(record.opened).toEqual([url]);
-
-    // And it refills: finishing the open posting brings in the next.
-    closeTab(tab);
-    await settled(onTabClosed(tab));
+    expect(state.progress).toMatchObject({ done: 1, total: 4 });
     expect((await sessionTabs()).map(([, u]) => u)).toEqual(['https://j.test/2']);
   });
 
-  it('Resume refills a slot freed while it was stopped', async () => {
-    await seed(4);
-    await settled(startSession(2));
-    const [[t1]] = await sessionTabs();
-    await stopSession();
-    closeTab(t1);
-    await settled(onTabClosed(t1));
-    expect(openTabs.size).toBe(1);
-
-    await settled(resumeSession());
-    expect(openTabs.size).toBe(2);
-    expect((await sessionTabs()).map(([, u]) => u)).toEqual(['https://j.test/2', 'https://j.test/3']);
-  });
-
-  it('Resume with nothing to resume starts a fresh queue', async () => {
-    await seed(3);
-    vi.setSystemTime(5_000_000);
-    const state = await settled(resumeSession());
-    expect(state.active).toBe(true);
-    expect(await getQueueBatchStart()).toBe(5_000_000);
-  });
-
-  it('a start clears the stopped mark', async () => {
-    await seed(4);
-    await settled(startSession(2));
-    await stopSession();
-    const state = await settled(startSession(2));
-    expect(state.stopped).toBe(false);
-  });
-
-  it('tells a queue tab whether its queue is running or stopped', async () => {
-    await seed(3);
-    await settled(startSession(1));
-    const [[tab]] = await sessionTabs();
-    expect(await queueTab(tab)).toMatchObject({ inQueue: true, active: true, stopped: false });
-
-    await stopSession();
-    expect(await queueTab(tab)).toMatchObject({ inQueue: true, active: false, stopped: true });
-
-    await settled(resumeSession());
-    expect(await queueTab(tab)).toMatchObject({ inQueue: true, active: true, stopped: false });
+  it('on a queue that is not running does nothing', async () => {
+    await seed(2);
+    const state = await stopSession();
+    expect(state.active).toBe(false);
+    expect(openTabs.size).toBe(0);
   });
 });
 
@@ -609,19 +616,27 @@ describe('the on/off switch follows the queue', () => {
     expect(await switchOn()).toBe(true);
   });
 
-  it('after Stop, waits for the last queue tab to close — the user may be mid-application', async () => {
+  it('Stop turns it back off once the queue\'s tabs are closed', async () => {
     await setSwitch(false);
     await seed(3);
     await settled(startSession(2));
-    await stopSession();
+    await settled(stopSession());
+    expect(await switchOn()).toBe(false);
+  });
+
+  it('after Stop, waits for an employer form it left open — the user may be mid-application', async () => {
+    await setSwitch(false);
+    await seed(3);
+    await settled(startSession(1));
+    const [[tab]] = await sessionTabs();
+    const child = await chrome.tabs.create({ url: 'https://employer.test/apply' });
+    await adoptChildTab(child.id!, tab);
+
+    await settled(stopSession());
     expect(await switchOn()).toBe(true);
 
-    const [[t1], [t2]] = await sessionTabs();
-    closeTab(t1);
-    await settled(onTabClosed(t1));
-    expect(await switchOn()).toBe(true);
-    closeTab(t2);
-    await settled(onTabClosed(t2));
+    closeTab(child.id!);
+    await settled(onTabClosed(child.id!));
     expect(await switchOn()).toBe(false);
   });
 

@@ -13,6 +13,11 @@
  * extension ever hears. The queue itself is derived from the job-URL database
  * (see `src/shared/queue.ts`), so nothing here duplicates that state.
  *
+ * A session runs **one batch** (`shared/batches.ts`): Start picks it, the window
+ * opens only its postings, and the progress is the batch's own. Stop closes the
+ * tabs the queue opened *without* finishing their postings — Stop is "not now",
+ * never "done" — so starting the batch again carries it on where it was.
+ *
  * State is split by lifetime: the session's existence lives in
  * `chrome.storage.local` so it survives a browser restart and can be resumed,
  * while the tab↔URL maps live in `chrome.storage.session` because tab ids mean
@@ -21,9 +26,13 @@
 
 import { QUEUE_SESSION_KEY, type QueueTabState, type SessionState } from '../shared/messages';
 import type { JobUrlEntry, Settings } from '../shared/types';
-import { getJobUrls, getSettings, mutateJobUrls, setFillingOn, setQueueBatchStart } from '../shared/storage';
-import { finishOnClose, recordStatus, statusForUrl } from '../shared/jobUrls';
-import { nextBatch, queueProgress } from '../shared/queue';
+import {
+  getJobUrls, getQueueChoices, getSettings, mutateJobUrls, setAddTarget, setFillingOn, setRunBatch,
+} from '../shared/storage';
+import { batchOf, finishOnClose, recordStatus, statusForUrl } from '../shared/jobUrls';
+import { batchProgress, nextToOpen } from '../shared/queue';
+import { batchSummaries, carryOnBatch, nextRunBatch } from '../shared/batches';
+import { batchName } from '../shared/labels';
 import { navigableUrl } from '../shared/appLink';
 import { DEFAULT_SETTINGS } from '../shared/defaults';
 
@@ -46,6 +55,12 @@ const TABS_KEY = 'queueTabs';
  * nothing, and they never count against `batchSize`.
  */
 const CHILDREN_KEY = 'queueChildTabs';
+/**
+ * Child tabs a Stop left open: the queue let go of them (no chip, nothing to
+ * finish), but they still hold a form the user may be filling — so the switch is
+ * not put back off (`restoreFillingIfOver`) until the last of them closes.
+ */
+const LINGER_KEY = 'queueLingerTabs';
 
 interface SessionRecord {
   active: boolean;
@@ -65,12 +80,10 @@ interface SessionRecord {
    * `chrome.storage.local`, so a worker restart mid-queue does not forget it.
    */
   restoreFillingOff?: boolean;
-  /**
-   * The user pressed Stop — on the page, the card, the popup or Options — and the
-   * queue has not been started or resumed since. Never set by a queue that drained
-   * by itself, so only a stopped queue offers Resume.
-   */
-  stopped?: boolean;
+  /** The batch this session runs (`batchOf`). Absent only in an older build's record. */
+  batch?: number;
+  /** When it stopped or drained. */
+  endedAt?: number;
 }
 
 const NO_SESSION: SessionRecord = { active: false, batchSize: DEFAULT_SETTINGS.sessionBatchSize, startedAt: 0 };
@@ -102,6 +115,27 @@ async function getChildren(): Promise<Record<string, string>> {
 
 async function setChildren(children: Record<string, string>): Promise<void> {
   await chrome.storage.session.set({ [CHILDREN_KEY]: children });
+}
+
+async function getLinger(): Promise<string[]> {
+  const raw = await chrome.storage.session.get(LINGER_KEY);
+  return (raw[LINGER_KEY] as string[] | undefined) ?? [];
+}
+
+async function setLinger(ids: string[]): Promise<void> {
+  await chrome.storage.session.set({ [LINGER_KEY]: ids });
+}
+
+/** The lingering child tabs still open; the closed ones are forgotten. */
+async function liveLinger(): Promise<string[]> {
+  const ids = await getLinger();
+  if (ids.length === 0) return ids;
+  const live: string[] = [];
+  await Promise.all(ids.map(async (id) => {
+    if (await chrome.tabs.get(Number(id)).catch(() => undefined)) live.push(id);
+  }));
+  if (live.length !== ids.length) await setLinger(live);
+  return live;
 }
 
 /**
@@ -191,42 +225,70 @@ export function fillingForQueue(settings: Pick<Settings, 'queueTurnsOn' | 'fillA
 }
 
 /**
- * The queue is over — stopped or drained, and its last tab closed — so put the
- * switch back the way the session found it. Not at Stop itself: Stop leaves the
- * tabs open because the user may be mid-application in one, and switching off
- * would strip the card and the outlines from the form they are filling.
+ * The queue is over — stopped or drained, and every tab it opened closed, the
+ * employer forms a Stop left open included — so put the switch back the way the
+ * session found it. Not while one of those is open: the user may be mid-application
+ * there, and switching off would strip the card and the outlines from that form.
  */
 async function restoreFillingIfOver(): Promise<void> {
   const record = await getRecord();
   if (record.active || !record.restoreFillingOff) return;
   if (Object.keys(await liveTabs()).length > 0) return;
+  if ((await liveLinger()).length > 0) return;
   await setRecord({ ...record, restoreFillingOff: false });
   await setFillingOn(false);
   console.info(LOG, 'queue over — the switch is back off, as the queue found it');
 }
 
-/**
- * Which finished postings count towards the progress: the ones finished since this
- * session started, while it runs or still has a tab open. With none, the progress
- * is the *next* queue — what is waiting (see `queueProgress`).
- */
-function progressSince(record: SessionRecord, tabs: Record<string, string>): number {
-  return record.active || Object.keys(tabs).length > 0 ? record.startedAt : Infinity;
+/** The batch the queue last ran, on either browser. */
+async function lastRunBatch(): Promise<number | undefined> {
+  return (await getQueueChoices()).runBatch;
 }
 
-/** Open enough waiting postings to bring the window back up to `batchSize`. */
+/**
+ * The batch a report is about: the running one, else the one Start would offer
+ * (`nextRunBatch`) — what the next press of Start would work through.
+ */
+async function reportedBatch(record: SessionRecord, list: JobUrlEntry[]): Promise<number | undefined> {
+  if (record.active && record.batch !== undefined) return record.batch;
+  return nextRunBatch(list, { lastRun: await lastRunBatch() });
+}
+
+/** A batch's short name, told apart from the other batches in the list. */
+function nameOf(batch: number | undefined, list: JobUrlEntry[]): string | undefined {
+  if (batch === undefined) return undefined;
+  return batchName(batch, batchSummaries(list).map((b) => b.id));
+}
+
+/** Open enough of the batch's waiting postings to bring the window back up to `batchSize`. */
 async function topUp(): Promise<void> {
-  const record = await getRecord();
+  let record = await getRecord();
   if (!record.active) return restoreFillingIfOver();
 
   const tabs = await liveTabs();
   const inFlight = Object.values(tabs);
   const list = await getJobUrls();
-  const urls = nextBatch(list, inFlight, record.batchSize, record.opened ?? []);
+  if (record.batch === undefined) {
+    // A session an older build started, before batches: adopt the one Start offers.
+    const batch = nextRunBatch(list, { lastRun: await lastRunBatch(), seen: record.opened ?? [] });
+    record = { ...record, batch };
+    await setRecord(record);
+  }
+  const urls = nextToOpen(list, inFlight, record.batchSize, record.opened ?? [], record.batch);
   if (urls.length === 0) {
-    // Nothing left to open and nothing still open: the session is finished.
+    // Nothing left to open in the batch and nothing still open: carry on with the
+    // next batch (`queueCarriesOn`), or the queue is finished.
     if (inFlight.length === 0) {
-      await setRecord({ ...record, active: false });
+      const next = record.batch === undefined
+        ? undefined
+        : carryOnBatch(await getSettings(), list, record.batch, record.opened ?? []);
+      if (next !== undefined) {
+        await setRecord({ ...record, batch: next });
+        await setRunBatch(next);
+        console.info(LOG, 'batch drained — carrying on with the next');
+        return topUp();
+      }
+      await setRecord({ ...record, active: false, endedAt: Date.now() });
       console.info(LOG, 'queue drained — session complete');
       await restoreFillingIfOver();
     }
@@ -239,6 +301,9 @@ async function topUp(): Promise<void> {
   const opened: string[] = [];
   const { keepInBrowser } = await getSettings();
   for (const url of urls) {
+    // A Stop pressed during the stagger opens nothing more — and leaves nothing
+    // mapped that it has already closed.
+    if (!(await getRecord()).active) break;
     const tab = await openJobTab(url, keepInBrowser);
     if (tab?.id != null) {
       opened.push(url);
@@ -259,39 +324,37 @@ async function topUp(): Promise<void> {
 }
 
 /**
- * Stopped, and not over yet: a queue tab is still open, so Resume can carry on the
- * same queue. Once the last one closes the queue is over, and starting again is a
- * fresh queue from Options.
+ * Begin a session on one batch — `batch`, else the one Start offers
+ * (`nextRunBatch`) — and fill the first window. While one runs, only resize it.
  */
-function isStopped(record: SessionRecord, tabs: Record<string, string>): boolean {
-  return !record.active && !!record.stopped && Object.keys(tabs).length > 0;
-}
-
-/** Begin (or resize) a session and fill the first window. */
-export async function startSession(batchSize?: number): Promise<SessionState> {
+export async function startSession(batchSize?: number, batch?: number): Promise<SessionState> {
   const settings = await getSettings();
   const size = Math.max(1, batchSize ?? settings.sessionBatchSize);
   const record = await getRecord();
   if (record.active) {
     // A resize keeps the running session's history — and its note about the
     // switch: it is on now because this session turned it on.
-    await setRecord({ ...record, batchSize: size, stopped: false });
+    await setRecord({ ...record, batchSize: size });
   } else {
+    const list = await getJobUrls();
+    const run = batch ?? nextRunBatch(list, { lastRun: await lastRunBatch() });
+    if (run === undefined) return sessionState();
     // A fresh start forgets the last session. A stopped one still winding down its
     // tabs owes the switch a restore, and this session inherits that debt.
     const turnOn = fillingForQueue(settings);
     if (turnOn) await setFillingOn(true);
-    const startedAt = Date.now();
-    // A new batch: what was finished before it is stale from now on (`jobView`).
-    // Synced, so the other browser draws the same line.
-    await setQueueBatchStart(startedAt);
+    // The batch it runs draws the Stale line (`jobView`), and the next links added
+    // begin a new batch. Both synced, so the other browser agrees.
+    await setRunBatch(run);
+    await setAddTarget(undefined);
     await setRecord({
       active: true,
       batchSize: size,
-      startedAt,
+      startedAt: Date.now(),
+      batch: run,
+      // Forgotten on every start: what a Stop closed unfinished is offered again.
       opened: [],
       restoreFillingOff: turnOn || !!record.restoreFillingOff,
-      stopped: false,
     });
   }
   await serialize(topUp);
@@ -299,31 +362,37 @@ export async function startSession(batchSize?: number): Promise<SessionState> {
 }
 
 /**
- * Stop refilling. Tabs already open are deliberately left alone — the user is
- * probably mid-application in one of them.
+ * Close the tabs the queue opened, finishing nothing: their postings stay waiting,
+ * and starting the batch again carries on. Unmapped first — as Skip does — so the
+ * close the browser reports (`onTabClosed`) is not taken for the user's "done".
+ * The employer forms opened from them stay open, let go of: no chip, nothing to
+ * finish, but the switch waits for them (`LINGER_KEY`).
+ */
+async function closeQueueTabs(): Promise<void> {
+  const [tabs, children, linger] = await Promise.all([getTabs(), getChildren(), getLinger()]);
+  await setTabs({});
+  await setChildren({});
+  await setLinger([...new Set([...linger, ...Object.keys(children)])]);
+  // Written again now the maps are empty: every page watches the record, and asks
+  // once more whether it is a queue tab — a child tab hears it is not, and drops
+  // its chip. (Pages cannot see the maps themselves.)
+  await setRecord({ ...(await getRecord()), endedAt: Date.now() });
+  for (const id of Object.keys(tabs)) {
+    setTimeout(() => chrome.tabs.remove(Number(id)).catch(() => {}), SKIP_CLOSE_DELAY_MS);
+  }
+  await restoreFillingIfOver();
+}
+
+/**
+ * Stop: open nothing more, and close the queue's tabs without finishing their
+ * postings. `active` goes false at once, outside the chain, so a top-up mid-stagger
+ * sees it before its next open; the closing waits for that top-up to end.
  */
 export async function stopSession(): Promise<SessionState> {
   const record = await getRecord();
   if (!record.active) return sessionState();
-  await setRecord({ ...record, active: false, stopped: true });
-  // Nothing left open (or nothing but tabs closed while the worker slept): the
-  // queue is over now, and the switch can go back.
-  await serialize(restoreFillingIfOver);
-  return sessionState();
-}
-
-/**
- * Carry on a stopped queue — the undo of Stop. The same queue: its start, the
- * postings it has opened and its note about the switch are kept, and no new batch
- * line is drawn, so the count goes on where it was. With nothing to resume (the
- * queue is over, or was never stopped) it is a plain start.
- */
-export async function resumeSession(): Promise<SessionState> {
-  const record = await getRecord();
-  if (record.active) return sessionState();
-  if (!isStopped(record, await liveTabs())) return startSession();
-  await setRecord({ ...record, active: true, stopped: false });
-  await serialize(topUp);
+  await setRecord({ ...record, active: false, endedAt: Date.now() });
+  await serialize(closeQueueTabs);
   return sessionState();
 }
 
@@ -341,8 +410,11 @@ export async function resumeSession(): Promise<SessionState> {
 export async function skipUrl(url: string, senderTabId?: number): Promise<SessionState> {
   // A posting removed while its tab was open (Options → Queue → Clean up) stays
   // removed: Skip still closes the tab and moves on, but logging `done` after
-  // the tombstone would bring it back.
-  await writeJobs((list) => (statusForUrl(list, url) === 'deleted' ? list : recordStatus(list, url, 'done')));
+  // the tombstone would bring it back. A page the database has never seen joins
+  // the running batch, rather than making a batch of one.
+  const record = await getRecord();
+  const batch = record.active ? record.batch : undefined;
+  await writeJobs((list) => (statusForUrl(list, url) === 'deleted' ? list : recordStatus(list, url, 'done', Date.now(), batch)));
 
   const tabs = await getTabs();
   // Skipped from the employer's form in a child tab: the slot is its parent's.
@@ -366,6 +438,12 @@ export async function skipUrl(url: string, senderTabId?: number): Promise<Sessio
  */
 export async function onTabClosed(tabId: number): Promise<void> {
   const key = String(tabId);
+  const linger = await getLinger();
+  if (linger.includes(key)) {
+    await setLinger(linger.filter((id) => id !== key));
+    await serialize(restoreFillingIfOver);
+    return;
+  }
   const children = await getChildren();
   if (key in children) {
     delete children[key];
@@ -414,17 +492,22 @@ export async function queueTab(tabId: number | undefined): Promise<QueueTabState
   const root = key in tabs ? key : children[key];
   const url = root ? tabs[root] : undefined;
   if (!url) return { inQueue: false };
+  const entry = list.find((e) => e.url === url);
+  const batch = record.batch ?? (entry ? batchOf(entry) : undefined);
   return {
     inQueue: true,
     child: root !== key,
     url,
     active: record.active,
-    stopped: isStopped(record, tabs),
-    progress: queueProgress(list, Object.values(tabs), progressSince(record, tabs)),
+    batchName: nameOf(batch, list),
+    progress: batchProgress(list, Object.values(tabs), batch),
   };
 }
 
 /**
+ * The queue for the popup, the card and Options: while it runs, its batch; idle,
+ * the batch Start would run (`reportedBatch`) — or none, with nothing waiting.
+ *
  * `batchSize` is the running window while a session is active, and the saved
  * setting otherwise. The record keeps the last session's size after it stops,
  * and reporting that put the old number back in the Queue tab's field on every
@@ -432,11 +515,13 @@ export async function queueTab(tabId: number | undefined): Promise<QueueTabState
  */
 export async function sessionState(): Promise<SessionState> {
   const [record, tabs, list, settings] = await Promise.all([getRecord(), getTabs(), getJobUrls(), getSettings()]);
+  const batch = await reportedBatch(record, list);
   return {
     active: record.active,
-    stopped: isStopped(record, tabs),
     batchSize: record.active ? record.batchSize : settings.sessionBatchSize,
-    progress: queueProgress(list, Object.values(tabs), progressSince(record, tabs)),
+    batch,
+    batchName: nameOf(batch, list),
+    progress: batchProgress(list, Object.values(tabs), batch),
   };
 }
 

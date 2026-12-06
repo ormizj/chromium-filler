@@ -39,12 +39,22 @@ export interface DeviceState {
   lessons: Lesson[];
   settings: Settings;
   docs: Partial<Record<DocKind, StoredDoc>>;
+  /** The queue's two synced choices (`QueueChoices`). */
+  queue?: QueueChoices;
+}
+
+/**
+ * What the queue remembers besides the job list, on whichever browser it was set —
+ * both units of the job list's family.
+ */
+export interface QueueChoices {
   /**
-   * When the latest queue session started, on whichever browser — the line
-   * between this batch's done postings and stale ones (`jobView`). 0 or absent:
-   * no queue has started, nothing is stale.
+   * The batch the latest queue ran (`batchOf`). The line Stale is drawn at: done
+   * postings in an older batch are stale (`jobView`). Absent: no queue has run.
    */
-  queueBatch?: number;
+  runBatch?: number;
+  /** The batch new links go into ("Add to"). Absent: a new batch. */
+  addTarget?: number;
 }
 
 /**
@@ -88,8 +98,10 @@ const FIELD = 'customField.';
 const LESSON = 'lesson.';
 const SETTING = 'settings.';
 const DOC = 'doc.';
-/** One unit: the newest start wins the register, which is the latest queue's. */
-export const QUEUE_BATCH_UNIT = 'queue.batchStartedAt';
+/** The batch the latest queue ran: the newest start wins the register. */
+export const QUEUE_RUN_UNIT = 'queue.runBatch';
+/** The batch new links go into. */
+export const QUEUE_ADD_UNIT = 'queue.addTarget';
 
 export function unitDomain(key: string): SyncDomain | undefined {
   if (key.startsWith(VALUE)) return 'profile';
@@ -97,8 +109,8 @@ export function unitDomain(key: string): SyncDomain | undefined {
   if (key.startsWith(FIELD)) return 'customFields';
   if (key.startsWith(LESSON)) return 'lessons';
   if (key.startsWith(SETTING)) return 'settings';
-  // The batch line belongs with the postings it divides.
-  if (key === QUEUE_BATCH_UNIT) return 'jobs';
+  // The queue's choices belong with the postings they are about.
+  if (key === QUEUE_RUN_UNIT || key === QUEUE_ADD_UNIT) return 'jobs';
   if (key === `${DOC}resume`) return 'resume';
   if (key === `${DOC}coverLetter`) return 'coverLetter';
   return undefined;
@@ -151,8 +163,11 @@ export function docUnits(docs: DeviceState['docs']): Record<string, unknown> {
   return out;
 }
 
-export function queueUnits(queueBatch: number | undefined): Record<string, unknown> {
-  return queueBatch ? { [QUEUE_BATCH_UNIT]: queueBatch } : {};
+export function queueUnits(queue: QueueChoices | undefined): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (queue?.runBatch) out[QUEUE_RUN_UNIT] = queue.runBatch;
+  if (queue?.addTarget) out[QUEUE_ADD_UNIT] = queue.addTarget;
+  return out;
 }
 
 /** Every unit a device holds, as plain values. */
@@ -162,7 +177,7 @@ export function deviceUnits(state: DeviceState): Record<string, unknown> {
     ...lessonUnits(state.lessons),
     ...settingsUnits(state.settings),
     ...docUnits(state.docs),
-    ...queueUnits(state.queueBatch),
+    ...queueUnits(state.queue),
   };
 }
 
@@ -267,7 +282,7 @@ export function fromUnits(units: UnitMap, local: DeviceState): { state: DeviceSt
   const settings = { ...local.settings } as Settings & Record<string, unknown>;
   for (const k of SYNCED_SETTINGS) (settings as Record<string, unknown>)[k] = DEFAULT_SETTINGS[k];
   const docs: DeviceState['docs'] = {};
-  let queueBatch = 0;
+  const queue: QueueChoices = {};
   const stamps: Stamps = {};
 
   for (const [key, { at, value }] of Object.entries(units)) {
@@ -284,7 +299,8 @@ export function fromUnits(units: UnitMap, local: DeviceState): { state: DeviceSt
       // A setting this build has never heard of is a newer peer's; it is not ours to store.
       if ((SYNCED_SETTINGS as string[]).includes(k)) settings[k] = value;
     } else if (key.startsWith(DOC)) docs[key.slice(DOC.length) as DocKind] = value as StoredDoc;
-    else if (key === QUEUE_BATCH_UNIT && typeof value === 'number') queueBatch = value;
+    else if (key === QUEUE_RUN_UNIT && typeof value === 'number') queue.runBatch = value;
+    else if (key === QUEUE_ADD_UNIT && typeof value === 'number') queue.addTarget = value;
   }
 
   return {
@@ -297,7 +313,7 @@ export function fromUnits(units: UnitMap, local: DeviceState): { state: DeviceSt
       lessons: ordered(local.lessons, lessons, (l) => signatureKey(l.signature)),
       settings,
       docs,
-      queueBatch,
+      queue,
     },
     stamps,
   };

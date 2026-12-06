@@ -43,7 +43,7 @@ const full = (): DeviceState => device({
   lessons: [lesson('work email'), lesson('your mail')],
   settings: { ...DEFAULT_SETTINGS, sessionBatchSize: 4, modalLayout: { right: 40, bottom: 40, width: 500, height: 600 } },
   docs: { resume: { name: 'cv.pdf', type: 'application/pdf', dataBase64: 'QUJD' } },
-  queueBatch: T - 1000,
+  queue: { runBatch: T - 1000, addTarget: T - 500 },
 });
 
 describe('the settings split', () => {
@@ -78,7 +78,7 @@ describe('toUnits / fromUnits — the round trip', () => {
     expect(back.profile).toEqual(state.profile);
     expect(back.lessons).toEqual(state.lessons);
     expect(back.docs).toEqual(state.docs);
-    expect(back.queueBatch).toBe(T - 1000);
+    expect(back.queue).toEqual({ runBatch: T - 1000, addTarget: T - 500 });
     // The synced settings travel; the local ones stay whatever the receiver had.
     expect(back.settings.sessionBatchSize).toBe(4);
     expect(back.settings.modalLayout).toEqual(DEFAULT_SETTINGS.modalLayout);
@@ -181,15 +181,21 @@ describe('diffStamps — what a save stamps', () => {
   });
 });
 
-describe('the queue\'s batch line', () => {
-  it('travels as one unit of the job list\'s family', () => {
+describe('the queue\'s choices', () => {
+  it('travel as units of the job list\'s family', () => {
     const units = deviceUnits(full());
-    expect(units['queue.batchStartedAt']).toBe(T - 1000);
-    expect(unitDomain('queue.batchStartedAt')).toBe('jobs');
+    expect(units['queue.runBatch']).toBe(T - 1000);
+    expect(units['queue.addTarget']).toBe(T - 500);
+    expect(unitDomain('queue.runBatch')).toBe('jobs');
+    expect(unitDomain('queue.addTarget')).toBe('jobs');
   });
 
-  it('is not a unit before any queue has started', () => {
-    expect(Object.keys(deviceUnits(device()))).not.toContain('queue.batchStartedAt');
-    expect(fromUnits({}, device()).state.queueBatch).toBe(0);
+  it('are no units before any queue has run or any batch was chosen', () => {
+    expect(Object.keys(deviceUnits(device())).filter((k) => k.startsWith('queue.'))).toEqual([]);
+    expect(fromUnits({}, device()).state.queue).toEqual({});
+  });
+
+  it('leave the retired batch line to the snapshot, not the device', () => {
+    expect(unitDomain('queue.batchStartedAt')).toBeUndefined();
   });
 });
