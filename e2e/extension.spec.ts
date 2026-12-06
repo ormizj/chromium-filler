@@ -2253,6 +2253,19 @@ test('Options: Add to keeps adding to the batch a press began, and Clean up\'s B
     await page.click('#add-urls');
     await expect(page.locator('#add-result-text')).toHaveText(/^Added 1 link to the queue\. In the batch of .+\.$/);
 
+    // Every posting in it done: the batch is finished, and takes no more links.
+    await page.evaluate(async () => {
+      const { jobUrls } = await chrome.storage.local.get('jobUrls');
+      const at = Date.now();
+      await chrome.storage.local.set({
+        jobUrls: (jobUrls as Array<{ status: string; history: unknown[] }>).map((e) => ({
+          ...e, status: 'done', updatedAt: at, history: [...e.history, { status: 'done', at }],
+        })),
+      });
+    });
+    await expect(addTo).toHaveValue('new');
+    await expect(addTo.locator('option')).toHaveCount(1);
+
     // New batch, picked by hand: a batch of its own.
     await addTo.selectOption('new');
     await page.fill('#urls-paste', 'https://second.example/a https://second.example/b');

@@ -7,7 +7,8 @@
  * (`batchOf`), so batches sync with the job list and an emptied one is simply gone.
  *
  *   adding      links go into the "Add to" batch (`resolveAddTarget`): a new one
- *               after a queue start, then that one, or an older one the user picks
+ *               after a queue start, then that one, or an older one the user picks;
+ *               a finished batch — nothing waiting — takes no more (`addableBatches`)
  *   Start       runs one batch: the one last run while it has anything waiting,
  *               else the newest that has (`nextRunBatch`)
  *   carry on    with `queueCarriesOn`, a drained batch hands over to the next
@@ -91,12 +92,22 @@ export function carryOnBatch(
 export type AddTarget = number | 'new';
 
 /**
- * The stored "Add to" as the list stands: a batch that has lost every posting
- * (removed, or a stale choice synced from the other browser) is a new batch again.
+ * The batches new links may join, newest first: those with a posting waiting. A
+ * batch whose postings are all done is finished, and takes no more — until one is
+ * waiting again (set back to New, or a removal undone).
+ */
+export function addableBatches(list: JobUrlEntry[]): BatchSummary[] {
+  return batchSummaries(list).filter((b) => b.waiting > 0);
+}
+
+/**
+ * The stored "Add to" as the list stands: a batch that has finished, or lost every
+ * posting (removed, or a stale choice synced from the other browser), is a new
+ * batch again. Nothing is written — the choice reads this way wherever it is read.
  */
 export function resolveAddTarget(stored: number | null | undefined, list: JobUrlEntry[]): AddTarget {
   if (typeof stored !== 'number') return 'new';
-  return batchSummaries(list).some((b) => b.id === stored) ? stored : 'new';
+  return addableBatches(list).some((b) => b.id === stored) ? stored : 'new';
 }
 
 /** The batch an add made at `now` goes into: the one chosen, or a new one dated now. */

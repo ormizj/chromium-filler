@@ -700,8 +700,8 @@ close), `queueStateText`, `queueChipText(done, total, batchName)`, `batchName`.
   order: Job queue (stats + session panel: idle, `#session-batch` — the batches with
   postings waiting, the one Start offers preselected — Tabs at once and Start
   queue; running, its batch, the tabs open and Stop queue) → **Add to the queue**
-  (`#import-section`: **Add to** (`#add-target`: New batch, then every batch — see
-  Batches), paste, **one press** of `#add-urls`, and `#add-result` beside the button says
+  (`#import-section`: **Add to** (`#add-target`: New batch, then every batch with
+  postings waiting — see Batches), paste, **one press** of `#add-urls`, and `#add-result` beside the button says
   "Added 10 links to the queue. In a new batch." with an **Undo**, which tombstones
   exactly those and puts Add to back if that add moved it —
   there is no dialog. The line goes after `ADD_RESULT_MS` (10s), on the next add, or
@@ -1035,7 +1035,10 @@ while it has postings waiting, else the newest that has; `carryOnBatch` is the o
 reader of `settings.queueCarriesOn` (off by default): when the batch drains, carry
 on with the next instead of ending. **Add to** (`resolveAddTarget`/`batchForAdd`):
 after a queue start the next add begins a new batch and Add to moves onto it, so the
-adds after it join; a batch picked there sticks until the next start. Both choices
+adds after it join; a batch picked there sticks until the next start. A **finished** batch (nothing
+waiting, `addableBatches`) takes no more: Add to leaves it out, and a stored choice on
+one reads as New batch (`resolveAddTarget` — nothing written, so it reopens if a
+posting is set back to New). Both choices
 are synced units (`queue.runBatch`, `queue.addTarget` — `getQueueChoices`,
 `setRunBatch`, `setAddTarget`).
 

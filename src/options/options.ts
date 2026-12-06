@@ -43,7 +43,7 @@ import {
   getLessons, mutateLessons,
   getJobUrls, mutateJobUrls, getQueueChoices, setAddTarget,
 } from '../shared/storage';
-import { batchForAdd, batchSummaries, resolveAddTarget, type AddTarget, type BatchSummary } from '../shared/batches';
+import { addableBatches, batchForAdd, batchSummaries, resolveAddTarget, type AddTarget, type BatchSummary } from '../shared/batches';
 import {
   ACTION_LABELS, CLEANUP_PRESET_LABELS, JOB_STATUS_LABELS, JOB_VIEW_LABELS, NEW_BATCH_TEXT, QUEUE_CONTROL_ARIA,
   addedRangeText, addedText, batchAddText, batchName, batchTitle, batchPickText, cleanupSummary, postingLine,
@@ -1907,14 +1907,15 @@ function fillSelectOnce(select: HTMLSelectElement, options: Array<[string, strin
 }
 
 /**
- * Add to: New batch, then every batch, newest first — what the next press of Add
- * joins (`resolveAddTarget`: a batch that has emptied reads as New batch).
+ * Add to: New batch, then every batch with a posting waiting, newest first — what
+ * the next press of Add joins (`resolveAddTarget`: a batch that has finished or
+ * emptied reads as New batch). Names are told apart against every batch.
  */
 function renderAddTarget(list: JobUrlEntry[], stored: number | undefined): void {
   const select = $<HTMLSelectElement>('add-target');
   fillSelectOnce(select, [
     ['new', NEW_BATCH_TEXT],
-    ...batchList.map((b): [string, string] => [String(b.id), batchAddText(b, nameOfBatch(b.id))]),
+    ...addableBatches(list).map((b): [string, string] => [String(b.id), batchAddText(b, nameOfBatch(b.id))]),
   ]);
   if (document.activeElement !== select) select.value = String(resolveAddTarget(stored, list));
 }
@@ -2625,7 +2626,10 @@ async function initUrls(): Promise<void> {
     await setAddTarget(value === 'new' ? undefined : Number(value));
     lastAddedTarget = false;
   });
-  attachHelp($('add-target-label'), CONCEPT_HELP.batches);
+  // After the whole row, as Start's are: inside the label it sat between the word
+  // and the list, and was part of the list's click target.
+  attachHelp($('add-target-label'), CONCEPT_HELP.batches,
+    (panel) => $('add-target').closest('label')!.after(panel));
   $('url-batch').addEventListener('change', (e) => {
     const value = (e.target as HTMLSelectElement).value;
     urlBatch = value === '' ? undefined : Number(value);

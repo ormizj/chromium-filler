@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  batchForAdd, batchSummaries, carryOnBatch, nextRunBatch, resolveAddTarget,
+  addableBatches, batchForAdd, batchSummaries, carryOnBatch, nextRunBatch, resolveAddTarget,
 } from './batches';
 import { addUrls, applyStatus, deleteUrls } from './jobUrls';
 import type { JobUrlEntry } from './types';
@@ -62,12 +62,26 @@ describe('carryOnBatch — the one reader of queueCarriesOn', () => {
   });
 });
 
+describe('addableBatches — what Add to offers', () => {
+  it('every batch with something waiting, newest first; a finished one is left out', () => {
+    expect(addableBatches(build()).map((b) => b.id)).toEqual([200, 100]);
+    const finished = applyStatus(build(), 'a', 'done', 400);
+    expect(addableBatches(finished).map((b) => b.id)).toEqual([200]);
+  });
+});
+
 describe('resolveAddTarget / batchForAdd — where new links go', () => {
   it('keeps a batch that still has postings, else a new batch', () => {
     expect(resolveAddTarget(100, build())).toBe(100);
     expect(resolveAddTarget(300, build())).toBe('new');
     expect(resolveAddTarget(undefined, build())).toBe('new');
     expect(resolveAddTarget(null, build())).toBe('new');
+  });
+
+  it('never a finished batch — every posting done — until one is waiting again', () => {
+    const finished = applyStatus(build(), 'a', 'done', 400);
+    expect(resolveAddTarget(100, finished)).toBe('new');
+    expect(resolveAddTarget(100, applyStatus(finished, 'b', 'new', 500))).toBe(100);
   });
 
   it('starts a batch at the moment of the add, or joins the one chosen', () => {
