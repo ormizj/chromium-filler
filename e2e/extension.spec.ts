@@ -899,6 +899,50 @@ test('Fill: restyled controls, a select behind its widget and a web component ar
   await page.close();
 });
 
+test('Dropdowns: lists a site drew are picked from — Israel for +972 — and a pick the user makes is learned', async () => {
+  await clearLearning();
+  await onExtensionPage((p) => p.evaluate(async (profile) => {
+    await chrome.storage.local.set({
+      profile: { ...profile, values: { ...profile.values, phone: '+972 54-123-4567', phoneLocal: '054-123-4567', country: 'Israel' } },
+    });
+  }, PROFILE));
+  const page = await context.newPage();
+  try {
+    await page.goto(urlFor('dropdowns'));
+    // A dial-code list that shows only countries: the country, never "+972" typed.
+    await expect(page.locator('#dial')).toHaveValue('972', { timeout: 20_000 });
+    await expect(page.locator('#num')).toHaveValue('54-123-4567');
+    // A typeahead shows the pick beside its emptied box.
+    await expect(page.locator('.rs__single-value')).toHaveText('Israel', { timeout: 10_000 });
+    await expect(page.locator('#country-in')).toHaveValue('');
+    // A list button.
+    await expect(page.locator('#years')).toHaveText('7', { timeout: 10_000 });
+    // A datalist: its option, not the bare "No".
+    await expect(page.locator('#visa')).toHaveValue('No — I do not need sponsorship');
+    // Places: two Londons, so nothing is picked and nothing left typed.
+    await page.waitForTimeout(3_500);
+    await expect(page.locator('#city')).toHaveValue('');
+    await expect(page.locator('.pac-item')).toHaveCount(0);
+
+    // The user picks one: it is remembered for this question.
+    await page.locator('#city').click();
+    await page.locator('#city').pressSequentially('Lon');
+    await page.locator('.pac-item', { hasText: 'London, UK' }).first().click();
+    await expect(page.locator('#city')).toHaveValue('London, UK');
+    await expect.poll(async () => (await learnedFields()).map((f) => f.value), { timeout: 10_000 }).toContain('London, UK');
+    await page.close();
+
+    const elsewhere = await context.newPage();
+    await elsewhere.goto(urlFor('dropdowns-elsewhere'));
+    await expect(elsewhere.locator('#city')).toHaveValue('London, UK', { timeout: 20_000 });
+    await elsewhere.close();
+  } finally {
+    if (!page.isClosed()) await page.close();
+    await resetProfile();
+    await clearLearning();
+  }
+});
+
 /* ---------------- On / off ---------------- */
 
 test('Switch: off in the popup pauses every tab; on brings them back', async () => {

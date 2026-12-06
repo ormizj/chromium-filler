@@ -127,6 +127,16 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
       + 'other. Its own card and chips are never looked into.',
     when: 'Turn it off if a site’s own widgets start getting filled where they should not be.',
   },
+  fillDropdowns: {
+    title: 'Pick from a site’s own lists',
+    short: 'Lists a site drew itself are opened and the right choice picked, as you would.',
+    body: 'Many forms draw their own lists instead of the browser’s: a button that opens a list '
+      + 'of countries, a box that suggests places as you type. With this on, such a list is opened '
+      + 'and the one choice your detail means is picked — “Israel” for +972, your country by any of '
+      + 'its names — and the list is checked to show it. If no one choice fits, the box is left as '
+      + 'it was and the review says so; pick it yourself and it is remembered for next time.',
+    when: 'Turn it off if a site’s list opens and closes on its own while the page is filled.',
+  },
   showActivePill: {
     title: 'Show the pill on every page',
     short: 'A small pill in the corner says filling is on, even where nothing was filled.',

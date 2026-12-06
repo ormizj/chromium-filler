@@ -73,11 +73,18 @@ describe('derivePhoneParts', () => {
     expect(derivePhoneParts('00972 54-123-4567').phoneCountryCode).toBe('+972');
   });
 
-  it('fails closed on an unspaced international number with no local one', () => {
+  it('splits the code off an unspaced international number — country codes are prefix-free', () => {
     const p = derivePhoneParts('+972541234567');
+    expect(p.phoneCountryCode).toBe('+972');
+    expect(p.phoneAfterCode).toBe('541234567');
+    expect(derivePhoneParts('+15551234567').phoneCountryCode).toBe('+1');
+    expect(derivePhoneParts('0044 7946095800').phoneCountryCode).toBe('+44');
+  });
+
+  it('fails closed on an unspaced number whose code is no country\'s', () => {
+    const p = derivePhoneParts('+999541234567');
     expect(p.phoneCountryCode).toBeUndefined();
     expect(p.phoneAfterCode).toBeUndefined();
-    expect(p.phonePrefix).toBeUndefined();
   });
 
   it('fails closed on a run of digits in a plan it does not know', () => {

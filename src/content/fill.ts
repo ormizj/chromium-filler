@@ -6,11 +6,13 @@
 import { deepActiveElement } from './deepDom';
 import type { FieldId, MatchConfidence } from '../shared/types';
 import { dialCodeOf, isPhoneField, isPhonePart, samePhonePart } from '../shared/phoneParts';
+import { countryOf, isosForDial, pageLocales } from '../shared/countries';
+import { isCombobox, isListButton, isPromptText, widgetValue } from '../shared/widgets';
 import { currentPalette } from '../ui/palette';
 import { tagElement, retintTag, clearTags, untagElement } from './fieldTags';
 
 /** Set `value` via the native setter so React's value tracker sees the change. */
-function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+export function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement, value: string): void {
   const proto = Object.getPrototypeOf(el);
   const desc = Object.getOwnPropertyDescriptor(proto, 'value');
   if (desc?.set) desc.set.call(el, value);
@@ -19,6 +21,15 @@ function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement, value: strin
 
 function dispatch(el: Element, ...types: string[]): void {
   for (const t of types) el.dispatchEvent(new Event(t, { bubbles: true }));
+}
+
+/**
+ * One choice a list offers: a `<select>`'s option, a datalist's, or one a site drew
+ * (`dropdown.ts`). Its words, and its value where it has one.
+ */
+export interface Choice {
+  text: string;
+  value: string;
 }
 
 /** The shortest value worth matching on a fragment of an option's text. */
@@ -31,9 +42,9 @@ const MIN_PARTIAL = 3;
  * list), and a wrong selection is worse than none — the report can flag an
  * unfilled field, but it cannot know the filled one is wrong.
  */
-function findOption(options: HTMLOptionElement[], wanted: string): HTMLOptionElement | undefined {
+function findOption<T extends Choice>(options: T[], wanted: string): T | undefined {
   if (!wanted) return undefined;
-  const text = (o: HTMLOptionElement) => o.text.trim().toLowerCase();
+  const text = (o: T) => o.text.trim().toLowerCase();
 
   const byValue = options.find((o) => o.value.toLowerCase() === wanted);
   if (byValue) return byValue;
@@ -59,6 +70,55 @@ export interface FillHint {
   field?: FieldId;
   /** The profile's country — the tie-break between two lists entries sharing a dial code. */
   country?: string;
+  /** The languages a list's country names may be in, besides English. Absent: the page's. */
+  langs?: readonly string[];
+  /** Pick from a box's own list (`<datalist>`) — `fillDropdowns`. Absent: on. */
+  lists?: boolean;
+}
+
+/**
+ * What goes into a box with a `<datalist>`: the option the value picks, by the
+ * rules a select is held to — a country list whose options are "IL" takes "IL" for
+ * "Israel". The list only suggests, so with no one option the value goes in as it is.
+ */
+function listValue(el: HTMLInputElement, value: string, hint: FillHint): string {
+  if (hint.lists === false || !el.list) return value;
+  // An option written as a bare value has no words of its own: its value is them.
+  const options = Array.from(el.list.options).map((o) => ({ text: o.text.trim() || o.value, value: o.value }));
+  return choiceFor(options, value, hint)?.value ?? value;
+}
+
+const only = <T>(list: T[]): T | undefined => (list.length === 1 ? list[0] : undefined);
+
+/** The country an option names, by its words or its value ("IL", "ISR", "🇮🇱 Israel"). */
+function optionCountry(o: Choice, langs: readonly string[]): string | undefined {
+  return countryOf(o.text, langs) ?? countryOf(o.value, langs);
+}
+
+/**
+ * The one option naming the profile's country — "Israel" kept, and the list says
+ * "ישראל", "IL" or "ISR". Two options for one country: none.
+ */
+function countryOption<T extends Choice>(options: T[], value: string, hint: FillHint): T | undefined {
+  const langs = hint.langs ?? pageLocales();
+  const iso = countryOf(value, langs);
+  if (!iso) return undefined;
+  return only(options.filter((o) => optionCountry(o, langs) === iso));
+}
+
+/**
+ * A dial-code list that shows only countries — "Israel", never "+972": the option
+ * naming a country the code belongs to. A shared code (+1, +44, +7) is told apart by
+ * the profile's country, or not at all.
+ */
+function dialCountryOption<T extends Choice>(options: T[], value: string, hint: FillHint): T | undefined {
+  const isos = isosForDial(value);
+  if (!isos.length) return undefined;
+  const langs = hint.langs ?? pageLocales();
+  const matches = options.filter((o) => isos.includes(optionCountry(o, langs) ?? ''));
+  if (matches.length <= 1) return matches[0];
+  const mine = hint.country ? countryOf(hint.country, langs) : undefined;
+  return mine ? only(matches.filter((o) => optionCountry(o, langs) === mine)) : undefined;
 }
 
 const lower = (s: string) => s.trim().toLowerCase();
@@ -69,16 +129,18 @@ const lower = (s: string) => s.trim().toLowerCase();
  * with one code — the US and Canada are both +1 — are told apart by the profile's
  * country, or not at all.
  */
-function dialCodeOption(options: HTMLOptionElement[], value: string, country?: string): HTMLOptionElement | undefined {
+function dialCodeOption<T extends Choice>(options: T[], value: string, hint: FillHint): T | undefined {
   const code = value.replace(/\D+/g, '');
   if (!code) return undefined;
-  const carries = (o: HTMLOptionElement) =>
+  const carries = (o: T) =>
     dialCodeOf(o.text) === code || dialCodeOf(o.value) === code || o.value.trim() === code;
   const matches = options.filter(carries);
   if (matches.length === 1) return matches[0];
-  if (matches.length > 1 && country) {
-    const c = lower(country);
-    const mine = matches.filter((o) => lower(o.text).includes(c));
+  if (matches.length > 1 && hint.country) {
+    const c = lower(hint.country);
+    const langs = hint.langs ?? pageLocales();
+    const iso = countryOf(hint.country, langs);
+    const mine = matches.filter((o) => lower(o.text).includes(c) || (!!iso && optionCountry(o, langs) === iso));
     if (mine.length === 1) return mine[0];
   }
   return undefined;
@@ -90,10 +152,22 @@ function dialCodeOption(options: HTMLOptionElement[], value: string, country?: s
  * and must answer with exactly the rule the fill uses.
  */
 export function optionFor(el: HTMLSelectElement, value: string, hint: FillHint = {}): HTMLOptionElement | undefined {
-  const options = Array.from(el.options);
-  if (hint.field === 'phoneCountryCode') return dialCodeOption(options, value, hint.country);
+  return choiceFor(Array.from(el.options), value, hint);
+}
+
+/**
+ * The one choice filling `value` would pick, from any list — by the rules a
+ * `<select>` is held to (`optionFor`): exact, then one unambiguous partial; a country
+ * by any of its names or codes; a dial code by its country. None when two could be meant.
+ */
+export function choiceFor<T extends Choice>(options: T[], value: string, hint: FillHint = {}): T | undefined {
+  if (hint.field === 'phoneCountryCode') {
+    return dialCodeOption(options, value, hint) ?? dialCountryOption(options, value, hint);
+  }
   const plain = findOption(options, lower(value));
-  if (plain || !hint.field || !isPhonePart(hint.field)) return plain;
+  if (plain) return plain;
+  if (hint.field === 'country') return countryOption(options, value, hint);
+  if (!hint.field || !isPhonePart(hint.field)) return undefined;
   // A prefix list may write "54" for the user's "054": the same digits, one exactly.
   const same = options.filter((o) => samePhonePart(o.value, value) || samePhonePart(o.text, value));
   return same.length === 1 ? same[0] : undefined;
@@ -102,7 +176,8 @@ export function optionFor(el: HTMLSelectElement, value: string, hint: FillHint =
 function fillSelect(el: HTMLSelectElement, value: string, hint: FillHint): boolean {
   const match = optionFor(el, value, hint);
   if (!match) return false;
-  el.value = match.value;
+  // The option itself: two options may share a value (the US and Canada as "+1").
+  match.selected = true;
   dispatch(el, 'input', 'change');
   return true;
 }
@@ -145,7 +220,7 @@ export function fillTextField(el: HTMLElement, value: string, hint: FillHint = {
   if (el instanceof HTMLSelectElement) return fillSelect(el, value, hint);
 
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-    const v = fitting(el, value, hint);
+    const v = fitting(el, el instanceof HTMLInputElement ? listValue(el, value, hint) : value, hint);
     if (v === undefined) return false;
     // A site's own validation listens for focus and blur, so the box is visited — but
     // never while the user is in another one: that would take the focus out from under
@@ -221,14 +296,6 @@ export function fillCheckbox(box: HTMLInputElement, value: string): boolean {
   return true;
 }
 
-/** The first option of a select that is a prompt rather than an answer. */
-/**
- * The words a prompt starts with, once its dashes and dots are gone: "-- Select --",
- * "— Choose a country —", "Please select…", "בחר/י". A word, never a stem: "Selected
- * works" and "Chooser" are answers.
- */
-const PROMPT_WORD = /^(?:(?:please|kindly)\s+)?(?:select|choose|pick)(?![a-z])|^none selected(?![a-z])|^(?:נא |יש )?(?:לבחור|בחר)/i;
-
 /**
  * Whether an option is the select's prompt rather than an answer — only ever the
  * first: one the site disabled (it cannot be picked back), one that holds nothing
@@ -238,10 +305,7 @@ const PROMPT_WORD = /^(?:(?:please|kindly)\s+)?(?:select|choose|pick)(?![a-z])|^
 export function isPromptOption(opt: HTMLOptionElement, index: number): boolean {
   if (index !== 0) return false;
   if (opt.disabled) return true;
-  const text = opt.text.trim();
-  const words = text.replace(/^[\p{P}\p{S}\s]+/u, '');
-  if (words === '') return true;
-  return PROMPT_WORD.test(words);
+  return isPromptText(opt.text.trim());
 }
 
 /**
@@ -254,6 +318,8 @@ export function hasValue(el: HTMLElement, group?: HTMLInputElement[]): boolean {
     if (el.type === 'radio') return (group ?? [el]).some((r) => r.checked);
     if (el.type === 'checkbox') return el.checked;
     if (el.type === 'file') return !!el.files?.length;
+    // A typeahead may empty its box and show the choice beside it.
+    if (isCombobox(el)) return widgetValue(el) !== '';
     return el.value.trim() !== '';
   }
   if (el instanceof HTMLTextAreaElement) return el.value.trim() !== '';
@@ -264,6 +330,8 @@ export function hasValue(el: HTMLElement, group?: HTMLInputElement[]): boolean {
     // select") is still asking — the selection is the browser's default, not an answer.
     return !isPromptOption(opt, el.selectedIndex);
   }
+  // A list button showing its prompt ("Select…") is still asking.
+  if (isListButton(el)) return widgetValue(el) !== '';
   return (el.textContent ?? '').trim() !== '';
 }
 

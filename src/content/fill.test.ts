@@ -276,7 +276,83 @@ describe('optionFor — the parts of a phone number', () => {
     const el = select(`<option value="972">Israel</option>`);
     expect(optionFor(el, '+972')).toBeUndefined();
   });
+  it('finds the country when the list shows only names — Israel, not "+972"', () => {
+    const el = select(`
+      <option value="">Select</option>
+      <option value="105">Ireland</option>
+      <option value="106">Israel</option>
+      <option value="107">Italy</option>`);
+    expect(optionFor(el, '+972', { field: 'phoneCountryCode' })?.text).toBe('Israel');
+    const flags = select(`<option value="a">🇮🇱</option><option value="b">🇬🇧</option>`);
+    expect(optionFor(flags, '+972', { field: 'phoneCountryCode' })?.value).toBe('a');
+  });
+
+  it('breaks a shared code among names by the profile country, or fails closed', () => {
+    const el = select(`<option>United States</option><option>Canada</option><option>Israel</option>`);
+    expect(optionFor(el, '+1', { field: 'phoneCountryCode' })).toBeUndefined();
+    expect(optionFor(el, '+1', { field: 'phoneCountryCode', country: 'USA' })?.text).toBe('United States');
+    // A country that does not share the code breaks nothing.
+    expect(optionFor(el, '+1', { field: 'phoneCountryCode', country: 'Israel' })).toBeUndefined();
+    const coded = select(`<option value="US">United States (+1)</option><option value="CA">Canada (+1)</option>`);
+    expect(optionFor(coded, '+1', { field: 'phoneCountryCode', country: 'US' })?.value).toBe('US');
+  });
 });
+
+describe('a box with a list of its own (datalist)', () => {
+  it('writes the option the value picks, by the list\'s rules', () => {
+    const root = mount(`<input id="c" list="cl"><datalist id="cl"><option value="IL">Israel</option><option value="GB">United Kingdom</option></datalist>
+      <input id="p" list="pl"><datalist id="pl"><option value="Israel +972"></option><option value="UK +44"></option></datalist>`);
+    const c = root.querySelector<HTMLInputElement>('#c')!;
+    fillTextField(c, 'Israel', { field: 'country' });
+    expect(c.value).toBe('IL');
+    const p = root.querySelector<HTMLInputElement>('#p')!;
+    fillTextField(p, '+972', { field: 'phoneCountryCode' });
+    expect(p.value).toBe('Israel +972');
+  });
+
+  it('writes the value itself when no one option is it — the list only suggests', () => {
+    const root = mount(`<input id="c" list="cl"><datalist id="cl"><option value="London, UK"></option><option value="London, Canada"></option></datalist>`);
+    const c = root.querySelector<HTMLInputElement>('#c')!;
+    fillTextField(c, 'London', { field: 'city' });
+    expect(c.value).toBe('London');
+  });
+
+  it('leaves the list alone with dropdowns off', () => {
+    const root = mount(`<input id="c" list="cl"><datalist id="cl"><option value="IL">Israel</option></datalist>`);
+    const c = root.querySelector<HTMLInputElement>('#c')!;
+    fillTextField(c, 'Israel', { field: 'country', lists: false });
+    expect(c.value).toBe('Israel');
+  });
+});
+
+describe('optionFor — a country list', () => {
+  const select = (html: string) => mount(`<select>${html}</select>`).querySelector('select')!;
+
+  it('finds the country the profile names, however the list writes it', () => {
+    const iso = select(`<option value="">--</option><option value="IE">Ire.</option><option value="IL">Isr.</option>`);
+    expect(optionFor(iso, 'Israel', { field: 'country' })?.value).toBe('IL');
+    const iso3 = select(`<option value="IRL">-</option><option value="ISR">-</option>`);
+    expect(optionFor(iso3, 'Israel', { field: 'country' })?.value).toBe('ISR');
+    const hebrew = select(`<option>אירלנד</option><option>ישראל</option>`);
+    expect(optionFor(hebrew, 'Israel', { field: 'country', langs: ['he'] })?.text).toBe('ישראל');
+    const usa = select(`<option>United Kingdom</option><option>United States of America</option>`);
+    expect(optionFor(usa, 'USA', { field: 'country' })?.text).toBe('United States of America');
+    expect(optionFor(usa, 'US', { field: 'country' })?.text).toBe('United States of America');
+  });
+
+  it('fails closed on a value that is no country, and on two options for one', () => {
+    const twice = select(`<option value="IL">Israel</option><option value="ISR">Israel</option>`);
+    expect(optionFor(twice, 'ישראל', { field: 'country', langs: ['he'] })).toBeUndefined();
+    expect(optionFor(select(`<option>Israel</option>`), 'Tel Aviv', { field: 'country' })).toBeUndefined();
+  });
+
+  it('selects the very option chosen, when two share a value', () => {
+    const el = select(`<option value="">-</option><option value="+1">United States</option><option value="+1">Canada</option>`);
+    fillTextField(el, '+1', { field: 'phoneCountryCode', country: 'Canada' });
+    expect(el.selectedOptions[0].text).toBe('Canada');
+  });
+});
+
 
 /*
  * jsdom has no DataTransfer, and its `files` setter takes only a real FileList — so

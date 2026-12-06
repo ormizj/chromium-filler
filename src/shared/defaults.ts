@@ -21,6 +21,7 @@ export const DEFAULT_SETTINGS: Settings = {
   // leaves a box empty, with its row saying which file the page showed.
   skipFilesOnForm: true,
   readWebComponents: true,
+  fillDropdowns: true,
   // On: the extension reads every page while it is on, so it should say so.
   showActivePill: true,
   // Off: a pill in the corner says the page was filled without covering it.

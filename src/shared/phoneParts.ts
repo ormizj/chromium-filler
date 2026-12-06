@@ -13,6 +13,7 @@
  */
 
 import type { FieldId, PhonePartKey } from './types';
+import { splitDialCode } from './countries';
 
 export const PHONE_PART_KEYS: readonly PhonePartKey[] = [
   'phoneCountryCode', 'phoneAfterCode', 'phonePrefix', 'phoneAfterPrefix',
@@ -64,7 +65,10 @@ function countryCode(phone: string, local: string | undefined): { code: string; 
     // number, the same number, says the split is somewhere else.
     if (!sameNumber || digitsOf(after) === nat) return { code: m[1], after };
   }
-  return sameNumber ? { code: intl.slice(0, len), after: nat! } : undefined;
+  if (sameNumber) return { code: intl.slice(0, len), after: nat! };
+  // One run of digits: E.164 codes are prefix-free, so the first known one is it.
+  const split = m ? undefined : splitDialCode(intl);
+  return split && { code: split.code, after: split.rest };
 }
 
 /**

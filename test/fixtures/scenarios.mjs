@@ -139,6 +139,20 @@ export const SCENARIOS = [
     expect: 'No is picked, London chosen, 7 years, email and phone filled, Last name inside the component filled; the header login stays empty',
   },
   {
+    id: 'dropdowns',
+    flow: 'fill',
+    title: 'ListHR — lists a site drew: country names for a dial code, a typeahead, a list button, a datalist, places',
+    url: site(HOSTS.board, 'dropdowns'),
+    expect: 'with an Israeli number kept: Israel · 54-123-4567, Country Israel, 7 years, "No — I do not need sponsorship"; City is left for you — pick "London, UK" and it is filled on the next form',
+  },
+  {
+    id: 'dropdowns-elsewhere',
+    flow: 'fill',
+    title: 'ListHR on another site — what you picked for City is filled',
+    url: site(HOSTS.tracker, 'dropdowns'),
+    expect: 'City holds "London, UK" once you picked it on the first site',
+  },
+  {
     id: 'ats-form',
     flow: 'fill',
     title: 'AcmeATS — an employer form on another origin',

@@ -421,15 +421,18 @@ fields from `phone` and `phoneLocal`, never stored (`PhonePartKey`, excluded fro
 drops any that appear): `phoneCountryCode`, `phoneAfterCode`, `phonePrefix`,
 `phoneAfterPrefix`, `phoneLocalPrefix`, `phoneLocalSuffix` (the last four named
 after the `tel-area-code`/`tel-local`/`tel-local-prefix`/`tel-local-suffix`
-autocomplete tokens). The split follows the user's own spaces and dashes; a run of
-digits is split only by a fixed plan (`+1` 3-3-4, `+972` 05x/07x/0x) — anything
-else is undefined, and an undefined part is never filled. `fieldValue` computes them
+autocomplete tokens). The split follows the user's own spaces and dashes; an
+unspaced international number loses its country code by `splitDialCode` (E.164 codes
+are prefix-free, so the first known one is it); a run of digits is split only by a
+fixed plan (`+1` 3-3-4, `+972` 05x/07x/0x) — anything else is undefined, and an
+undefined part is never filled. `fieldValue` computes them
 and `setFieldValue` refuses them, so fill, learning, lessons and the field chip all
 work unchanged; a page can never "save a first answer" into one.
 
 `phoneGroups` (`content/fieldDetect.ts`, step 1b of `classify`, gated by
 `settings.splitPhoneNumbers`, read only by the Controller) finds 2–4 consecutive
-candidates **alone in their container**, with phone words or a dial-code list, none
+candidates **alone in their container**, with phone words or a dial-code list (a list
+of country names counts as one under phone words), none
 more plainly another field, in a shape `partsFor` knows (code/prefix/short/number by
 options and `maxlength ≤ 4`). Two whole-number boxes never group; a flat form holding
 every input in one element is left alone (fails closed). **A group is filled whole or
@@ -439,15 +442,51 @@ a bare "Country code" may be ISO), and "include area code" says a whole number.
 
 `fill.ts`: **a value longer than a box's `maxlength` is never written** (a phone
 value falls back to digits only — the native setter ignores the limit, which once put
-a whole number in a 3-character box). `optionFor(el, value, hint)` matches a dial
-code as a whole token ("+1" is never "+1242"; US/Canada broken by the profile's
-`country`, else fail closed) and a prefix with or without its trunk 0. `answer.ts`
+a whole number in a 3-character box). `optionFor(el, value, hint)` (over any list:
+`choiceFor`) matches a dial code as a whole token ("+1" is never "+1242"; US/Canada
+broken by the profile's `country`, else fail closed) — and, on a list that shows no
+codes, by its country ("Israel" for +972); a `country` by any of its names, codes or
+flag ("IL", "ISR", "ישראל"); and a prefix with or without its trunk 0. `fillSelect`
+sets the option itself (`selected`), since two options may share a value. `answer.ts`
 reads choices back by the same hint, and a kept field beats a derived part with the
 same digits (a US number after its +1 *is* the local number). The chip's menu offers
 parts only on a phone box or a list that shows one. Options → Profile gives the two numbers
 their own "Phone number" heading inside Your details (`#phone-fields`, in the same
 `#profile-form` and under the same Save as the grid above it), with the live "Your
 number in parts" line under them (`phoneSplitLines` in `labels.ts`).
+
+### Countries and dropdowns
+`shared/countries.ts` (pure) is the one table of countries: ISO2 · ISO3 · dial code,
+names from `Intl.DisplayNames` in English and the page's languages (`pageLocales`),
+a few aliases (USA, UK, Holland…). `countryOf(text)` fails closed on a word that is
+two countries ("Korea", "Congo").
+
+**Dropdowns a site drew** (`settings.fillDropdowns`, on; read only by the Controller)
+— `shared/widgets.ts` tells them apart: a **typeahead** (`isCombobox`: an input with
+`role=combobox`, `aria-autocomplete`, or a library's class — react-select, MUI
+Autocomplete, Select2's search, vue-select, Choices, Google Places), a candidate of
+its own kind with `dropdown: true`, so its lessons stay as they were; and a **list
+button** (`isListButton`: `aria-haspopup=listbox` or a `role=combobox` that is no
+box), kind **`listbox`** — never one drawn beside a native select it stands in for
+(`besideSelect`). `widgetValue` reads what either shows (a typeahead may empty its
+box and show the pick beside it — looked for in its own control only, never another
+list's), and a prompt is nothing. A `<datalist>` is filled at once by its options
+(`listValue`).
+
+`content/dropdown.ts` `fillDropdown` works one as a hand does: type the search term
+(`searchTerms` — a dial code by its country's name, the page's language first) or
+press the button, wait up to `DROPDOWN_WAIT_MS` for options (the list it
+`aria-controls`, else options newly on show), pick by `choiceFor`, press it, and
+check the widget shows it. **It fails closed**: no one option, or no change, and what
+was typed is cleared and the list closed — the row "would not take" the value. A
+typeahead that never opens a list is a text box after all and takes the value. The
+engine works them **one at a time** (`dropdownChain`), reports each when done, and
+**never while the user is in another box** (deferred until a `focusout`). A trusted
+press on a drawn option (or Enter in a typeahead) is the user's answer to its
+dropdown — the one that `aria-controls` the list, else the one pressed last — read
+`PICK_SETTLE_MS` later and committed once (`entry.committed`); a location typeahead
+that failed closed learns the user's full pick ("London, UK"), which fills it next
+time. The E2E `dropdowns.html` holds all of it.
 
 ### The field chip
 `content/bindChip.ts` — the explicit way to say what fills a box, and the one

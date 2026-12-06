@@ -16,6 +16,7 @@
  * typed into an employer's form is worse than a box left empty.
  */
 
+import { isListButton } from './widgets';
 import type { InputKind } from './types';
 import { normalizeAttr } from './fieldKeys';
 
@@ -73,6 +74,7 @@ export function inputKind(el: Element): InputKind | null {
       default: return null;
     }
   }
+  if (isListButton(el)) return 'listbox';
   const editable = el.getAttribute('contenteditable');
   if (editable === '' || editable === 'true' || editable === 'plaintext-only') {
     // Only the root of an editable region: its descendants are part of the same box.
@@ -128,6 +130,8 @@ function labelledBy(el: Element): string {
   const ids = el.getAttribute('aria-labelledby');
   if (!ids) return '';
   return clean(ids.split(/\s+/)
+    // Never its own words: a list button names itself to say what it shows now.
+    .filter((id) => id !== el.id)
     .map((id) => byId(el, id))
     .filter((n): n is HTMLElement => !!n)
     .map(textOf)

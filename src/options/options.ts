@@ -1253,6 +1253,7 @@ async function initSettings(): Promise<void> {
   const latinNames = $<HTMLInputElement>('prefer-latin-names');
   const skipFiles = $<HTMLInputElement>('skip-files-on-form');
   const webComponents = $<HTMLInputElement>('read-web-components');
+  const dropdowns = $<HTMLInputElement>('fill-dropdowns');
   const showPill = $<HTMLInputElement>('show-pill');
   const openCard = $<HTMLInputElement>('open-card-filled');
   const keepInBrowser = $<HTMLInputElement>('keep-in-browser');
@@ -1268,6 +1269,7 @@ async function initSettings(): Promise<void> {
   latinNames.checked = settings.preferLatinNames;
   skipFiles.checked = settings.skipFilesOnForm;
   webComponents.checked = settings.readWebComponents;
+  dropdowns.checked = settings.fillDropdowns;
   showPill.checked = settings.showActivePill;
   openCard.checked = settings.openCardWhenFilled;
   keepInBrowser.checked = settings.keepInBrowser;
@@ -1286,6 +1288,7 @@ async function initSettings(): Promise<void> {
       preferLatinNames: latinNames.checked,
       skipFilesOnForm: skipFiles.checked,
       readWebComponents: webComponents.checked,
+      fillDropdowns: dropdowns.checked,
       showActivePill: showPill.checked,
       openCardWhenFilled: openCard.checked,
       keepInBrowser: keepInBrowser.checked,
@@ -1299,7 +1302,7 @@ async function initSettings(): Promise<void> {
 
   for (const control of [
     fillAuto, learnTyping, fieldMenu, splitPhones, latinNames, skipFiles, showPill, openCard, keepInBrowser, queueTurnsOn, markStale,
-    carriesOn, webComponents,
+    carriesOn, webComponents, dropdowns,
   ]) {
     control.addEventListener('change', persist);
   }
@@ -1316,6 +1319,7 @@ async function initSettings(): Promise<void> {
   attachRowHelp(latinNames, SETTINGS_HELP.preferLatinNames);
   attachRowHelp(skipFiles, SETTINGS_HELP.skipFilesOnForm);
   attachRowHelp(webComponents, SETTINGS_HELP.readWebComponents);
+  attachRowHelp(dropdowns, SETTINGS_HELP.fillDropdowns);
   attachRowHelp(showPill, SETTINGS_HELP.showActivePill);
   attachRowHelp(openCard, SETTINGS_HELP.openCardWhenFilled);
   attachRowHelp(keepInBrowser, SETTINGS_HELP.keepInBrowser);

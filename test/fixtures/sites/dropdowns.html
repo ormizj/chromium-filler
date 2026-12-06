@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Apply — ListHR</title>
+    <style>
+      body { font: 15px/1.6 system-ui, sans-serif; max-width: 640px; margin: 0 auto; padding: 0 16px 160px; }
+      .field { margin: 14px 0; position: relative; }
+      .field > label, .field > .lbl { display: block; font-weight: 600; margin-bottom: 4px; }
+      input, select, button.pick { padding: 8px; font: inherit; box-sizing: border-box; }
+      .rs__control { display: flex; align-items: center; border: 1px solid #999; border-radius: 4px; padding: 0 8px; }
+      .rs__value { flex: 0 0 auto; color: #222; }
+      .rs__placeholder { color: #888; }
+      .rs__input { border: 0; outline: 0; flex: 1; }
+      .menu { border: 1px solid #ccc; border-radius: 4px; background: #fff; }
+      .menu:empty { display: none; }
+      .menu > * { padding: 6px 10px; cursor: pointer; list-style: none; }
+      .menu > *:hover { background: #eef; }
+      ul.menu { margin: 0; padding: 0; }
+      button.pick { width: 100%; text-align: left; background: #fff; border: 1px solid #999; border-radius: 4px; }
+    </style>
+  </head>
+  <body>
+    <!--
+      Every kind of list a form draws, none of them a plain <select> the browser can
+      set: a dial-code list that shows only countries, a typeahead in react-select's
+      shape (the pick shown beside an emptied box), a button that opens a listbox, a
+      box with a datalist, and a places typeahead whose suggestions never leave one
+      choice for "London" — it fails closed, and the user's own pick is learned.
+    -->
+    <form id="apply">
+      <h1>Data Engineer</h1>
+
+      <div class="field">
+        <label for="dial">Phone</label>
+        <select id="dial">
+          <option value="">—</option>
+          <option value="353">Ireland</option>
+          <option value="972">Israel</option>
+          <option value="39">Italy</option>
+        </select>
+        <input id="num" type="tel" name="phone" />
+      </div>
+
+      <div class="field">
+        <label for="country-in">Country</label>
+        <div class="rs__control">
+          <div class="rs__value"><span class="rs__placeholder">Select...</span></div>
+          <input id="country-in" class="rs__input" role="combobox" aria-autocomplete="list" aria-controls="country-menu" autocomplete="off" />
+        </div>
+        <div id="country-menu" class="menu" role="listbox"></div>
+      </div>
+
+      <div class="field">
+        <span class="lbl" id="years-l">Years of experience</span>
+        <button type="button" class="pick" id="years" aria-haspopup="listbox" aria-labelledby="years-l" aria-controls="years-list">Select…</button>
+        <ul id="years-list" class="menu" role="listbox" hidden>
+          <li role="option">Less than 1</li><li role="option">1-3</li><li role="option">4-6</li><li role="option">7</li><li role="option">8+</li>
+        </ul>
+      </div>
+
+      <div class="field">
+        <label for="visa">Visa sponsorship</label>
+        <input id="visa" list="visa-list" autocomplete="off" />
+        <datalist id="visa-list">
+          <option value="No — I do not need sponsorship"></option>
+          <option value="Yes — I need sponsorship"></option>
+        </datalist>
+      </div>
+
+      <div class="field">
+        <label for="city">City</label>
+        <input id="city" class="pac-target-input" autocomplete="off" />
+        <div id="pac" class="menu pac-container"></div>
+      </div>
+    </form>
+    <script>
+      const COUNTRIES = ['Iceland', 'Ireland', 'Israel', 'Italy'];
+      const PLACES = ['London, UK', 'London, Ontario, Canada', 'Londonderry, UK', 'Haifa, Israel'];
+
+      // react-select's shape: the menu filters as the box is typed in; a pick is shown
+      // beside the box, which empties.
+      const countryIn = document.getElementById('country-in');
+      const countryMenu = document.getElementById('country-menu');
+      const countryValue = document.querySelector('.rs__value');
+      countryIn.addEventListener('input', () => {
+        const q = countryIn.value.trim().toLowerCase();
+        countryMenu.innerHTML = q
+          ? COUNTRIES.filter((c) => c.toLowerCase().includes(q)).map((c) => `<div role="option" class="rs__option">${c}</div>`).join('')
+          : '';
+      });
+      countryIn.addEventListener('keydown', (e) => { if (e.key === 'Escape') countryMenu.innerHTML = ''; });
+      countryMenu.addEventListener('click', (e) => {
+        const opt = e.target.closest('[role=option]');
+        if (!opt) return;
+        countryValue.innerHTML = `<span class="rs__single-value">${opt.textContent}</span>`;
+        countryIn.value = '';
+        countryMenu.innerHTML = '';
+      });
+
+      // A list button, as Workday and MUI draw one.
+      const years = document.getElementById('years');
+      const yearsList = document.getElementById('years-list');
+      years.addEventListener('click', () => { yearsList.hidden = !yearsList.hidden; });
+      years.addEventListener('keydown', (e) => { if (e.key === 'Escape') yearsList.hidden = true; });
+      yearsList.addEventListener('click', (e) => {
+        const li = e.target.closest('li');
+        if (!li) return;
+        years.textContent = li.textContent;
+        yearsList.hidden = true;
+      });
+
+      // Places: suggestions as you type, and the pick written into the box.
+      const city = document.getElementById('city');
+      const pac = document.getElementById('pac');
+      city.addEventListener('input', () => {
+        const q = city.value.trim().toLowerCase();
+        pac.innerHTML = q
+          ? PLACES.filter((p) => p.toLowerCase().includes(q)).map((p) => `<div class="pac-item">${p}</div>`).join('')
+          : '';
+      });
+      city.addEventListener('keydown', (e) => { if (e.key === 'Escape') pac.innerHTML = ''; });
+      pac.addEventListener('click', (e) => {
+        const item = e.target.closest('.pac-item');
+        if (!item) return;
+        city.value = item.textContent;
+        pac.innerHTML = '';
+      });
+    </script>
+  </body>
+</html>

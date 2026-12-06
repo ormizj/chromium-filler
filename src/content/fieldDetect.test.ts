@@ -136,6 +136,24 @@ describe('collectCandidates — what is ours to fill', () => {
     expect(collectCandidates(root, { visible: isDisplayed, deep: true }).map((c) => c.el.id)).toEqual(['page']);
   });
 
+  it('takes the dropdowns a site drew, with the setting on', () => {
+    const root = mount(`
+      <span id="cl">Country</span>
+      <button id="country" type="button" aria-haspopup="listbox" aria-labelledby="cl country">Select…</button>
+      <label for="loc">Location</label><input id="loc" role="combobox" aria-autocomplete="list">
+      <label for="plain">City</label><input id="plain">
+      <div class="select2"><select id="native"><option>A</option></select>
+        <span id="s2" role="combobox" aria-haspopup="listbox">A</span></div>`);
+    const on = collectCandidates(root, { visible: isDisplayed, dropdowns: true });
+    expect(on.map((c) => [c.el.id, c.kind, !!c.dropdown])).toEqual([
+      ['country', 'listbox', false], ['loc', 'text', true], ['plain', 'text', false], ['native', 'select', false],
+    ]);
+    // Its own words are what it shows now, never its question.
+    expect(on[0].question).toBe('Country');
+    const off = collectCandidates(root, { visible: isDisplayed });
+    expect(off.map((c) => [c.el.id, !!c.dropdown])).toEqual([['loc', false], ['plain', false], ['native', false]]);
+  });
+
   it('never offers our own UI', () => {
     const root = mount('<div id="chromium-filler-modal-host"><input id="mine"></div><input id="page">');
     expect(collectCandidates(root, { visible: isDisplayed }).map((c) => c.el.id)).toEqual(['page']);
@@ -457,6 +475,18 @@ describe('classify — a phone number split across boxes', () => {
       c: ['phoneCountryCode', 'high'],
       p: ['phoneAfterCode', 'high'],
     });
+  });
+
+  it('a list of country names beside the number, under phone words, is the dial code', () => {
+    const NAMES = '<option value="">—</option><option>Ireland</option><option>Israel</option><option>Italy</option>';
+    expect(parts(`
+      <div class="field"><label for="c">Phone</label>
+        <select id="c">${NAMES}</select><input id="p" type="tel" name="phone"></div>`)).toEqual({
+      c: ['phoneCountryCode', 'high'],
+      p: ['phoneAfterCode', 'high'],
+    });
+    // Without phone words a list of countries is the Country.
+    expect(parts(`<div><label for="c">Country</label><select id="c">${NAMES}</select></div>`).c?.[0]).toBe('country');
   });
 
   it('a dial-code list labelled "Country" is still the dial code, not the country', () => {

@@ -182,11 +182,15 @@ describe('phoneSplitLines — how the numbers in the profile split', () => {
   });
 
   it('says how to fix a number it cannot split', () => {
-    const [intl, local] = phoneSplitLines('+972541234567', '');
+    const [intl, local] = phoneSplitLines('+999541234567', '');
     expect(intl).toMatchObject({ ok: false });
     expect(intl.text).toMatch(/space after the country code/);
     expect(local).toMatchObject({ ok: false });
     expect(local.text).toMatch(/space or dash after the prefix/);
+  });
+
+  it('splits an unspaced number at its country code', () => {
+    expect(phoneSplitLines('+972541234567', '')[0]).toMatchObject({ ok: true, text: '+972 · 541234567' });
   });
 
   it('says nothing for numbers that are not there', () => {

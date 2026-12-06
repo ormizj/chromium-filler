@@ -45,7 +45,8 @@ import {
   unhighlight,
 } from './fill';
 import { settler, watchPageChange } from './pageChange';
-import { shadowRoots } from './deepDom';
+import { deepActiveElement, shadowRoots } from './deepDom';
+import { controlsOption, fillDropdown, isOptionElement, type DropdownOutcome } from './dropdown';
 import { isRendered } from '../shared/visible';
 import { pageShowsFile } from './uploads';
 
@@ -159,6 +160,10 @@ export interface EngineDeps {
   skipFilesOnForm?(): boolean;
   /** Read the forms inside web components' shadow roots. Absent: on. */
   webComponents?(): boolean;
+  /** Work the dropdowns a site drew — list buttons, typeaheads, datalists. Absent: on. */
+  dropdowns?(): boolean;
+  /** How long a drawn list may take to open. Injectable for tests. */
+  dropdownWaitMs?: number;
   /**
    * Whether an event came from the user. `isTrusted` — our own fills dispatch
    * untrusted events — and injectable only because no test can forge it.
@@ -172,7 +177,19 @@ interface Entry {
   lessonId?: string;
   /** What we wrote into it, when we did — the "before" of a correction. */
   wrote?: string;
+  /** The answer last handed on to learn from — a pick is committed once. */
+  committed?: string;
 }
+
+/** A dropdown the site drew, worked by `fillDropdown` rather than written. */
+function isDropdown(cand: Candidate): boolean {
+  return cand.kind === 'listbox' || !!cand.dropdown;
+}
+
+/** How long after a press on a drawn list's option the widget has taken it. */
+const PICK_SETTLE_MS = 300;
+/** How long a dropdown the user pressed stays the one an unlabelled option belongs to. */
+const PICK_WINDOW_MS = 10_000;
 
 const RANK: Record<MatchConfidence, number> = { none: 0, low: 1, high: 2 };
 
@@ -235,6 +252,13 @@ export class FillEngine {
    */
   private roots = new Map<ShadowRoot, () => void>();
   private started = false;
+  /** Drawn dropdowns are worked one at a time, in order: each opens a list. */
+  private dropdownChain: Promise<void> = Promise.resolve();
+  private queuedDropdowns = new Set<Entry>();
+  /** Waiting for the user to leave the box they are in. */
+  private deferredDropdowns = new Map<Entry, { field: FieldId; over: boolean }>();
+  /** The dropdown the user last pressed or moved into — where an option pressed belongs. */
+  private lastDropdown?: { el: HTMLElement; at: number };
 
   constructor(private deps: EngineDeps) {}
 
@@ -260,6 +284,7 @@ export class FillEngine {
     document.addEventListener('focusout', this.onFocusOut, true);
     document.addEventListener('pointerdown', this.onActivity, true);
     document.addEventListener('keydown', this.onActivity, true);
+    document.addEventListener('click', this.onOptionPress, true);
     document.addEventListener('transitionend', this.onReveal, true);
     document.addEventListener('animationend', this.onReveal, true);
     window.addEventListener('resize', this.onReveal);
@@ -277,6 +302,7 @@ export class FillEngine {
     document.removeEventListener('focusout', this.onFocusOut, true);
     document.removeEventListener('pointerdown', this.onActivity, true);
     document.removeEventListener('keydown', this.onActivity, true);
+    document.removeEventListener('click', this.onOptionPress, true);
     document.removeEventListener('transitionend', this.onReveal, true);
     document.removeEventListener('animationend', this.onReveal, true);
     window.removeEventListener('resize', this.onReveal);
@@ -331,6 +357,12 @@ export class FillEngine {
     if (!this.isUser(e)) return;
     if (e.type === 'pointerdown') this.lastPress = { at: Date.now(), target: e.composedPath?.()[0] ?? e.target ?? undefined };
     else if (MOVE_KEYS.has((e as KeyboardEvent).key)) this.lastMoveKey = Date.now();
+    const pressed = this.dropdownAt(origin(e));
+    if (pressed) {
+      this.lastDropdown = { el: pressed, at: Date.now() };
+      // Enter on a highlighted option picks it without a press.
+      if ((e as KeyboardEvent).key === 'Enter') this.afterPick(pressed);
+    }
     if (!this.stopWatch) {
       this.watchAgain();
       this.onPageChanged();
@@ -340,6 +372,39 @@ export class FillEngine {
       if (!isExtensionUi(e.target as Element)) this.settle.schedule();
     }
   };
+
+  /** The dropdown candidate an element is, or is inside (a list button's own words). */
+  private dropdownAt(el: Element | null): HTMLElement | undefined {
+    for (let node: Element | null = el; node; node = node.parentElement) {
+      const cand = this.candidates.get(node);
+      if (cand) return isDropdown(cand) ? cand.el : undefined;
+    }
+    return undefined;
+  }
+
+  /**
+   * The user pressed one of a drawn list's options: that is their answer to its
+   * dropdown — the one that says it controls the list, else the one they last
+   * pressed. Read once the widget has taken it.
+   */
+  private onOptionPress = (e: Event): void => {
+    if (!this.isUser(e)) return;
+    const t = origin(e);
+    if (!isOptionElement(t) || this.dropdownAt(t)) return;
+    const owner = this.entries.find((x) => isDropdown(x.cand) && controlsOption(x.cand.el, t))?.cand.el
+      ?? (this.lastDropdown && Date.now() - this.lastDropdown.at < PICK_WINDOW_MS ? this.lastDropdown.el : undefined);
+    if (owner) this.afterPick(owner);
+  };
+
+  private afterPick(el: HTMLElement): void {
+    setTimeout(() => {
+      if (!el.isConnected) return;
+      this.touched.add(el);
+      const entry = this.entryForElement(el);
+      if (entry && entry.committed === readAnswer(entry.cand)) return;
+      this.commit(el);
+    }, PICK_SETTLE_MS);
+  }
 
   /** A transition or animation ended, or the frame was resized: something may be on show now. */
   private onReveal = (e: Event): void => {
@@ -367,6 +432,8 @@ export class FillEngine {
   private onFocusIn = (e: Event): void => {
     const el = origin(e);
     if (el && isEditable(el)) this.editStart.set(el, el.textContent ?? '');
+    const dropdown = this.isUser(e) ? this.dropdownAt(el) : undefined;
+    if (dropdown) this.lastDropdown = { el: dropdown, at: Date.now() };
     if (!el || !this.deps.onFocusInput || !this.isUser(e) || isExtensionUi(el)) return;
     if (this.writing || !this.movedInto(el)) return;
     this.deps.onFocusInput(this.inputInfo(el));
@@ -409,6 +476,7 @@ export class FillEngine {
 
   /** …and commit as it leaves, if the user changed it in between. */
   private onFocusOut = (e: Event): void => {
+    if (this.deferredDropdowns.size) setTimeout(() => this.retryDropdowns(), 50);
     const el = origin(e);
     if (!el || !isEditable(el) || !this.touched.has(el)) return;
     const start = this.editStart.get(el);
@@ -436,7 +504,7 @@ export class FillEngine {
   /** One pass over the page. Returns how many inputs it had not seen before. */
   sweep(): number {
     this.listenInRoots();
-    const all = collectCandidates(document, { visible: this.deps.visible, known: this.candidates, deep: this.deep });
+    const all = collectCandidates(document, { visible: this.deps.visible, known: this.candidates, deep: this.deep, dropdowns: this.dropdowns });
     for (const c of all) this.remember(c);
     const fresh = all.filter((c) => !this.seen.has(c.el));
     const first = !this.swept;
@@ -525,6 +593,11 @@ export class FillEngine {
       out.add(e.row.field);
     }
     return out;
+  }
+
+  /** Whether to work the dropdowns a site drew (`fillDropdowns`). */
+  private get dropdowns(): boolean {
+    return this.deps.dropdowns?.() !== false;
   }
 
   /** Whether to read inside web components (`readWebComponents`). */
@@ -630,8 +703,15 @@ export class FillEngine {
   }
 
   /** Write a field's value into an entry, and remember what went in. */
-  private fillWith(entry: Entry, field: FieldId): boolean {
+  private fillWith(entry: Entry, field: FieldId, over = false): boolean {
     const { row, cand } = entry;
+    if (isDropdown(cand)) {
+      // Worked in its turn, and reported when done.
+      row.filled = false;
+      entry.wrote = undefined;
+      this.queueDropdown(entry, field, over);
+      return false;
+    }
     row.filled = this.write(field, cand);
     entry.wrote = row.filled ? (row.valueToFill ?? fieldValue(this.deps.profile(), field)) : undefined;
     return row.filled;
@@ -651,6 +731,60 @@ export class FillEngine {
       return;
     }
     highlight(target, matchStatus(row), row.fieldLabel);
+  }
+
+  /**
+   * Work a drawn dropdown, after any before it. `over`: in place of our own untouched
+   * fill (a field-chip pick) — never over the user's answer.
+   */
+  private queueDropdown(entry: Entry, field: FieldId, over: boolean): void {
+    if (this.queuedDropdowns.has(entry)) return;
+    this.queuedDropdowns.add(entry);
+    this.deferredDropdowns.delete(entry);
+    this.dropdownChain = this.dropdownChain
+      .then(() => this.runDropdown(entry, field, over))
+      .catch(() => undefined)
+      .finally(() => this.queuedDropdowns.delete(entry));
+  }
+
+  /** The user left a box: the dropdowns that waited for them get their turn. */
+  private retryDropdowns(): void {
+    const waiting = [...this.deferredDropdowns];
+    this.deferredDropdowns.clear();
+    for (const [entry, { field, over }] of waiting) this.queueDropdown(entry, field, over);
+  }
+
+  private async runDropdown(entry: Entry, field: FieldId, over: boolean): Promise<void> {
+    const { row, cand } = entry;
+    const still = () => cand.el.isConnected && row.field === field && !row.ignored && !this.isTouched(cand);
+    if (!still() || (!over && hasValue(cand.el))) return;
+    // Opening a list takes the focus: never from under the user typing elsewhere.
+    const active = deepActiveElement(cand.el.ownerDocument);
+    if (active && active !== cand.el && active !== document.body && !isExtensionUi(active)
+      && (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement
+        || active instanceof HTMLSelectElement || (active as HTMLElement).isContentEditable)) {
+      this.deferredDropdowns.set(entry, { field, over });
+      return;
+    }
+    const profile = this.deps.profile();
+    const value = fieldValue(profile, field);
+    if (!value) return;
+    this.writing = true;
+    let outcome: DropdownOutcome;
+    try {
+      outcome = await fillDropdown(cand.el, value, { field, country: fieldValue(profile, 'country') }, {
+        visible: this.deps.visible, waitMs: this.deps.dropdownWaitMs,
+      });
+    } finally {
+      this.writing = false;
+    }
+    // The user got there first: theirs stands, and so does the row they made.
+    if (!still()) return;
+    row.filled = outcome === 'filled';
+    if (row.filled) row.kept = false;
+    entry.wrote = row.filled ? readAnswer(cand) : undefined;
+    this.paint(entry);
+    this.deps.onReport();
   }
 
   /** Put a field's value into a candidate. Returns whether it went in. */
@@ -675,7 +809,7 @@ export class FillEngine {
     if (value == null) return false;
     if (cand.kind === 'radio') return fillRadioGroup(cand.group ?? [el as HTMLInputElement], value);
     if (cand.kind === 'checkbox') return fillCheckbox(el as HTMLInputElement, value);
-    return fillTextField(el, value, { field, country: fieldValue(profile, 'country') });
+    return fillTextField(el, value, { field, country: fieldValue(profile, 'country'), lists: this.dropdowns });
   }
 
   private entry(id: string): Entry | undefined {
@@ -694,7 +828,7 @@ export class FillEngine {
   private ensureEntry(el: HTMLElement): Entry | undefined {
     const existing = this.entryForElement(el);
     if (existing) return existing;
-    const all = collectCandidates(document, { visible: () => true, known: this.candidates, deep: this.deep });
+    const all = collectCandidates(document, { visible: () => true, known: this.candidates, deep: this.deep, dropdowns: this.dropdowns });
     const cand = all.find((c) => c.el === el || c.group?.includes(el as HTMLInputElement));
     if (!cand) return undefined;
     this.remember(cand);
@@ -711,6 +845,7 @@ export class FillEngine {
     if (!entry) return;
     const { row, cand } = entry;
     const answer = readAnswer(cand);
+    entry.committed = answer;
     const before: UserAnswer['before'] = {
       field: row.field,
       confidence: row.confidence,
@@ -734,7 +869,7 @@ export class FillEngine {
 
   /** Every candidate on the page — the set a new lesson's signature must be unique in. */
   allCandidates(): Candidate[] {
-    return collectCandidates(document, { visible: () => true, known: this.candidates, deep: this.deep });
+    return collectCandidates(document, { visible: () => true, known: this.candidates, deep: this.deep, dropdowns: this.dropdowns });
   }
 
   /**
@@ -821,12 +956,12 @@ export class FillEngine {
         valueToFill: this.displayValue(field), source: 'lesson', confidence: 'high',
       });
       if (empty || ours) {
-        if (this.fillWith(entry, field)) {
+        if (this.fillWith(entry, field, ours)) {
           row.kept = false;
           // The box holds our fill again, by the user's word.
           this.touched.delete(cand.el);
           cand.group?.forEach((r) => this.touched.delete(r));
-        } else if (ours) {
+        } else if (ours && !isDropdown(cand)) {
           this.empty(entry);
         }
       } else {

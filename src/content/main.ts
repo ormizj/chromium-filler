@@ -160,6 +160,8 @@ class Controller {
       skipFilesOnForm: () => this.settings.skipFilesOnForm,
       // The one reader of `readWebComponents`.
       webComponents: () => this.settings.readWebComponents,
+      // The one reader of `fillDropdowns`.
+      dropdowns: () => this.settings.fillDropdowns,
     });
   }
 

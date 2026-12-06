@@ -137,7 +137,9 @@ export type FieldId = FieldKey | string;
 /** What kind of control an input is, as far as matching and filling care. */
 export type InputKind =
   | 'text' | 'email' | 'tel' | 'url' | 'number' | 'date'
-  | 'textarea' | 'select' | 'radio' | 'checkbox' | 'file' | 'editable';
+  | 'textarea' | 'select' | 'radio' | 'checkbox' | 'file' | 'editable'
+  /** A button that opens a list to pick one from — a dropdown the site drew (`isListButton`). */
+  | 'listbox';
 
 /**
  * What identifies one input well enough to recognise it again — on this page and
@@ -395,6 +397,14 @@ export interface Settings {
    * the page. Read in one place: the Controller's `webComponents`.
    */
   readWebComponents: boolean;
+  /**
+   * Work the dropdowns a site drew instead of a native list — a button that opens a
+   * list, a box that suggests as it is typed in, a box with a list of its own: open
+   * it, pick the one choice the value means, and check it took. Off, such a box is
+   * typed into as text and a list button is left alone. Read in one place: the
+   * Controller's `dropdowns`.
+   */
+  fillDropdowns: boolean;
   /**
    * Keep the pill on every page while the extension is on, so the user can always
    * see that it is filling and learning — not only once something was filled.

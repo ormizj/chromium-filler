@@ -17,7 +17,8 @@ import { fieldChoices, fieldValue } from '../shared/profileFields';
 import { normalizeAnswer, samePhone } from '../shared/learning';
 import { isPhonePart, samePhonePart } from '../shared/phoneParts';
 import type { Candidate } from './fieldDetect';
-import { hasValue, optionFor, radioFor } from './fill';
+import { choiceFor, hasValue, optionFor, radioFor } from './fill';
+import { isCombobox, widgetValue } from '../shared/widgets';
 
 export interface Docs {
   cv: File | null;
@@ -41,6 +42,8 @@ export function readAnswer(cand: Candidate): string {
   if (cand.kind === 'checkbox') return (el as HTMLInputElement).checked ? 'Yes' : 'No';
   if (cand.kind === 'file') return (el as HTMLInputElement).files?.[0]?.name ?? '';
   if (el instanceof HTMLSelectElement) return el.selectedOptions[0]?.text.trim() ?? '';
+  // A dropdown the site drew: what it shows — a typeahead may empty its box.
+  if (cand.kind === 'listbox' || isCombobox(el)) return widgetValue(el);
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return el.value.trim();
   return (el.textContent ?? '').trim();
 }
@@ -80,6 +83,13 @@ export function fieldsAnswering(profile: Profile, cand: Candidate, docs: Docs): 
     } else if (el instanceof HTMLSelectElement) {
       const pick = optionFor(el, value, { field: id, country });
       same = !!pick && pick === el.selectedOptions[0];
+    } else if (cand.kind === 'listbox' || cand.dropdown) {
+      // A drawn list's choice: its words, or — for a country or a dial code — what
+      // its fill would pick: "Israel" is +972. Never a mere prefix: one choice
+      // shown is no list to be unambiguous in.
+      same = normalizeAnswer(value) === current
+        || ((id === 'country' || id === 'phoneCountryCode')
+          && !!choiceFor([{ text: raw, value: '' }], value, { field: id, country }));
     } else {
       // A phone number is one answer however it is punctuated: the international
       // number typed over the local one is the user moving the box to that field.

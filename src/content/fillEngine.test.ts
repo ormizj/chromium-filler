@@ -718,6 +718,65 @@ describe('FillEngine — a page that changes without a mutation', () => {
   });
 });
 
+describe('FillEngine — a dropdown the site drew', () => {
+  /** A list button over a role=listbox it controls, showing what is picked. */
+  function countryButton(): HTMLButtonElement {
+    document.body.innerHTML = `
+      <label for="fn">First name</label><input id="fn">
+      <span id="cl">Country</span>
+      <button id="b" type="button" aria-haspopup="listbox" aria-controls="lb" aria-labelledby="cl">Select…</button>
+      <ul id="lb" role="listbox" hidden><li role="option">Ireland</li><li role="option">Israel</li><li role="option">Italy</li></ul>`;
+    const b = $<HTMLButtonElement>('b');
+    const lb = $<HTMLElement>('lb');
+    b.addEventListener('click', () => { lb.hidden = false; });
+    lb.addEventListener('click', (e) => {
+      b.textContent = (e.target as HTMLElement).textContent;
+      lb.hidden = true;
+    });
+    return b;
+  }
+
+  const settled = () => new Promise((r) => setTimeout(r, 400));
+
+  it('opens it and presses the option — in its turn, reported when done', async () => {
+    profile = { ...profile, values: { ...profile.values, country: 'Israel' } };
+    const b = countryButton();
+    const e = engine({ dropdownWaitMs: 100 });
+    e.sweep();
+    const row = () => e.rows.find((r) => r.question === 'Country')!;
+    expect(row()).toMatchObject({ kind: 'listbox', field: 'country', filled: false });
+    await settled();
+    expect(b.textContent).toBe('Israel');
+    expect(row().filled).toBe(true);
+  });
+
+  it('learns what the user picks from its list', async () => {
+    const b = countryButton();
+    const onAnswer = vi.fn();
+    const e = engine({ onAnswer, dropdownWaitMs: 100 });
+    e.start();
+    e.sweep();
+    b.dispatchEvent(user('pointerdown'));
+    b.click();
+    const israel = $<HTMLElement>('lb').children[1] as HTMLElement;
+    israel.dispatchEvent(Object.assign(new MouseEvent('click', { bubbles: true }), { user: true }));
+    await settled();
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+    expect(onAnswer).toHaveBeenCalledWith(expect.objectContaining({ answer: 'Israel' }));
+    e.stop();
+  });
+
+  it('is left alone with the setting off', async () => {
+    profile = { ...profile, values: { ...profile.values, country: 'Israel' } };
+    const b = countryButton();
+    const e = engine({ dropdowns: () => false, dropdownWaitMs: 100 });
+    e.sweep();
+    await settled();
+    expect(b.textContent).toBe('Select…');
+    expect(e.rows.some((r) => r.question === 'Country')).toBe(false);
+  });
+});
+
 describe('FillEngine — our own UI, inside its shadow root', () => {
   it('a focus on a control inside our own UI is never taken for the user moving into a box', () => {
     document.body.innerHTML = '<label for="fn">First name</label><input id="fn"><div id="chromium-filler-bind-host"></div>';

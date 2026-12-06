@@ -29,6 +29,8 @@ import { LATIN_NAME, hasLetters, isLatinScript, isNameKey } from '../shared/name
 import { isRendered } from '../shared/visible';
 import { isExtensionUi } from './extensionUi';
 import { deepQueryAll } from './deepDom';
+import { LIST_BUTTON_SELECTOR, isCombobox } from '../shared/widgets';
+import { countryOf } from '../shared/countries';
 import { fits } from './fill';
 
 /** One input the engine may fill. A radio group is one candidate, keyed on its first radio. */
@@ -42,6 +44,8 @@ export interface Candidate {
    * select a library enhanced. Its outline and name chip go there.
    */
   standIn?: HTMLElement;
+  /** A typeahead: a box whose answer is picked from the list it opens (`isCombobox`). */
+  dropdown?: boolean;
   kind: InputKind;
   /** What it asks, as the page words it — the row's title in the report. */
   question: string;
@@ -59,6 +63,8 @@ export interface CollectOptions {
   known?: WeakMap<Element, Candidate>;
   /** Read inside web components' shadow roots too (`readWebComponents`). */
   deep?: boolean;
+  /** Take the dropdowns a site drew: list buttons, and typeaheads as such (`fillDropdowns`). */
+  dropdowns?: boolean;
 }
 
 /**
@@ -174,11 +180,12 @@ export function collectCandidates(root: ParentNode, opts: CollectOptions = {}): 
   const out: Candidate[] = [];
   const seenGroups = new Set<HTMLInputElement>();
 
-  const controls = opts.deep ? deepQueryAll(root, CONTROL_SELECTOR) : Array.from(root.querySelectorAll(CONTROL_SELECTOR));
+  const selector = opts.dropdowns ? `${CONTROL_SELECTOR}, ${LIST_BUTTON_SELECTOR}` : CONTROL_SELECTOR;
+  const controls = opts.deep ? deepQueryAll(root, selector) : Array.from(root.querySelectorAll(selector));
   for (const node of controls) {
     const el = node as HTMLElement;
     const kind = inputKind(el);
-    if (!kind) continue;
+    if (!kind || (kind === 'listbox' && !opts.dropdowns)) continue;
     if (isExtensionUi(el) || !isUsable(el) || inForbiddenForm(el, visible)) continue;
     // A file input is routinely `display: none` behind a styled "Upload CV" button,
     // and is still the control that takes the file. A restyled radio, tick box or
@@ -221,6 +228,7 @@ export function collectCandidates(root: ParentNode, opts: CollectOptions = {}): 
 
     out.push({
       el, group, kind, question: questionText(el), parts: signatureParts(el), ...(shownBy ? { standIn: shownBy } : {}),
+      ...(opts.dropdowns && isCombobox(el) ? { dropdown: true } : {}),
     });
   }
   return out;
@@ -248,7 +256,7 @@ const WEIGHT = {
 };
 
 /** The text-like kinds the built-in heuristics are written for. */
-const HEURISTIC_KINDS = new Set<InputKind>(['text', 'email', 'tel', 'url', 'number', 'date', 'textarea', 'select', 'editable']);
+const HEURISTIC_KINDS = new Set<InputKind>(['text', 'email', 'tel', 'url', 'number', 'date', 'textarea', 'select', 'editable', 'listbox']);
 
 interface Context {
   idN: string;
@@ -267,7 +275,9 @@ function labelText(el: HTMLElement): string {
   const ariaLabelledBy = el.getAttribute('aria-labelledby');
   if (ariaLabelledBy) {
     for (const id of ariaLabelledBy.split(/\s+/)) {
-      const ref = el.ownerDocument.getElementById(id);
+      if (id === el.id) continue;
+      const root = el.getRootNode() as Document | ShadowRoot;
+      const ref = root.getElementById?.(id) ?? el.ownerDocument.getElementById(id);
       if (ref) s += ' ' + (ref.textContent ?? '');
     }
   }
@@ -345,6 +355,9 @@ function listShape(el: HTMLSelectElement, phoneWords: boolean): PhoneShape | und
   if (options.length < 2) return undefined;
   const share = (test: (o: HTMLOptionElement) => boolean) => options.filter(test).length / options.length;
   if (share((o) => !!dialCodeOf(o.text) || !!dialCodeOf(o.value)) >= SHAPE_SHARE) return 'code';
+  // Countries by name ("Israel", "🇮🇱") under phone words: a dial-code list that
+  // shows no codes. Without them, a list of countries is the Country.
+  if (phoneWords && share((o) => !!countryOf(o.text) || !!countryOf(o.value)) >= SHAPE_SHARE) return 'code';
   // "050", "(02)", or three digits ("555"). Two bare digits ("54") only under phone
   // words: on its own that is a list of ages or years of experience.
   const prefix = (o: HTMLOptionElement) => {
