@@ -1265,3 +1265,57 @@ select:not([multiple]) {
   background: transparent;
   box-shadow: inset 0 0 0 2px var(--muted-2);
 }
+
+/* ---------------- Search box ----------------
+   A box that narrows a list in front of it — the field menu's. An inset inside the
+   paper it sits on, with the magnifier masked in at its start; a tap tall, like every
+   control. Its colour is the field's own, not the page's (which may be anything). */
+.cf-search {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--tap);
+  margin: 0;
+  padding: var(--space-2) var(--space-3) var(--space-2) calc(var(--space-3) + 22px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background-color: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-sm);
+  appearance: none;
+}
+.cf-search-wrap {
+  position: relative;
+}
+.cf-search-wrap::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: var(--space-3);
+  width: 16px;
+  height: 16px;
+  margin-top: -8px;
+  background: var(--muted);
+  -webkit-mask: var(--icon-search) center / contain no-repeat;
+  mask: var(--icon-search) center / contain no-repeat;
+  pointer-events: none;
+}
+/* Chrome's own clear button is blue whatever the page: drawn in the muted ink. */
+.cf-search::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  background: var(--muted);
+  -webkit-mask: var(--icon-x) center / contain no-repeat;
+  mask: var(--icon-x) center / contain no-repeat;
+}
+.cf-search::placeholder {
+  color: var(--muted-2);
+}
+.cf-search:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--ring);
+}

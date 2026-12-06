@@ -28,6 +28,8 @@ export interface NewLesson {
   target: LessonTarget;
   label: string;
   taughtOn?: string;
+  /** A pick from the field chip, not something learned from typing. */
+  chosen?: true;
 }
 
 /**
@@ -43,6 +45,7 @@ export function teach(lessons: readonly Lesson[], lesson: NewLesson, now: number
     ...(lesson.taughtOn ? { taughtOn: lesson.taughtOn } : {}),
     createdAt: now,
     hits: 0,
+    ...(lesson.chosen ? { chosen: true as const } : {}),
   };
   return [...lessons.filter((l) => !sameSignature(l.signature, lesson.signature)), next];
 }
@@ -59,19 +62,18 @@ export function recordHits(lessons: Lesson[], ids: readonly string[]): Lesson[] 
 }
 
 /**
- * When the user last chose each field: the newest lesson to it. Every pick from the
- * field chip and every answer learned from typing is a lesson dated when it was made
- * (`teach` re-dates one taught again), so this is the user's own recent use — and,
- * since lessons sync, the same on both browsers. Hits are fills, not choices, and are
- * left out; a set-aside question names no field.
+ * The fields the user picked in the field chip, the newest pick first — what its menu
+ * offers as recent. Read off the lessons, so it needs no storage of its own and syncs
+ * with them. Only picks count: an answer learned from typing is not a choice, and a
+ * fill (a hit) never moves a field.
  */
-export function fieldRecency(lessons: readonly Lesson[]): Map<FieldId, number> {
-  const out = new Map<FieldId, number>();
+export function chosenRecency(lessons: readonly Lesson[]): FieldId[] {
+  const at = new Map<FieldId, number>();
   for (const l of lessons) {
-    const field = targetField(l);
-    if (field && !(out.get(field)! >= l.createdAt)) out.set(field, l.createdAt);
+    const field = l.chosen ? targetField(l) : undefined;
+    if (field && !(at.get(field)! >= l.createdAt)) at.set(field, l.createdAt);
   }
-  return out;
+  return [...at.entries()].sort((a, b) => b[1] - a[1]).map(([f]) => f);
 }
 
 export function targetField(lesson: Lesson): FieldId | undefined {

@@ -369,6 +369,10 @@ export class FillEngine {
    */
   private onActivity = (e: Event): void => {
     if (!this.isUser(e)) return;
+    // Our own UI is not the page: a key typed in the chip's search (Android sends
+    // "Unidentified" for most) is no move into a box, and a press there opens nothing.
+    const from = origin(e);
+    if (from && isExtensionUi(from)) return;
     if (e.type === 'pointerdown') this.lastPress = { at: Date.now(), target: e.composedPath?.()[0] ?? e.target ?? undefined };
     else if (MOVE_KEYS.has((e as KeyboardEvent).key)) this.lastMoveKey = Date.now();
     const pressed = this.dropdownAt(origin(e));

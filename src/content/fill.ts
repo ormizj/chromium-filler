@@ -225,8 +225,9 @@ export function fillTextField(el: HTMLElement, value: string, hint: FillHint = {
     // A site's own validation listens for focus and blur, so the box is visited — but
     // never while the user is in another one: that would take the focus out from under
     // them (a fill a moment after they moved on, or after "Something else…" handed a
-    // box back), and blur their box mid-answer, committing it half-typed.
-    const visit = !userIsElsewhere(el);
+    // box back), and blur their box mid-answer, committing it half-typed. Nor the box
+    // they are in (a choice from the field chip): written where they are, they stay.
+    const visit = !userIsElsewhere(el) && deepActiveElement(el.ownerDocument) !== el;
     if (visit) el.focus();
     setNativeValue(el, v);
     dispatch(el, 'input', 'change');

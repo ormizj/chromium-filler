@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Profile } from './types';
-import { bindChoices, previewOf } from './binding';
+import { ALL_SHOWN_UP_TO, RECENT_SHOWN, RESULTS_SHOWN, bindChoices, menuView, previewOf, type BindChoice } from './binding';
 
 const PROFILE: Profile = {
   values: {
@@ -47,8 +47,8 @@ describe('bindChoices', () => {
 
   it('an upload is offered the stored documents and nothing else', () => {
     expect(bindChoices(PROFILE, 'file', DOCS)).toEqual([
-      { id: 'resume', label: 'Résumé / CV', preview: 'cv.pdf', target: { field: 'resume' } },
-      { id: 'coverLetter', label: 'Cover letter', preview: 'cover.pdf', target: { field: 'coverLetter' } },
+      { id: 'resume', label: 'Résumé / CV', preview: 'cv.pdf', text: 'cv.pdf', target: { field: 'resume' } },
+      { id: 'coverLetter', label: 'Cover letter', preview: 'cover.pdf', text: 'cover.pdf', target: { field: 'coverLetter' } },
     ]);
     expect(bindChoices(PROFILE, 'file', {})).toEqual([]);
   });
@@ -63,17 +63,6 @@ describe('bindChoices', () => {
     expect(ids(bindChoices(PROFILE, 'radio', DOCS, fits))).toEqual(['country', 'c_relocate']);
   });
 
-  it('puts the fields you chose most recently first, the rest in reading order', () => {
-    const recency = new Map<string, number>([['c_notice', 9], ['country', 4]]);
-    expect(ids(bindChoices(PROFILE, 'text', DOCS, undefined, { recency }))).toEqual([
-      'c_notice', 'country', 'email', 'phone', 'phoneLocal', 'firstName', 'additionalInfo', 'c_relocate',
-    ]);
-  });
-
-  it('orders the documents by recent choice too', () => {
-    const recency = new Map<string, number>([['coverLetter', 2]]);
-    expect(ids(bindChoices(PROFILE, 'file', DOCS, undefined, { recency }))).toEqual(['coverLetter', 'resume']);
-  });
 
   it('each choice says what it would put in, on one short line', () => {
     const info = bindChoices(PROFILE, 'textarea', DOCS).find((c) => c.id === 'additionalInfo')!;
@@ -83,6 +72,54 @@ describe('bindChoices', () => {
     expect(bindChoices(PROFILE, 'text', DOCS).find((c) => c.id === 'c_notice')).toMatchObject({
       label: 'Notice period', preview: '1 month', target: { field: 'c_notice' },
     });
+  });
+});
+
+describe('menuView', () => {
+  const many: BindChoice[] = Array.from({ length: 20 }, (_, i) => ({
+    id: `c_${i}`, label: `Detail ${i}`, preview: `value ${i}`, text: `value ${i}`, target: { field: `c_${i}` },
+  }));
+  many[7] = { ...many[7], label: 'Notice period', preview: '1 month', text: '1 month' };
+  many[12] = { ...many[12], label: 'Address', preview: '12 Rue de Rivoli, Paris…', text: '12 Rue de Rivoli, Paris, 75001' };
+  const vids = (v: ReturnType<typeof menuView>) => v.items.map((c) => c.id);
+
+  it('a few values are all shown: what fills the box first, then your recent picks, then reading order', () => {
+    const few = many.slice(0, ALL_SHOWN_UP_TO);
+    const v = menuView(few, { recent: ['c_4', 'c_2'], current: 'c_3' });
+    expect(vids(v)).toEqual(['c_3', 'c_4', 'c_2', 'c_0', 'c_1', 'c_5']);
+    expect(v.hidden).toBe(0);
+  });
+
+  it('many values: only what fills the box and your recent picks, the rest behind the search', () => {
+    const v = menuView(many, { recent: ['c_9', 'c_1', 'c_3', 'c_4', 'c_5', 'c_6', 'c_8'], current: 'c_1' });
+    expect(vids(v)).toEqual(['c_1', 'c_9', 'c_3', 'c_4', 'c_5', 'c_6']);
+    expect(v.items.length).toBe(1 + RECENT_SHOWN);
+    expect(v.hidden).toBe(20 - v.items.length);
+    expect(v.searched).toBe(false);
+  });
+
+  it('many values and no picks yet: nothing but the search', () => {
+    const v = menuView(many, { recent: [] });
+    expect(v.items).toEqual([]);
+    expect(v.hidden).toBe(20);
+  });
+
+  it('a pick no longer on offer is skipped', () => {
+    expect(vids(menuView(many, { recent: ['c_gone', 'c_2'] }))).toEqual(['c_2']);
+  });
+
+  it('a search finds a detail by its name or by any part of its whole value', () => {
+    expect(vids(menuView(many, { query: 'notice', recent: [] }))).toEqual(['c_7']);
+    expect(vids(menuView(many, { query: '75001', recent: [] }))).toEqual(['c_12']);
+    expect(vids(menuView(many, { query: 'rivoli paris', recent: [] }))).toEqual(['c_12']);
+    expect(menuView(many, { query: 'nothing like it', recent: [] })).toMatchObject({ items: [], hidden: 0, searched: true });
+  });
+
+  it('a broad search shows the first few, recent picks first, and says how many more match', () => {
+    const v = menuView(many, { query: 'detail', recent: ['c_15'] });
+    expect(v.items[0].id).toBe('c_15');
+    expect(v.items.length).toBe(RESULTS_SHOWN);
+    expect(v.hidden).toBe(18 - RESULTS_SHOWN);
   });
 });
 

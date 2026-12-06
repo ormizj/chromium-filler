@@ -420,15 +420,29 @@ const BIND_PROFILE: Profile = {
   customFields: [{ id: 'c_notice', label: 'Notice period', kind: 'text', value: '1 month', keywords: [] }],
 };
 
-/** The user's recent choices (`fieldRecency`): the menu puts these first, newest on top. */
-const BIND_RECENCY = new Map<string, number>([['phoneLocal', 3], ['c_notice', 2]]);
+/** The user's picks in the chip (`chosenRecency`), newest first: a long menu leads with them. */
+const BIND_RECENT = ['c_notice', 'phone'];
 
-const BIND_STATES: Record<string, { box: 'local_phone' | 'more'; label: string; open?: boolean; ignored?: boolean; nothing?: boolean }> = {
+interface BindView {
+  box: 'local_phone' | 'more';
+  label: string;
+  open?: boolean;
+  ignored?: boolean;
+  nothing?: boolean;
+  /** No picks made yet: a long menu is the search and its hint alone. */
+  noPicks?: boolean;
+  /** Typed into the menu's search. */
+  query?: string;
+}
+
+const BIND_STATES: Record<string, BindView> = {
   closed: { box: 'local_phone', label: 'Phone (local)' },
   open: { box: 'local_phone', label: 'Phone (local)', open: true },
   new: { box: 'more', label: BIND_TEXT.setField, open: true },
   ignored: { box: 'more', label: BIND_TEXT.notFilled, open: true, ignored: true },
   empty: { box: 'more', label: BIND_TEXT.setField, open: true, nothing: true },
+  search: { box: 'more', label: BIND_TEXT.setField, open: true, query: 'lon' },
+  long: { box: 'more', label: BIND_TEXT.setField, open: true, noPicks: true },
 };
 
 function bootBind(): void {
@@ -454,8 +468,9 @@ function bootBind(): void {
   const chip = new BindChip();
   chip.show(box, view.label, {
     menu: () => ({
-      choices: view.nothing ? [] : bindChoices(BIND_PROFILE, view.box === 'more' ? 'textarea' : 'tel', {}, undefined, { recency: BIND_RECENCY }),
+      choices: view.nothing ? [] : bindChoices(BIND_PROFILE, view.box === 'more' ? 'textarea' : 'tel', {}),
       current: view.box === 'local_phone' ? 'phoneLocal' : undefined,
+      recent: view.noPicks ? [] : BIND_RECENT,
     }),
     pick: (target) => console.log('[harness] field chosen', target),
     somethingElse: () => console.log('[harness] something else'),
@@ -465,6 +480,11 @@ function bootBind(): void {
     requestAnimationFrame(() => {
       const host = document.getElementById('chromium-filler-bind-host')!;
       host.shadowRoot!.querySelector<HTMLButtonElement>('.cf-bchip')!.click();
+      const search = host.shadowRoot!.querySelector<HTMLInputElement>('.cf-search');
+      if (search && view.query) {
+        search.value = view.query;
+        search.dispatchEvent(new Event('input'));
+      }
     });
   }
 }

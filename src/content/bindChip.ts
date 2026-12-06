@@ -5,8 +5,9 @@
  * sits — above the box, right-aligned (`fieldTags.positionAbove`) — saying what fills
  * it: the field's name, "Set field" for a question nothing recognised, "Not filled
  * here" for one a lesson set aside. Pressing it opens a menu of the values the user
- * keeps that this box can take (`shared/binding.ts`), the most recently chosen first,
- * and "Something else…" — none of these: a wrong fill comes out, and what the user
+ * keeps that this box can take (`shared/binding.ts`): a few are all listed; many are
+ * reduced to what fills the box and the user's recent picks, with a search box over
+ * every name and value for the rest (`menuView`) — then "Something else…", none of these: a wrong fill comes out, and what the user
  * types instead is learned. The choice is the caller's to store and apply
  * (`Controller.bindInput`, `Controller.somethingElse`).
  *
@@ -16,8 +17,10 @@
  *   - **one at a time**, beside the box the user is in, and only on a form — the
  *     caller's gate. Never a ring of buttons over every input on the web.
  *   - **a shadow root** (`BIND_HOST_ID` is in `extensionUi`'s own-selector list),
- *     holding buttons and nothing else, every one `type="button"`: there is no form
- *     control in it for the engine to fill, and nothing to submit a form with.
+ *     holding `type="button"` buttons and one `type="search"` box, in no form: nothing
+ *     the engine would ever fill (it skips our hosts, and a search box is never a
+ *     candidate), and nothing to submit a form with. Typing there never takes the
+ *     focus back: a fill waits while the user is in it (`deepActiveElement`).
  *   - **inside the site's dialog** when the box is in one, so a dialog that closes
  *     on an outside click, traps focus, or sits in the `<dialog>` top layer still
  *     counts the chip as inside it — and with its pointer and key events stopped at
@@ -28,8 +31,8 @@
  */
 
 import type { FieldId, LessonTarget } from '../shared/types';
-import type { BindChoice } from '../shared/binding';
-import { BIND_TEXT } from '../shared/labels';
+import { ALL_SHOWN_UP_TO, menuView, type BindChoice } from '../shared/binding';
+import { BIND_TEXT, bindMenuHint } from '../shared/labels';
 import { BASE_CSS } from '../ui/shadowCss';
 import { BIND_HOST_ID } from './extensionUi';
 import { positionAbove, suppressTag } from './fieldTags';
@@ -49,8 +52,12 @@ const MODAL_SCOPE = 'dialog, [role="dialog"], [aria-modal="true"]';
 /** Events stopped at the host, so the page never hears a press or a key meant for us. */
 const CONTAINED = [
   'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend',
-  'keydown', 'keyup', 'focusout',
+  'keydown', 'keyup', 'keypress', 'beforeinput', 'input', 'focusin', 'focusout',
 ];
+
+/** A mouse or a trackpad: the search takes the focus as the menu opens. Not on a phone,
+ * where focus would throw a keyboard over the very list the user came to tap. */
+const finePointer = (): boolean => !!window.matchMedia?.('(pointer: fine)').matches;
 
 /**
  * Whether a press is down on the page right now. The chip appears on the focus a
@@ -68,6 +75,8 @@ export interface BindMenu {
   choices: BindChoice[];
   /** What fills the box now, for the menu's mark. */
   current?: FieldId;
+  /** The user's picks in this menu, newest first (`chosenRecency`). */
+  recent?: FieldId[];
 }
 
 export interface BindChipCallbacks {
@@ -84,6 +93,10 @@ export class BindChip {
   private host?: HTMLElement;
   private chip?: HTMLButtonElement;
   private menuEl?: HTMLElement;
+  private listEl?: HTMLElement;
+  private hintEl?: HTMLElement;
+  private searchEl?: HTMLInputElement;
+  private data?: BindMenu;
   private anchor?: HTMLElement;
   private cb?: BindChipCallbacks;
   private open = false;
@@ -145,7 +158,7 @@ export class BindChip {
 
   /** The box lost focus: go in a moment, unless the menu is open or the chip is pressed. */
   release(): void {
-    if (!this.anchor || this.open) return;
+    if (!this.anchor || this.open || this.hasFocus()) return;
     this.cancelRelease();
     this.releaseTimer = setTimeout(() => this.hide(), RELEASE_MS);
   }
@@ -198,13 +211,14 @@ export class BindChip {
     chip.setAttribute('aria-expanded', 'false');
     // A mouse press keeps the focus in the box the chip is about.
     chip.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse') e.preventDefault(); });
-    chip.addEventListener('click', () => (this.open ? this.closeMenu() : this.openMenu()));
+    chip.addEventListener('click', () => (this.open ? this.closeMenu(true) : this.openMenu()));
 
     const menu = document.createElement('div');
     menu.className = 'cf-bmenu';
     menu.setAttribute('role', 'menu');
     menu.setAttribute('aria-label', BIND_TEXT.menuTitle);
     menu.hidden = true;
+    menu.addEventListener('keydown', (e) => this.onMenuKey(e));
 
     wrap.append(chip, menu);
     shadow.append(style, wrap);
@@ -218,16 +232,18 @@ export class BindChip {
   private openMenu(): void {
     if (!this.cb || !this.menuEl) return;
     this.cancelRelease();
-    const { choices, current } = this.cb.menu();
+    const data = this.cb.menu();
+    this.data = data;
     const menu = this.menuEl;
     menu.replaceChildren();
+    this.listEl = this.hintEl = this.searchEl = undefined;
 
     const title = document.createElement('p');
     title.className = 'cf-bmenu-title';
     title.textContent = BIND_TEXT.menuTitle;
     menu.append(title);
 
-    if (!choices.length) {
+    if (!data.choices.length) {
       const empty = document.createElement('p');
       empty.className = 'cf-bmenu-empty';
       empty.textContent = BIND_TEXT.nothingFits;
@@ -236,9 +252,31 @@ export class BindChip {
         this.hide();
         cb?.openOptions();
       }));
-    }
-    for (const c of choices) {
-      menu.append(this.item(c.label, c.preview, current === c.id, () => this.pick(c.target)));
+    } else {
+      // A handful is read at a glance; more than that is found by typing.
+      if (data.choices.length > ALL_SHOWN_UP_TO) {
+        const wrap = document.createElement('div');
+        wrap.className = 'cf-search-wrap';
+        const search = document.createElement('input');
+        search.type = 'search';
+        search.className = 'cf-search';
+        search.placeholder = BIND_TEXT.searchPlaceholder;
+        search.setAttribute('aria-label', BIND_TEXT.searchLabel);
+        search.autocomplete = 'off';
+        search.spellcheck = false;
+        search.enterKeyHint = 'go';
+        search.addEventListener('input', () => this.renderItems());
+        wrap.append(search);
+        menu.append(wrap);
+        this.searchEl = search;
+      }
+      this.listEl = document.createElement('div');
+      this.listEl.className = 'cf-bmenu-list';
+      this.hintEl = document.createElement('p');
+      this.hintEl.className = 'cf-bmenu-hint';
+      this.hintEl.setAttribute('aria-live', 'polite');
+      menu.append(this.listEl, this.hintEl);
+      this.renderItems();
     }
     const sep = document.createElement('div');
     sep.className = 'cf-bmenu-sep';
@@ -253,6 +291,46 @@ export class BindChip {
     this.open = true;
     this.chip?.setAttribute('aria-expanded', 'true');
     this.place();
+    if (this.searchEl && finePointer()) this.searchEl.focus({ preventScroll: true });
+  }
+
+  /** The items for what is typed in the search now (`menuView`), and the line under them. */
+  private renderItems(): void {
+    const data = this.data;
+    if (!data || !this.listEl || !this.hintEl) return;
+    const view = menuView(data.choices, { query: this.searchEl?.value, recent: data.recent ?? [], current: data.current });
+    this.listEl.replaceChildren(...view.items.map((c) => (
+      this.item(c.label, c.preview, data.current === c.id, () => this.pick(c.target)))));
+    const hint = bindMenuHint(view);
+    this.hintEl.textContent = hint ?? '';
+    this.hintEl.hidden = !hint;
+    if (this.open) this.place();
+  }
+
+  /** Arrows walk the search and the items; Enter in the search takes the first item. */
+  private onMenuKey(e: KeyboardEvent): void {
+    const menu = this.menuEl;
+    if (!menu) return;
+    const stops = Array.from(menu.querySelectorAll<HTMLElement>('input.cf-search, button.cf-bitem'));
+    const at = stops.indexOf(this.host?.shadowRoot?.activeElement as HTMLElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const next = e.key === 'ArrowDown' ? Math.min(at + 1, stops.length - 1) : Math.max(at - 1, 0);
+      stops[next]?.focus();
+    } else if (e.key === 'Enter' && e.target === this.searchEl) {
+      e.preventDefault();
+      this.listEl?.querySelector<HTMLButtonElement>('button.cf-bitem')?.click();
+    }
+  }
+
+  /** The focus is in the chip or its menu — the search, an item. */
+  private hasFocus(): boolean {
+    return !!this.host?.shadowRoot?.activeElement;
+  }
+
+  /** Back into the box the menu is about, when the focus was ours. */
+  private refocus(): void {
+    if (this.hasFocus()) this.anchor?.focus({ preventScroll: true });
   }
 
   private item(label: string, preview: string | undefined, checked: boolean | undefined, onPress: () => void): HTMLButtonElement {
@@ -280,12 +358,16 @@ export class BindChip {
 
   private pick(target: LessonTarget): void {
     const cb = this.cb;
+    // The box the choice is for is the one the user goes on with.
+    this.refocus();
     this.hide();
     cb?.pick(target);
   }
 
-  private closeMenu(): void {
+  /** `refocus`: closed by the user (Escape, the chip), so the focus goes back to the box. */
+  private closeMenu(refocus = false): void {
     if (!this.open) return;
+    if (refocus) this.refocus();
     this.open = false;
     if (this.menuEl) this.menuEl.hidden = true;
     this.chip?.setAttribute('aria-expanded', 'false');
@@ -350,7 +432,14 @@ export class BindChip {
     if (this.open) {
       // Only our menu closes — a site's dialog must not hear this Escape too.
       e.stopPropagation();
-      this.closeMenu();
+      e.preventDefault();
+      // A query typed is cleared first, then the menu closes.
+      if (this.searchEl?.value) {
+        this.searchEl.value = '';
+        this.renderItems();
+        return;
+      }
+      this.closeMenu(true);
       return;
     }
     this.hide();
@@ -359,6 +448,13 @@ export class BindChip {
   private onFocusOut = (e: FocusEvent): void => {
     if (!this.anchor || !this.host) return;
     const target = e.target as Node | null;
+    if (target === this.host) {
+      // Out of the menu (Tab past its end) to somewhere on the page, not the box: done.
+      // A focus going nowhere is a phone's tap on an item, which must still land.
+      const next = e.relatedTarget as Node | null;
+      if (next && next !== this.host && !this.host.contains(next) && !this.anchor.contains(next)) this.hide();
+      return;
+    }
     if (!target || !this.anchor.contains(target)) return;
     const next = e.relatedTarget as Node | null;
     if (next && (next === this.host || this.host.contains(next))) return;

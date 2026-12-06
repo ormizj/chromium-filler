@@ -336,7 +336,26 @@ export const BIND_TEXT = {
   openOptions: 'Add it in Options',
   /** Heard after the chip's own words, never seen: what pressing it does. */
   chipHint: ', choose what fills this box',
+  searchPlaceholder: 'Search your details',
+  searchLabel: 'Search what fills this box',
 } as const;
+
+/**
+ * The line under the field menu's items, when it is not showing everything: how many
+ * more there are and that typing finds them, or that nothing matches. Nothing when
+ * every value is on show.
+ */
+export function bindMenuHint(view: { items: readonly unknown[]; hidden: number; searched: boolean }): string | undefined {
+  if (view.searched) {
+    if (!view.items.length) return 'Nothing of yours matches.';
+    return view.hidden ? `${view.hidden} more match — keep typing.` : undefined;
+  }
+  if (!view.hidden) return undefined;
+  const details = view.hidden === 1 ? 'detail' : 'details';
+  return view.items.length
+    ? `${view.hidden} more ${details} — type to find one.`
+    : `Type to find one of your ${view.hidden} ${details}.`;
+}
 
 
 /* ---------------- A phone number in parts ---------------- */

@@ -116,6 +116,20 @@
   font-size: var(--text-xs);
 }
 
+.cf-bmenu .cf-search-wrap {
+  margin: 0 var(--space-1) var(--space-1);
+}
+
+.cf-bmenu-hint {
+  margin: var(--space-1) var(--space-3) var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.cf-bmenu-hint[hidden] {
+  display: none;
+}
+
 button.cf-btn.cf-bitem {
   width: 100%;
   flex-direction: column;

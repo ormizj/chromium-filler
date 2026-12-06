@@ -29,7 +29,7 @@ import {
   fieldLabel, fieldValue, isDerivedField, isLearnedField, newCustomField, setFieldValue,
 } from '../shared/profileFields';
 import { isPhoneField } from '../shared/phoneParts';
-import { fieldRecency, newLessonId, recordHits, sameSignature, teach } from '../shared/lessons';
+import { chosenRecency, newLessonId, recordHits, sameSignature, teach } from '../shared/lessons';
 import { narrowSignature, uniqueSignature } from '../shared/inputSignature';
 import { answerName, decideLearning, learningPolicy, normalizeAnswer, type Decision } from '../shared/learning';
 import { bindChoices } from '../shared/binding';
@@ -419,13 +419,15 @@ class Controller {
     return narrow ? narrowSignature(parts, index, host) : uniqueSignature(parts, index, host);
   }
 
-  private async storeLesson(cand: Candidate, signature: InputSignature, target: LessonTarget, id: string): Promise<void> {
+  /** `chosen`: a pick from the field chip — what its menu lists as recent. */
+  private async storeLesson(cand: Candidate, signature: InputSignature, target: LessonTarget, id: string, chosen = false): Promise<void> {
     const host = hostOf(location.href);
     this.lessons = await mutateLessons((list) => teach(list, {
       signature,
       target,
       label: cand.question || 'Unlabelled field',
       taughtOn: host,
+      ...(chosen ? { chosen: true as const } : {}),
     }, Date.now(), id));
   }
 
@@ -474,11 +476,9 @@ class Controller {
     };
     const docs = { cv: this.cvFile?.name, cover: this.coverFile?.name };
     return {
-      choices: bindChoices(this.profile, cand.kind, docs, fits, {
-        phoneBox: isPhoneField(now.row?.field),
-        recency: fieldRecency(this.lessons),
-      }),
+      choices: bindChoices(this.profile, cand.kind, docs, fits, { phoneBox: isPhoneField(now.row?.field) }),
       current: now.ignored ? undefined : now.row?.field,
+      recent: chosenRecency(this.lessons),
     };
   }
 
@@ -497,7 +497,7 @@ class Controller {
     // menu is where it is changed.
     if ('field' in target) this.nameChoice({ verb: 'remembered', label: fieldLabel(this.profile, target.field) });
     this.learning = this.learning
-      .then(() => this.storeLesson(now.cand, signature, target, id))
+      .then(() => this.storeLesson(now.cand, signature, target, id, true))
       .catch((e) => console.warn(LOG, 'could not remember the field chosen', e));
   }
 

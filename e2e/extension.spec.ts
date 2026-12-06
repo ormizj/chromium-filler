@@ -166,6 +166,16 @@ function menuItem(page: Page, label: string | RegExp): Locator {
   return page.locator('#chromium-filler-bind-host .cf-bmenu button', { hasText: label });
 }
 
+/**
+ * Choose a value in the open field menu, the way a user reaches one that is not
+ * listed: a long menu shows only recent picks, so type its name into the search first.
+ */
+async function choose(page: Page, label: string): Promise<void> {
+  const search = page.locator('#chromium-filler-bind-host .cf-search');
+  if (await search.count()) await search.fill(label);
+  await menuItem(page, label).first().click();
+}
+
 /** The report row whose question is `question`. */
 function row(page: Page, question: string | RegExp) {
   return page.locator('.cf-report .cf-row', { has: page.locator('.cf-field b', { hasText: question }) });
@@ -683,7 +693,7 @@ test('Field chip: a question it did not know is bound to one of your details —
     await page.locator('#q-more').click();
     await expect(fieldChip(page).locator('.cf-bchip-text')).toHaveText(BIND_TEXT.setField);
     await fieldChip(page).click();
-    await menuItem(page, 'Additional information').click();
+    await choose(page, 'Additional information');
     await expect(page.locator('#q-more')).toHaveValue('Available from March.');
     await expect(fieldChip(page)).toBeHidden();
     expect((await lessonFor('Tell us more about yourself')).target).toEqual({ field: 'additionalInfo' });
@@ -709,7 +719,7 @@ test('Field chip: moving the local phone box to the international number replace
     await expect(fieldChip(page).locator('.cf-bchip-text')).toHaveText('Phone (local)');
     await fieldChip(page).click();
     await expect(menuItem(page, 'Phone (local)')).toHaveAttribute('aria-checked', 'true');
-    await menuItem(page, 'Phone (international)').click();
+    await choose(page, 'Phone (international)');
     await expect(page.locator('#q-local-phone')).toHaveValue('+1 555 123 4567');
     expect((await lessonFor('Local phone')).target).toEqual({ field: 'phone' });
     expect((await readProfile()).values.phoneLocal).toBe('020 7946 0958');
@@ -755,28 +765,47 @@ test('Field chip: "Something else…" takes a wrong fill out, and learns what yo
   }
 });
 
-test('Field chip: the field chosen last is first in the menu', async () => {
+test('Field chip: a long menu leads with your own picks — never what was learned from typing — and searches the rest', async () => {
   await clearLearning();
   const page = await context.newPage();
   try {
     await page.goto(urlFor('questions'));
     await expect(page.locator('#q-local-phone')).toHaveValue('020 7946 0958', { timeout: 20_000 });
-    const first = page.locator('#chromium-filler-bind-host .cf-bmenu [role="menuitemradio"]').first();
+    const listed = page.locator('#chromium-filler-bind-host .cf-bmenu [role="menuitemradio"]');
+    const search = page.locator('#chromium-filler-bind-host .cf-search');
+    const hint = page.locator('#chromium-filler-bind-host .cf-bmenu-hint');
+
+    // An answer learned from typing is no pick.
+    await answer(page.locator('#q-notice'), '1 month');
+    await expect(page.locator('.cf-pill-text')).toHaveText('Remembered · Notice period');
 
     await page.locator('#q-more').click();
     await fieldChip(page).click();
-    await expect(first).not.toContainText('Phone (international)');
+    await expect(search).toBeFocused();
+    await expect(listed).toHaveCount(0);
+    await expect(hint).toHaveText(/^Type to find one of your \d+ details\.$/);
+    // Part of a value finds it; Enter takes it.
+    await search.fill('7946');
+    await expect(listed).toHaveCount(1);
+    await expect(listed.first()).toContainText('Phone (local)');
     await page.keyboard.press('Escape');
+    await expect(search).toHaveValue('');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#q-more')).toBeFocused();
     await page.keyboard.press('Escape');
 
     await page.locator('#q-local-phone').click();
     await fieldChip(page).click();
-    await menuItem(page, 'Phone (international)').click();
+    await search.fill('international');
+    await page.keyboard.press('Enter');
     await expect.poll(async () => (await lessonFor('Local phone'))?.target).toEqual({ field: 'phone' });
+    expect((await lessonFor('Local phone')).chosen).toBe(true);
+    await expect(page.locator('#q-local-phone')).toBeFocused();
 
     await page.locator('#q-more').click();
     await fieldChip(page).click();
-    await expect(first).toContainText('Phone (international)');
+    await expect(listed).toHaveCount(1);
+    await expect(listed.first()).toContainText('Phone (international)');
   } finally {
     if (!page.isClosed()) await page.close();
     await clearLearning();

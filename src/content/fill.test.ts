@@ -26,6 +26,18 @@ describe('fillTextField', () => {
     expect(blurred).not.toHaveBeenCalled();
   });
 
+  it('writes into the box the user is in without taking them out of it', () => {
+    document.body.innerHTML = '<input id="mine">';
+    const mine = document.getElementById('mine') as HTMLInputElement;
+    mine.focus();
+    const blurred = vi.fn();
+    mine.addEventListener('blur', blurred);
+    expect(fillTextField(mine, '+1 555 123 4567')).toBe(true);
+    expect(mine.value).toBe('+1 555 123 4567');
+    expect(document.activeElement).toBe(mine);
+    expect(blurred).not.toHaveBeenCalled();
+  });
+
   it('sets an input value and dispatches bubbling input + change events', () => {
     const root = mount(`<input id="email" />`);
     const el = root.querySelector('input')!;

@@ -52,9 +52,10 @@ store.
   already running on the seed's newest waiting batch: the popup's queue block with
   Skip · Stop, Options' panel with Stop queue (the mock's `seedQueue`).
 - **`page=bind`** is the field chip beside a box on a fake posting, and its menu:
-  `&state=closed` (a recognised box), `open` (its menu, the recent choices first),
-  `new` ("Set field", dashed), `ignored` ("Not filled here") and `empty` (nothing
-  in the profile fits). Reachable on a real page only by clicking into a box.
+  `&state=closed` (a recognised box), `open` (its menu: the search, what fills the
+  box, the recent picks and "n more details"), `new` ("Set field", dashed), `ignored`
+  ("Not filled here"), `empty` (nothing in the profile fits), `search` ("lon" typed)
+  and `long` (no picks yet: the search and its hint alone). Reachable on a real page only by clicking into a box.
 - **`page=options`** takes `&state=profile|answers|questions|also-asked|wont-fill`
   (the Profile and Questions tabs' sections, via the same `#tab&at=` deep links the
   extension uses), `answers-long` and `questions-long` (a seed of their own,
@@ -278,7 +279,9 @@ but no row ever moves under the eye reading the list.
 **Never take the focus from the user.** `fillTextField` visits a box (focus, write,
 blur) for the site's own validation — but not while the focus is in another box: a
 re-check after a lesson is learned would otherwise pull the focus out of the box the
-user just moved to, and blur it mid-answer.
+user just moved to, and blur it mid-answer — nor while the focus is in *that* box (a
+field-chip pick writes into the box the user is in; they stay in it). The field menu's
+search counts as a box (`deepActiveElement`), so nothing fills behind it with a visit.
 
 **Never write over an answer.** The engine fills only inputs where `hasValue` is
 false (a select whose selected option is a prompt counts as empty — `isPromptOption`: the first option, disabled, punctuation only, or starting with a prompt word once its dashes are gone, "-- Select --", "בחר"), and marks an
@@ -525,13 +528,21 @@ the ink name chips, which cannot be pressed.
   fields for a tick box, values with a matching option (`optionFor`/`radioFor`) for
   a select or radio group, every detail with a value otherwise — then
   "Something else…". Nothing fits → a pointer at Options.
-- **Recent first**: the fields the user chose most recently lead the menu, the rest
-  follow in reading order. "Chose" is read off the lessons (`lessons.fieldRecency`:
-  the newest `createdAt` per target field) — every chip pick and every link or new
-  answer learned from typing is a lesson dated when it was taught — so the order
-  needs no storage of its own and syncs with the lessons. Fills are not choices: hits
-  never move a field. A first answer saved into an empty detail and an update to a
-  learned answer leave no new lesson, and do not move it either.
+- **What it shows** (`menuView`, pure): up to `ALL_SHOWN_UP_TO` (6) values, all of
+  them — what fills the box first, then the recent picks, then reading order. More
+  than that, and only what fills the box and up to `RECENT_SHOWN` recent picks are
+  listed, under a **search box** (`.cf-search`, primitives.css) that finds any value
+  by its name or any part of its whole value (`matchesQuery`, up to
+  `RESULTS_SHOWN`); the line under the items (`bindMenuHint`) says how many more
+  there are, or that nothing matches. The search takes the focus as the menu opens
+  on a fine pointer, never on a phone (a keyboard over the list). Arrows walk the
+  search and the items, Enter in the search takes the first, Escape clears the query,
+  then closes the menu with the focus back in the box; a pick puts it back there too.
+- **Recent means picked here**: a lesson made by a chip pick carries `chosen: true`
+  (`Controller.bindInput` → `storeLesson`), and `lessons.chosenRecency` lists the
+  fields of those, the newest `createdAt` first — so the order needs no storage of
+  its own and syncs with the lessons. An answer learned from typing is not a pick,
+  and fills (hits) never move a field.
 - **A pick** (`Controller.bindInput`): a lesson for that input, through
   `signatureFor` (the deciding lesson's signature, else `uniqueSignature`) and the
   learning chain; `engine.bind` shows it in place and writes **only into a box that
@@ -550,7 +561,10 @@ the ink name chips, which cannot be pressed.
   and what the user commits next is learned by the one rule under the same signature,
   replacing the `ignore`. Left blank, "Won't fill" stands.
 - **Out of the page's way**: a shadow host (`BIND_HOST_ID`, in `OWN_SELECTOR`)
-  holding `type="button"` buttons and no form control; appended inside the box's
+  holding `type="button"` buttons and, in a long menu, one `type="search"` box in no
+  form (never a candidate; the engine skips our hosts anyway); `input`, `focusin` and
+  key events stop at the host, and the engine's `onActivity` ignores our own UI, so a
+  key typed in the search is never a move into a box; appended inside the box's
   `dialog`/`[role=dialog]`/`[aria-modal]` when it has one (click-outside handlers,
   focus traps and the top layer then count it as inside); pointer and key events
   stopped at the host; position corrected when a transformed ancestor re-bases
@@ -1376,7 +1390,9 @@ deep-links there rather than carrying a copy, and `CONCEPT_HELP.syncClient` says
   pill (`FillerModal.minimize`); destroying it left "Reset & Re-run" as the only
   way back, which wipes every field just filled.
 - **Every mark the extension draws on the host page carries an `OWN_SELECTOR`
-  attribute and contains no form control.** `fieldTags.ts`'s chips, the queue
+  attribute and contains no form control the engine could fill** — the field menu's
+  one `type="search"` box, in a shadow root and no form, is the only control of any
+  kind. `fieldTags.ts`'s chips, the queue
   chip and the field chip are in the page's DOM; without `TAG_ATTR`/`QUEUE_CHIP_HOST_ID`/`BIND_HOST_ID` in
   `extensionUi.ts` they would be — if one ever wrapped an `<input>` — a candidate
   for the engine to fill. `pointer-events: none` is the

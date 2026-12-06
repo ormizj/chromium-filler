@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Lesson } from './types';
-import { dropField, fieldRecency, forget, lessonsFor, recordHits, sameSignature, teach } from './lessons';
+import { chosenRecency, dropField, forget, lessonsFor, recordHits, sameSignature, teach } from './lessons';
 
 const base = (over: Partial<Lesson> = {}): Lesson => ({
   id: 'l1',
@@ -64,22 +64,36 @@ describe('forget / recordHits / lessonsFor / dropField', () => {
   });
 });
 
-describe('fieldRecency', () => {
-  it('dates each field by the newest lesson to it, and leaves set-aside questions out', () => {
-    const out = fieldRecency([
-      base({ id: 'a', target: { field: 'email' }, createdAt: 3 }),
-      base({ id: 'b', target: { field: 'email' }, createdAt: 7 }),
-      base({ id: 'c', target: { field: 'c_notice' }, createdAt: 5 }),
-      base({ id: 'd', target: { ignore: true }, createdAt: 9 }),
+describe('chosenRecency', () => {
+  it('lists the fields picked in the field chip, newest pick first', () => {
+    const out = chosenRecency([
+      base({ id: 'a', target: { field: 'email' }, createdAt: 3, chosen: true }),
+      base({ id: 'b', target: { field: 'email' }, createdAt: 7, chosen: true }),
+      base({ id: 'c', target: { field: 'c_notice' }, createdAt: 9, chosen: true }),
+      base({ id: 'd', target: { ignore: true }, createdAt: 11, chosen: true }),
     ]);
-    expect([...out.entries()]).toEqual([['email', 7], ['c_notice', 5]]);
+    expect(out).toEqual(['c_notice', 'email']);
+  });
+
+  it('only the user\'s own picks: what was learned from typing is not a choice', () => {
+    const out = chosenRecency([
+      base({ id: 'a', target: { field: 'email' }, createdAt: 3, chosen: true }),
+      base({ id: 'b', target: { field: 'phone' }, createdAt: 8 }),
+    ]);
+    expect(out).toEqual(['email']);
   });
 
   it('counts choices, not fills: a lesson\'s hits never move its field up', () => {
-    const out = fieldRecency([
-      base({ id: 'a', target: { field: 'email' }, createdAt: 3, hits: 100 }),
-      base({ id: 'b', target: { field: 'phone' }, createdAt: 4, hits: 0 }),
+    const out = chosenRecency([
+      base({ id: 'a', target: { field: 'email' }, createdAt: 3, hits: 100, chosen: true }),
+      base({ id: 'b', target: { field: 'phone' }, createdAt: 4, hits: 0, chosen: true }),
     ]);
-    expect(out.get('phone')! > out.get('email')!).toBe(true);
+    expect(out).toEqual(['phone', 'email']);
+  });
+
+  it('teach keeps a pick marked as one', () => {
+    const out = teach([], { signature: { question: 'x', kind: 'text' }, target: { field: 'email' }, label: 'X', chosen: true }, 5, 'n1');
+    expect(out[0].chosen).toBe(true);
+    expect(teach([], { signature: { question: 'x', kind: 'text' }, target: { field: 'email' }, label: 'X' }, 5, 'n1')[0]).not.toHaveProperty('chosen');
   });
 });

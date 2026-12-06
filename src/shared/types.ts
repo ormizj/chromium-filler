@@ -193,6 +193,8 @@ export interface Lesson {
   createdAt: number;
   /** How many pages it has filled since. */
   hits: number;
+  /** Picked by the user in the field chip — what the chip's menu lists as recent. */
+  chosen?: true;
 }
 
 /**
