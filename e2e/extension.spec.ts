@@ -2119,7 +2119,7 @@ test('Options: the postings list shows ten, newest first, and Show more adds ten
   await onExtensionPage(async (page) => {
     await page.click('#tab-queue');
     await showSection(page, 'postings-section');
-    await expect(page.locator('#seg-n-postings')).toHaveText('25');
+    await expect(page.locator('#url-filters button:has-text("All") .cf-count')).toHaveText('25');
     await expect(page.locator('#urls-list li')).toHaveCount(10);
     // The last one added is at the top.
     await expect(page.locator('#urls-list li a').first()).toHaveText('many.example/jobs/24');
@@ -2211,19 +2211,19 @@ test('Options: Clean up previews what a keyword takes, keeps an unticked row, an
     await expect(page.locator('#cleanup-confirm-label')).toHaveText(/^Remove 1 posting from the queue\?/);
     await page.click('#cleanup-cancel');
     await expect(page.locator('#cleanup-confirm')).toBeHidden();
-    await expect(page.locator('#seg-n-postings')).toHaveText('4');
+    await expect(page.locator('#url-filters button:has-text("All") .cf-count')).toHaveText('4');
 
     await page.click('#cleanup-remove');
     await page.click('#cleanup-really');
     await expect(page.locator('#cleanup-result-text')).toHaveText('Removed 1 posting');
-    await expect(page.locator('#seg-n-postings')).toHaveText('3');
+    await expect(page.locator('#url-filters button:has-text("All") .cf-count')).toHaveText('3');
     expect(await statusOf('https://www.linkedin.com/jobs/view/1')).toBe('deleted');
     expect(await statusOf('https://www.linkedin.com/jobs/view/2')).toBe('done');
     // The kept row is still there, still unticked.
     await expect(page.locator('#cleanup-list li', { hasText: 'view/2' }).locator('input')).not.toBeChecked();
 
     await page.click('#cleanup-undo');
-    await expect(page.locator('#seg-n-postings')).toHaveText('4');
+    await expect(page.locator('#url-filters button:has-text("All") .cf-count')).toHaveText('4');
     await expect(page.locator('#cleanup-result')).toBeHidden();
   });
   // Back as it was, in its place: the Undo is not a re-add dated now.

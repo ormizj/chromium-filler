@@ -679,7 +679,7 @@ close), `queueStateText`, `queueChipText(done, total, batchName)`, `batchName`.
   in and out of a long tab**: every tab opens on a **section switch** (`.seg`, a
   `role=tablist` of `.seg-btn`s spanning the section) that shows **one view at a
   time** — Queue: Queue (stats, session, Add to the queue, and the Getting started
-  card under the switch) · Postings n · Clean up; Profile: Details · Documents · Answers n;
+  card under the switch) · Postings · Clean up; Profile: Details · Documents · Answers n;
   Questions: Also asked as n · Won't fill n; Settings: Behavior · Queue tabs · Review
   card; Sync: Sync · Backup; Help: How it works · Setting up sync —
   so the way back is the same one press as the way there — a jump row that only went
@@ -734,7 +734,7 @@ close), `queueStateText`, `queueChipText(done, total, batchName)`, `batchName`.
   tombstones in one `mutateJobUrls` (`deleteUrls`) and shows "Removed n postings" with
   an Undo, held like `#add-result` (`holdableResult`). Filter state lives in module
   variables: `renderQueue` redraws the view on every storage change.
-- **Counts** beside a label — the section switch's "Postings 413", "Won't fill 2",
+- **Counts** beside a label — the section switch's "Answers 25", "Won't fill 2",
   the filter chips' "All 9" — are the shared soft badge `.cf-count`
   (primitives.css): an inset pill with a hairline and tabular figures, turning to
   paper with accent figures inside a chosen control (`[aria-selected]`/

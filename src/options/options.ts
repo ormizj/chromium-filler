@@ -1947,7 +1947,6 @@ async function renderQueue(): Promise<void> {
   renderAddTarget(list, choices.addTarget);
   await renderSession(list);
 
-  setSegCount('seg-n-postings', visibleUrls(list).length);
   renderCleanup(list);
   const shown = visibleEntries(list);
   const page = shown.slice(0, shownCount);
