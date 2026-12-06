@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { FillEngine, IDLE_STOP_MS, SETTLE_MS, WAKE_THROTTLE_MS, type EngineDeps, type UserAnswer } from './fillEngine';
+import { FillEngine, GROUP_SETTLE_MS, IDLE_STOP_MS, SETTLE_MS, WAKE_THROTTLE_MS, type EngineDeps, type UserAnswer } from './fillEngine';
 import type { Lesson, Profile } from '../shared/types';
 import { isDisplayed } from '../shared/visible';
 
@@ -715,6 +715,61 @@ describe('FillEngine — a page that changes without a mutation', () => {
     vi.advanceTimersByTime(SETTLE_MS);
     expect(spy).not.toHaveBeenCalled();
     e.stop();
+  });
+});
+
+describe('FillEngine — our own fill is never the user\'s answer', () => {
+  it('a radio or tick box set by click() fires a change Chromium calls trusted: it is ignored', () => {
+    document.body.innerHTML = `<fieldset><legend>Sponsorship</legend>
+      <label><input type="radio" name="v" value="Yes"> Yes</label><label><input type="radio" name="v" value="No"> No</label></fieldset>`;
+    const onAnswer = vi.fn();
+    // Every event counts as the user's, as a trusted one would.
+    const e = engine({ onAnswer, isUserEvent: () => true });
+    e.start();
+    e.sweep();
+    expect(document.querySelector<HTMLInputElement>('input[value="No"]')!.checked).toBe(true);
+    expect(onAnswer).not.toHaveBeenCalled();
+    expect(e.rows).toHaveLength(1);
+    expect(e.rows[0].filled).toBe(true);
+    expect(e.rows[0].answered).toBeFalsy();
+    e.stop();
+  });
+});
+
+describe('FillEngine — a group of tick boxes', () => {
+  it('learns the boxes ticked once the ticking stops — one answer, not three', () => {
+    vi.useFakeTimers();
+    try {
+      document.body.innerHTML = `<label for="fn">First name</label><input id="fn">
+        <fieldset><legend>Languages</legend>
+          <label><input type="checkbox" name="l" id="en"> English</label>
+          <label><input type="checkbox" name="l" id="fr"> French</label>
+          <label><input type="checkbox" name="l" id="he"> Hebrew</label></fieldset>`;
+      const onAnswer = vi.fn();
+      const e = engine({ onAnswer });
+      e.start();
+      e.sweep();
+      for (const id of ['en', 'he']) {
+        $(id).checked = true;
+        $(id).dispatchEvent(user('change'));
+      }
+      expect(onAnswer).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(GROUP_SETTLE_MS);
+      expect(onAnswer).toHaveBeenCalledTimes(1);
+      expect(onAnswer).toHaveBeenCalledWith(expect.objectContaining({ answer: 'English\nHebrew' }));
+      e.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('fills a group from an answer of several choices', () => {
+    document.body.innerHTML = `<fieldset><legend>Languages</legend>
+      <label><input type="checkbox" name="l" id="en"> English</label>
+      <label><input type="checkbox" name="l" id="he"> Hebrew</label></fieldset>`;
+    profile = { ...profile, customFields: [{ id: 'c_l', label: 'Languages', kind: 'choices', value: 'Hebrew', keywords: [] }] };
+    engine().sweep();
+    expect([$('en').checked, $('he').checked]).toEqual([false, true]);
   });
 });
 

@@ -64,11 +64,32 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
       + 'pill says what it remembered, with an Undo. A detail you left empty takes your first '
       + 'answer, but one you have saved is never changed from a page — typing over it gives '
       + 'that question its own answer instead. An answer it remembered follows the next one '
-      + 'you give. Long text and tick boxes are never kept, and neither is anything typed on '
-      + 'a page where it recognised nothing. New answers it remembered are under Profile → Your '
+      + 'you give. Tick boxes and long answers follow their own two settings. Nothing typed on '
+      + 'a page where it recognised nothing is kept. New answers it remembered are under Profile → Your '
       + 'answers; the questions it linked to your details, and the ones it leaves to you, are on '
       + 'the Questions tab.',
     when: 'Turn it off to keep it from remembering anything new.',
+  },
+  learnTickBoxes: {
+    title: 'Remember tick boxes',
+    short: 'A box you tick is ticked again where the same question is asked.',
+    body: 'A tick box is remembered for its own question, word for word — never because another '
+      + 'box also said yes. Tick “I can work weekends” and the next form asking exactly that has '
+      + 'it ticked; untick a box that was ticked for you and it is left unticked next time. A '
+      + 'group of boxes (“Which languages do you speak?”) keeps the boxes you ticked, as one '
+      + 'answer under Profile → Your answers. Consent boxes are remembered like any other: you '
+      + 'still submit the form yourself.',
+    when: 'Turn it off if you would rather tick every box yourself.',
+  },
+  learnLongAnswers: {
+    title: 'Remember long answers',
+    short: 'A paragraph you write is offered again where the same question is asked.',
+    body: 'An answer written in a big box — “Why do you want to work here?”, a short bio — is '
+      + 'remembered for that question, like a short one, and is under Profile → Your answers to '
+      + 'read and change. Editing your cover letter or additional information after it was filled '
+      + 'is not remembered: that is the letter tailored for one employer, and your saved one stays '
+      + 'as it is.',
+    when: 'Turn it off if your long answers are different for every employer.',
   },
   offerFieldMenu: {
     title: 'Show a field menu in the box you click',

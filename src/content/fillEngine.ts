@@ -41,7 +41,7 @@ import { readAnswer } from './answer';
 import { isExtensionUi } from './extensionUi';
 import { normalizeAnswer } from '../shared/learning';
 import {
-  clearHighlights, fillCheckbox, fillFileInput, fillRadioGroup, fillTextField, hasValue, highlight,
+  clearHighlights, fillCheckbox, fillCheckboxGroup, fillFileInput, fillRadioGroup, fillTextField, hasValue, highlight,
   unhighlight,
 } from './fill';
 import { settler, watchPageChange } from './pageChange';
@@ -160,6 +160,8 @@ export interface EngineDeps {
   skipFilesOnForm?(): boolean;
   /** Read the forms inside web components' shadow roots. Absent: on. */
   webComponents?(): boolean;
+  /** Take a group of tick boxes as one question (while tick boxes are learned). Absent: on. */
+  tickGroups?(): boolean;
   /** Work the dropdowns a site drew — list buttons, typeaheads, datalists. Absent: on. */
   dropdowns?(): boolean;
   /** How long a drawn list may take to open. Injectable for tests. */
@@ -185,6 +187,9 @@ interface Entry {
 function isDropdown(cand: Candidate): boolean {
   return cand.kind === 'listbox' || !!cand.dropdown;
 }
+
+/** How long a group of tick boxes rests before its ticks are learned as one answer. */
+export const GROUP_SETTLE_MS = 1_200;
 
 /** How long after a press on a drawn list's option the widget has taken it. */
 const PICK_SETTLE_MS = 300;
@@ -241,6 +246,12 @@ export class FillEngine {
   /** We are writing into a box — its focus and blur are ours, never the user's. */
   private writing = false;
   /**
+   * Inside one of our own synchronous writes. A radio or tick box is set by `click()`,
+   * and the `input`/`change` the browser fires for it are *trusted* in Chromium — they
+   * are our fill, never the user's answer.
+   */
+  private ownWrite = false;
+  /**
    * A sweep after the page settles, for changes no mutation reports: what a press, a
    * `change`, a finished transition or a resize revealed (`:checked ~ .step` CSS, a
    * popover, an iframe that was `display: none`).
@@ -257,6 +268,7 @@ export class FillEngine {
   private queuedDropdowns = new Set<Entry>();
   /** Waiting for the user to leave the box they are in. */
   private deferredDropdowns = new Map<Entry, { field: FieldId; over: boolean }>();
+  private groupTimers = new Map<Entry, ReturnType<typeof setTimeout>>();
   /** The dropdown the user last pressed or moved into — where an option pressed belongs. */
   private lastDropdown?: { el: HTMLElement; at: number };
 
@@ -308,6 +320,8 @@ export class FillEngine {
     window.removeEventListener('resize', this.onReveal);
     document.removeEventListener('visibilitychange', this.onVisibility);
     this.settle.cancel();
+    for (const t of this.groupTimers.values()) clearTimeout(t);
+    this.groupTimers.clear();
     this.started = false;
     for (const detach of this.roots.values()) detach();
     this.roots.clear();
@@ -419,10 +433,25 @@ export class FillEngine {
    * own fills, which focus and blur each box, dispatch an *untrusted* one.
    */
   private onChange = (e: Event): void => {
-    if (!this.isUser(e)) return;
+    if (!this.isUser(e) || this.ownWrite) return;
     const el = origin(e);
-    if (el && !isEditable(el)) this.commit(el);
+    if (!el || isEditable(el)) return;
+    const entry = this.entryForElement(el);
+    if (entry?.cand.kind === 'checkboxes') this.commitGroupSoon(entry);
+    else this.commit(el);
   };
+
+  /**
+   * A group of tick boxes is answered box by box: learn once the ticking stops, so
+   * three ticks are one answer, not three.
+   */
+  private commitGroupSoon(entry: Entry): void {
+    clearTimeout(this.groupTimers.get(entry));
+    this.groupTimers.set(entry, setTimeout(() => {
+      this.groupTimers.delete(entry);
+      if (entry.cand.el.isConnected) this.commit(entry.cand.el);
+    }, GROUP_SETTLE_MS));
+  }
 
   /**
    * A contenteditable has no `change`: remember its text as focus arrives… And say
@@ -486,11 +515,11 @@ export class FillEngine {
 
   /** Only a *trusted* event is the user — our own fills dispatch untrusted ones. */
   private onUserInput = (e: Event): void => {
-    if (!this.isUser(e)) return;
+    if (!this.isUser(e) || this.ownWrite) return;
     const el = origin(e);
     if (!el) return;
     this.touched.add(el);
-    if (el instanceof HTMLInputElement && el.type === 'radio') {
+    if (el instanceof HTMLInputElement && (el.type === 'radio' || el.type === 'checkbox')) {
       const entry = this.seen.get(el) ?? this.entryForElement(el);
       if (entry && entry !== 'skip') entry.cand.group?.forEach((r) => this.touched.add(r));
     }
@@ -504,7 +533,7 @@ export class FillEngine {
   /** One pass over the page. Returns how many inputs it had not seen before. */
   sweep(): number {
     this.listenInRoots();
-    const all = collectCandidates(document, { visible: this.deps.visible, known: this.candidates, deep: this.deep, dropdowns: this.dropdowns });
+    const all = collectCandidates(document, { visible: this.deps.visible, known: this.candidates, deep: this.deep, dropdowns: this.dropdowns, tickGroups: this.tickGroups });
     for (const c of all) this.remember(c);
     const fresh = all.filter((c) => !this.seen.has(c.el));
     const first = !this.swept;
@@ -593,6 +622,10 @@ export class FillEngine {
       out.add(e.row.field);
     }
     return out;
+  }
+
+  private get tickGroups(): boolean {
+    return this.deps.tickGroups?.() !== false;
   }
 
   /** Whether to work the dropdowns a site drew (`fillDropdowns`). */
@@ -790,10 +823,12 @@ export class FillEngine {
   /** Put a field's value into a candidate. Returns whether it went in. */
   private write(field: FieldId, cand: Candidate): boolean {
     this.writing = true;
+    this.ownWrite = true;
     try {
       return this.writeValue(field, cand);
     } finally {
       this.writing = false;
+      this.ownWrite = false;
     }
   }
 
@@ -809,6 +844,7 @@ export class FillEngine {
     if (value == null) return false;
     if (cand.kind === 'radio') return fillRadioGroup(cand.group ?? [el as HTMLInputElement], value);
     if (cand.kind === 'checkbox') return fillCheckbox(el as HTMLInputElement, value);
+    if (cand.kind === 'checkboxes') return fillCheckboxGroup(cand.group ?? [], value);
     return fillTextField(el, value, { field, country: fieldValue(profile, 'country'), lists: this.dropdowns });
   }
 
@@ -828,7 +864,7 @@ export class FillEngine {
   private ensureEntry(el: HTMLElement): Entry | undefined {
     const existing = this.entryForElement(el);
     if (existing) return existing;
-    const all = collectCandidates(document, { visible: () => true, known: this.candidates, deep: this.deep, dropdowns: this.dropdowns });
+    const all = collectCandidates(document, { visible: () => true, known: this.candidates, deep: this.deep, dropdowns: this.dropdowns, tickGroups: this.tickGroups });
     const cand = all.find((c) => c.el === el || c.group?.includes(el as HTMLInputElement));
     if (!cand) return undefined;
     this.remember(cand);
@@ -869,7 +905,7 @@ export class FillEngine {
 
   /** Every candidate on the page — the set a new lesson's signature must be unique in. */
   allCandidates(): Candidate[] {
-    return collectCandidates(document, { visible: () => true, known: this.candidates, deep: this.deep, dropdowns: this.dropdowns });
+    return collectCandidates(document, { visible: () => true, known: this.candidates, deep: this.deep, dropdowns: this.dropdowns, tickGroups: this.tickGroups });
   }
 
   /**
@@ -1090,7 +1126,7 @@ export class FillEngine {
   private empty(entry: Entry): void {
     const { cand } = entry;
     const el = cand.el;
-    if (cand.kind === 'radio') cand.group?.forEach((r) => { r.checked = false; });
+    if (cand.kind === 'radio' || cand.kind === 'checkboxes') cand.group?.forEach((r) => { r.checked = false; });
     else if (cand.kind === 'checkbox') (el as HTMLInputElement).checked = false;
     else if (cand.kind === 'file') (el as HTMLInputElement).value = '';
     else if (el instanceof HTMLSelectElement) {

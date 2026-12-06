@@ -280,6 +280,37 @@ export function fillRadioGroup(group: HTMLInputElement[], value: string): boolea
   return pick.checked;
 }
 
+/** The choices an answer to a group of tick boxes holds: one per line. */
+export function choiceLines(value: string): string[] {
+  return value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+}
+
+/**
+ * The boxes each line of the answer names — by the rule a radio is picked by — or
+ * none at all: one line that names no box, or two lines naming one, and the group is
+ * left for the user. Never unticks.
+ */
+export function checkboxPicks(group: HTMLInputElement[], value: string): HTMLInputElement[] | undefined {
+  const lines = choiceLines(value);
+  if (!lines.length) return undefined;
+  const picks = lines.map((line) => radioFor(group, line));
+  if (picks.some((p) => !p) || new Set(picks).size !== picks.length) return undefined;
+  return picks as HTMLInputElement[];
+}
+
+export function fillCheckboxGroup(group: HTMLInputElement[], value: string): boolean {
+  const picks = checkboxPicks(group, value);
+  if (!picks) return false;
+  for (const box of picks) {
+    if (!box.checked) box.click();
+    if (!box.checked) {
+      box.checked = true;
+      dispatch(box, 'input', 'change');
+    }
+  }
+  return true;
+}
+
 const YES = /^(yes|y|true|1|on|checked|agree|i agree)$/i;
 const NO = /^(no|n|false|0|off|unchecked)$/i;
 
@@ -316,7 +347,7 @@ export function isPromptOption(opt: HTMLOptionElement, index: number): boolean {
 export function hasValue(el: HTMLElement, group?: HTMLInputElement[]): boolean {
   if (el instanceof HTMLInputElement) {
     if (el.type === 'radio') return (group ?? [el]).some((r) => r.checked);
-    if (el.type === 'checkbox') return el.checked;
+    if (el.type === 'checkbox') return group && group.length > 1 ? group.some((b) => b.checked) : el.checked;
     if (el.type === 'file') return !!el.files?.length;
     // A typeahead may empty its box and show the choice beside it.
     if (isCombobox(el)) return widgetValue(el) !== '';

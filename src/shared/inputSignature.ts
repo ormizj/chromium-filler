@@ -35,31 +35,36 @@ function stableName(name: string | null): string | undefined {
   return n || undefined;
 }
 
-function optionsOf(el: HTMLElement, kind: InputKind): string | undefined {
+function optionsOf(el: HTMLElement, kind: InputKind, boxes?: HTMLInputElement[]): string | undefined {
   let labels: string[] = [];
+  const own = (r: HTMLInputElement) =>
+    (r.labels?.length ? Array.from(r.labels).map((l) => l.textContent ?? '').join(' ') : '') || r.value;
   if (kind === 'select') {
     labels = Array.from((el as HTMLSelectElement).options)
       .filter((o) => o.value !== '' && !o.disabled)
       .map((o) => o.text);
   } else if (kind === 'radio') {
-    labels = radioGroup(el as HTMLInputElement).map((r) => {
-      const own = r.labels?.length ? Array.from(r.labels).map((l) => l.textContent ?? '').join(' ') : '';
-      return own || r.value;
-    });
+    labels = radioGroup(el as HTMLInputElement).map(own);
+  } else if (kind === 'checkboxes') {
+    labels = (boxes ?? []).map(own);
   }
   const out = labels.map(fingerprint).filter(Boolean);
   return out.length ? out.join('|') : undefined;
 }
 
-/** Read every part of an input's signature off the page. */
-export function signatureParts(el: HTMLElement): SignatureParts {
-  const kind = inputKind(el) ?? 'text';
-  const parts: SignatureParts = { question: fingerprint(questionText(el)), kind };
+/**
+ * Read every part of an input's signature off the page. `boxes`: the tick boxes of a
+ * group it leads — one question (`checkboxes`), its legend the question, not a section.
+ */
+export function signatureParts(el: HTMLElement, boxes?: HTMLInputElement[]): SignatureParts {
+  const grouped = !!boxes && boxes.length > 1;
+  const kind = grouped ? 'checkboxes' : inputKind(el) ?? 'text';
+  const parts: SignatureParts = { question: fingerprint(questionText(el, boxes)), kind };
   const name = stableName(el.getAttribute('name'));
   if (name) parts.name = name;
-  const section = sectionText(el);
+  const section = sectionText(el, grouped);
   if (section) parts.section = section;
-  const options = optionsOf(el, kind);
+  const options = optionsOf(el, kind, boxes);
   if (options) parts.options = options;
   return parts;
 }

@@ -152,13 +152,15 @@ The card's Fill again goes through `MSG.FILL_TAB` so it reaches every frame.
 
 ### What is a candidate, and what never is
 `collectCandidates` (`src/content/fieldDetect.ts`): text-like inputs, textareas,
-single selects, radio *groups* (one candidate per group), lone checkboxes, file
+single selects, radio *groups* (one candidate per group), lone checkboxes, a
+**group of checkboxes** — same name, same form, counted among the boxes *on show*
+(so a responsive page's hidden copy does not make a lone box a group) — as one
+`checkboxes` candidate holding its `group` (`tickGroups`, i.e. `learnTickBoxes`;
+off, a group is skipped: a multiple choice one value cannot answer), file
 inputs (even hidden — the real control behind a styled "Upload CV"), and
 `contenteditable` roots. The kind is read from `el.type`, which the browser has
 already normalized (`type="phone"` is the text box it draws). Never: password,
-search, hidden, submit/button types, multi-selects, a group of checkboxes (a
-multiple choice one value cannot answer — counted among the boxes *on show*, so a
-responsive page's hidden copy of the form does not make a lone box a group),
+search, hidden, submit/button types, multi-selects,
 disabled/read-only inputs, anything with a `cc-*`, `one-time-code`, `username` or
 `webauthn` autocomplete token — the password tokens (`new-password`,
 `current-password`) only when the box's own words are about a password, because
@@ -281,7 +283,11 @@ user just moved to, and blur it mid-answer.
 **Never write over an answer.** The engine fills only inputs where `hasValue` is
 false (a select whose selected option is a prompt counts as empty — `isPromptOption`: the first option, disabled, punctuation only, or starting with a prompt word once its dashes are gone, "-- Select --", "בחר"), and marks an
 input the user has typed in (a *trusted* `input`/`change` — our own fills dispatch
-untrusted events) as never to be written again. `reconsider()` (on a profile or
+untrusted events) as never to be written again. A radio or tick box is set by
+`click()`, whose `input`/`change` Chromium marks *trusted*: every event heard inside
+our own synchronous write (`ownWrite`) is ours, never the user's answer — without it
+a filled radio group learned "Yours" on the next site, and a tick box we ticked could
+not teach its untick. `reconsider()` (on a profile or
 lesson change) re-classifies only rows still open, unanswered and untouched.
 Learning never writes either: the box holds the user's answer.
 
@@ -303,15 +309,20 @@ fill's own rules (`optionFor`/`radioFor` for a select or radio group, normalized
 equality for text — or the same digits for two phone-shaped values, `samePhone`,
 so "+1 (555) 123-4567" is the stored "+1 555 123 4567" but the local number never
 equals the international one — the file name for an upload). `decideLearning`
-(`shared/learning.ts`, pure; `learningPolicy` is the one place `learnFromTyping` is
-read) applies **one rule: next time, the same question gets what the user left in
+(`shared/learning.ts`, pure; `learningPolicy` is the one place `learnFromTyping`,
+`learnTickBoxes` and `learnLongAnswers` are read) applies **one rule: next time, the same question gets what the user left in
 it.** In order:
 
-- **nothing** — the switch off, a **checkbox** (one "Yes" would tick every consent
-  box), or a box **set aside** by a lesson from an earlier page (`before.setAside`:
+- **nothing** — the switch off, or a box **set aside** by a lesson from an earlier page (`before.setAside`:
   `ignoredBy`, or an ignored row not learned on this page). Set aside *on* this page
   by what the user just did — or reopened by the field chip's "Something else…" — the
   latest answer counts instead.
+- **a lone tick box** (`decideTick`; `learnTickBoxes`, on a form only) — kept for its
+  *own* question, never linked: `readAnswer` reads `Yes`/`No`, `fieldsAnswering`
+  returns nothing, so one "Yes" never ticks every consent box. Ticked → **create** a
+  `yesNo` answer (or **update** a learned one); our tick taken off → the learned answer
+  follows to No, else `ignore`; unticked when we never ticked it → nothing (we never
+  untick).
 - **emptied after we filled it** → `ignore` ("Won't fill"). Emptying never empties the
   profile.
 - **an upload** whose file is exactly one stored document → a link to it.
@@ -325,11 +336,17 @@ it.** In order:
   **nothing** for, we did not fill it → the detail takes it (`Decision.save`,
   `Controller.saveFirstAnswer`, which re-reads the field inside `mutateProfile` and
   writes only if it is still empty; stamped, so it syncs).
+- **not on a form** (`onForm`: nothing in this frame was recognised — the field
+  chip's gate) → nothing. A contact form's "Subject" is not an application.
+- **a group of tick boxes** (`checkboxes`, `learnTickBoxes`) → **create** (or
+  **update**) a `choices` answer: the ticked boxes' labels, one per line. The engine
+  waits `GROUP_SETTLE_MS` after the last tick, so three ticks are one "Remembered".
+  `fillCheckboxGroup` ticks only when every line names exactly one box, else nothing.
 - **long text** (textarea, contenteditable, >`MAX_REMEMBERED_LENGTH` = 120
-  characters) or **not on a form** (`onForm`: nothing in this frame was recognised —
-  the field chip's gate) → nothing. A paragraph written for one employer is wrong for
-  the next, and a contact form's "Subject" is not an application. Replacing our fill
-  there changes nothing either.
+  characters; `learnLongAnswers`, up to `MAX_LONG_ANSWER`) → **create** a `longText`
+  answer, or **update** a learned one — **except** an edit of *our* fill of a saved
+  long detail (`before.longDetail`: cover letter, additional information, a long field
+  the user made), which is that letter tailored for one employer → nothing.
 - **the box held a learned answer** (`before.learnedField`) → **update** its value:
   an answer remembered from a page follows the latest one, and every question it
   fills follows with it.
@@ -538,7 +555,10 @@ the ink name chips, which cannot be pressed.
   focus traps and the top layer then count it as inside); pointer and key events
   stopped at the host; position corrected when a transformed ancestor re-bases
   `position: fixed`; `RELEASE_MS` of grace after blur, because on a phone the tap
-  that reaches the chip blurs the box first. Its hint is hidden text, not an
+  that reaches the chip blurs the box first. It appears on the focus a press gives the box,
+  *before* the press is released, so the host takes no pointer events until that
+  press ends (`letPressFinish`): a tick box's click must finish where it began, or
+  the box never ticks. Its hint is hidden text, not an
   `aria-label`, so the button never shares the box's label name.
 - Drawn by the frame that holds the box, like the name chips. An upload hidden
   behind a site's own button cannot be focused, so it has no chip.
@@ -854,7 +874,8 @@ disclosure wraps into a second column and hangs off the card.
 
 - `profile` — `values` (the 20 built-in text fields), `keywords` (extra wordings
   per built-in field), `customFields` (`CustomField`: `c_` id, label, kind
-  `text`/`longText`/`yesNo`, value, keywords). `normalizeProfile` reads any older
+  `text`/`longText`/`yesNo`/`choices` — one choice per line, a tick-box group's
+  answer — value, keywords). `normalizeProfile` reads any older
   shape (the old unused `custom` map is dropped).
 - `lessons` — `Lesson[]`: signature, target (`{field}` or `{ignore: true}`),
   label, taughtOn, hits. Hits are counted, batched, by the content script.
@@ -1279,8 +1300,11 @@ deep-links there rather than carrying a copy, and `CONCEPT_HELP.syncClient` says
   Undo. Do not bring back corrections of a saved value.
 - **Learn on a committed answer, never on a plain blur.** Our own fills focus and
   blur every box with *trusted* focus events; `change` is the signal (see
-  Learning). One rule: the same question gets what the user left in it — never long
-  text, never a tick box, never on a page where nothing was recognised. A learned
+  Learning). One rule: the same question gets what the user left in it — a tick box
+  only for its own exact question (never linked), a group as its ticked labels, long
+  text but never an edit of our saved cover letter, and nothing on a page where
+  nothing was recognised. Events heard inside our own write (`ownWrite`) are never
+  the user's, trusted or not. A learned
   answer's name is never a wording.
 - **A document goes into an upload at most once per page.** A site re-drawing its
   upload box is not a new question; filling each re-draw sent the CV over and over

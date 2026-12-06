@@ -56,6 +56,24 @@ describe('BindChip', () => {
     expect(shadow.querySelector('.cf-bmenu-title')!.textContent).toBe(BIND_TEXT.menuTitle);
   });
 
+  it('a press that brought it finishes on the box, never on the chip', () => {
+    // The press is still down when the box's focus brings the chip: a tick box's click
+    // must land on the box, wherever the chip is drawn in the meantime.
+    window.dispatchEvent(new Event('pointerdown'));
+    const { host } = setup();
+    expect(host.style.pointerEvents).toBe('none');
+    window.dispatchEvent(new Event('pointerup'));
+    return new Promise<void>((done) => setTimeout(() => {
+      expect(host.style.pointerEvents).toBe('');
+      done();
+    }, 0));
+  });
+
+  it('shown by a key, it can be pressed at once', () => {
+    const { host } = setup();
+    expect(host.style.pointerEvents).toBe('');
+  });
+
   it('a box nothing recognised wears the unset look; a recognised one does not', () => {
     const { shadow, input } = setup();
     expect(chipButton(shadow).classList.contains('unset')).toBe(false);

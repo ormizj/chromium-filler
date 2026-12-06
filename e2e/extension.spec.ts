@@ -631,6 +631,45 @@ test('Questions: the international number typed over the local one moves the box
   }
 });
 
+test('Learning: a tick box, a group of them and a long answer are remembered — and filled on another site', async () => {
+  await clearLearning();
+  const page = await context.newPage();
+  const why = 'I rebuilt our ingestion pipeline on streaming, and cut the time from event to dashboard from hours to seconds.';
+  try {
+    await page.goto(urlFor('questions'));
+    await expect(page.locator('#q-email')).toHaveValue('ada@example.com', { timeout: 20_000 });
+    // Not a detail of the user's: nothing fills it.
+    await expect(page.locator('#q-why')).toHaveValue('');
+    await page.locator('#q-weekends').check();
+    await page.locator('#lang-en').check();
+    await page.locator('#lang-he').check();
+    await answer(page.locator('#q-why'), why);
+    await expect.poll(async () => (await learnedFields()).map((f) => [f.label, f.kind, f.value]).sort(), { timeout: 10_000 })
+      .toEqual([
+        ['Describe a project you are proud of', 'longText', why],
+        ['I can work weekends', 'yesNo', 'Yes'],
+        ['Which languages do you speak?', 'choices', 'English\nHebrew'],
+      ]);
+    await page.close();
+
+    const ats = await context.newPage();
+    await ats.goto(`${HOSTS.employer}/sites/questions.html`);
+    await expect(ats.locator('#q-weekends')).toBeChecked({ timeout: 20_000 });
+    await expect(ats.locator('#lang-en')).toBeChecked();
+    await expect(ats.locator('#lang-he')).toBeChecked();
+    await expect(ats.locator('#lang-fr')).not.toBeChecked();
+    await expect(ats.locator('#q-why')).toHaveValue(why);
+    // Our tick taken off is left off next time.
+    await ats.locator('#q-weekends').uncheck();
+    await expect.poll(async () => (await learnedFields()).find((f) => f.label === 'I can work weekends')?.value, { timeout: 10_000 })
+      .toBe('No');
+    await ats.close();
+  } finally {
+    if (!page.isClosed()) await page.close();
+    await clearLearning();
+  }
+});
+
 /* ---------------- The field chip ---------------- */
 
 test('Field chip: a question it did not know is bound to one of your details — and filled on the next form', async () => {

@@ -17,21 +17,25 @@
  * answer instead; the detail stays as it is. Only an answer the extension itself
  * created from a page (`CustomField.learned`) follows what is typed later.
  *
- * Never kept: a tick box (one "Yes" would tick every consent box), long text and rich
- * text (a paragraph written for one employer is wrong for the next), and — beyond
- * linking a value the user already keeps — anything typed on a page where nothing was
- * recognised (not a form).
+ * A tick box is kept for its own question, never linked: one "Yes" would otherwise
+ * tick every consent box (`learnTickBoxes`). A group of tick boxes keeps the boxes
+ * ticked, one per line. A long answer is kept too (`learnLongAnswers`) — except an
+ * edit of our fill of a saved long detail, which is tailoring that letter for one
+ * employer. Never kept, beyond linking a value the user already keeps: anything typed
+ * on a page where nothing was recognised (not a form).
  *
  * Every decision is announced on the pill with an Undo (`content/main.ts`).
  */
 
 import type { CustomFieldKind, FieldId, InputKind, MatchConfidence, MatchSource, Settings } from './types';
 
-/** Longer than this is prose, not a reusable answer — never kept. */
+/** Longer than this is prose: kept only as a long answer (`learnLongAnswers`). */
 export const MAX_REMEMBERED_LENGTH = 120;
+/** Longer than this is not an answer to keep at all. */
+export const MAX_LONG_ANSWER = 10_000;
 
-/** Kinds whose answers are never kept as new answers: prose, files, tick boxes. */
-const NOT_REMEMBERED = new Set<InputKind>(['textarea', 'editable', 'file', 'checkbox']);
+/** Kinds whose answers are prose, kept only as long answers. */
+const PROSE = new Set<InputKind>(['textarea', 'editable']);
 
 /**
  * Answers that say too little to identify a question. "Yes" equals a dozen yes/no
@@ -47,11 +51,15 @@ const MAX_NAME_LENGTH = 80;
 export interface LearningPolicy {
   /** Remember what the user answers. */
   on: boolean;
+  /** Tick boxes too, lone ones and groups — each for its own question. */
+  tickBoxes: boolean;
+  /** Text areas, rich text and long answers too. */
+  longAnswers: boolean;
 }
 
-/** The one place the learning setting is read. */
+/** The one place the learning settings are read. */
 export function learningPolicy(settings: Settings): LearningPolicy {
-  return { on: settings.learnFromTyping };
+  return { on: settings.learnFromTyping, tickBoxes: settings.learnTickBoxes, longAnswers: settings.learnLongAnswers };
 }
 
 export interface LearnInput {
@@ -77,6 +85,8 @@ export interface LearnInput {
     setAside?: boolean;
     /** `field` is an answer remembered from a page — its value follows the latest one. */
     learnedField?: boolean;
+    /** `field` is a saved long detail — a cover letter, additional information. */
+    longDetail?: boolean;
   };
 }
 
@@ -132,8 +142,23 @@ export function samePhone(a: string, b: string): boolean {
 
 const YES_NO: Record<string, string> = { yes: 'Yes', no: 'No' };
 
-function rememberable(kind: InputKind, value: string): boolean {
-  return !NOT_REMEMBERED.has(kind) && value.trim().length > 0 && value.length <= MAX_REMEMBERED_LENGTH;
+/** Prose: a text area, rich text, or more than a short answer. */
+function isLong(kind: InputKind, value: string): boolean {
+  return PROSE.has(kind) || value.length > MAX_REMEMBERED_LENGTH;
+}
+
+/**
+ * A lone tick box, kept for its own question (its exact words): ticked is Yes. Our
+ * tick taken off is left off next time — an answer kept from a page follows it to No.
+ * One the user never had ticked for them teaches nothing unticked: we never untick.
+ */
+function decideTick(input: LearnInput, overrides: boolean): Decision {
+  const { before } = input;
+  if (!input.onForm) return {};
+  if (before.field && before.learnedField) return { update: before.field };
+  if (normalizeAnswer(input.value) === 'yes') return { create: { kind: 'yesNo', value: 'Yes' } };
+  if (!before.filled) return {};
+  return overrides ? { ignore: true, narrow: true } : { ignore: true };
 }
 
 /**
@@ -153,9 +178,11 @@ export function answerName(question: string): string {
 
 export function decideLearning(input: LearnInput, policy: LearningPolicy): Decision {
   const { kind, value, matches, before } = input;
-  if (!policy.on || kind === 'checkbox' || before.setAside) return {};
+  if (!policy.on || before.setAside) return {};
   // We wrote a value that a built-in or a wording chose — not a lesson's.
   const overrides = before.filled && before.source !== 'lesson';
+  if (kind === 'checkbox') return policy.tickBoxes ? decideTick(input, overrides) : {};
+  if (kind === 'checkboxes' && !policy.tickBoxes) return {};
   const known = (field: FieldId) => before.field === field && before.confidence === 'high';
 
   if (!value.trim()) {
@@ -182,7 +209,20 @@ export function decideLearning(input: LearnInput, policy: LearningPolicy): Decis
     return { save: before.field };
   }
 
-  if (!rememberable(kind, value) || !input.onForm) return {};
+  if (!input.onForm) return {};
+  if (kind === 'checkboxes') {
+    if (before.field && before.learnedField) return { update: before.field };
+    const create = { kind: 'choices' as const, value: value.trim() };
+    return overrides ? { create, narrow: true } : { create };
+  }
+  if (isLong(kind, value)) {
+    if (!policy.longAnswers || value.length > MAX_LONG_ANSWER) return {};
+    if (before.field && before.learnedField) return { update: before.field };
+    // Our cover letter, edited: the letter tailored for this employer, not a new answer.
+    if (before.filled && before.longDetail) return {};
+    const create = { kind: 'longText' as const, value: value.trim() };
+    return overrides ? { create, narrow: true } : { create };
+  }
 
   // An answer remembered from a page follows the latest one. A saved detail never does.
   if (before.field && before.learnedField) return { update: before.field };

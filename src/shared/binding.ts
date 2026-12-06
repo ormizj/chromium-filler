@@ -81,12 +81,14 @@ export function bindChoices(
   }
 
   const yesNo = new Set((profile.customFields ?? []).filter((f) => f.kind === 'yesNo').map((f) => f.id));
+  const several = new Set((profile.customFields ?? []).filter((f) => f.kind === 'choices').map((f) => f.id));
   const out: BindChoice[] = [];
   for (const { id, label } of fieldChoices(profile)) {
     const value = fieldValue(profile, id);
     if (value === undefined) continue;
     if (kind === 'checkbox' && !(isCustomId(id) && yesNo.has(id))) continue;
-    const choice = kind === 'select' || kind === 'radio';
+    if (kind === 'checkboxes' && !(isCustomId(id) && several.has(id))) continue;
+    const choice = kind === 'select' || kind === 'radio' || kind === 'checkboxes';
     if ((choice || kind === 'checkbox') && !fits(value, id)) continue;
     if (isPhonePart(id) && !choice && !context.phoneBox && kind !== 'tel') continue;
     out.push({ id, label, preview: previewOf(value), target: { field: id } });

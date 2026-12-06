@@ -126,7 +126,8 @@ export interface CustomField {
   createdAt?: number;
 }
 
-export type CustomFieldKind = 'text' | 'longText' | 'yesNo';
+/** `choices`: the answer to a group of tick boxes — one choice per line. */
+export type CustomFieldKind = 'text' | 'longText' | 'yesNo' | 'choices';
 
 /**
  * What a report row or a lesson can point at: one of the built-in fields, or one
@@ -139,7 +140,9 @@ export type InputKind =
   | 'text' | 'email' | 'tel' | 'url' | 'number' | 'date'
   | 'textarea' | 'select' | 'radio' | 'checkbox' | 'file' | 'editable'
   /** A button that opens a list to pick one from — a dropdown the site drew (`isListButton`). */
-  | 'listbox';
+  | 'listbox'
+  /** Tick boxes sharing a name: one question, any number of answers ("select all that apply"). */
+  | 'checkboxes';
 
 /**
  * What identifies one input well enough to recognise it again — on this page and
@@ -363,6 +366,17 @@ export interface Settings {
    * `learning.ts`.
    */
   learnFromTyping: boolean;
+  /**
+   * Remember tick boxes too: a lone one for its exact question (ticked is Yes; our tick
+   * taken off is left off), and a group's ticked boxes as one answer. Read in one place:
+   * `learningPolicy` — and the Controller asks it whether to take a group at all.
+   */
+  learnTickBoxes: boolean;
+  /**
+   * Remember long answers too — text areas, rich text, anything past a short answer —
+   * except an edit of our fill of a saved long detail. Read in one place: `learningPolicy`.
+   */
+  learnLongAnswers: boolean;
   /**
    * Clicking into a box offers a small field chip beside it — "Phone (local) ▾",
    * "Set field ▾" — whose menu says what fills that box: one of the values the user

@@ -17,8 +17,9 @@
  * does that, on the site, when they are ready.
  */
 
+import { LONG_TEXT_FIELDS } from '../shared/fieldKeys';
 import type {
-  FieldId, FieldMatch, InputSignature, LearnNote, LearnVerb, Lesson, LessonTarget, ModalLayout, Profile, Settings,
+  FieldId, FieldKey, FieldMatch, InputSignature, LearnNote, LearnVerb, Lesson, LessonTarget, ModalLayout, Profile, Settings,
 } from '../shared/types';
 import { DEFAULT_PROFILE, DEFAULT_SETTINGS } from '../shared/defaults';
 import { getState, mutateLessons, mutateProfile, setFillingOn } from '../shared/storage';
@@ -38,7 +39,7 @@ import { MSG, QUEUE_SESSION_KEY, type Message, type QueueTabState, type StatusRe
 import { FillEngine, type FocusInfo, type RowState, type UserAnswer } from './fillEngine';
 import type { Candidate } from './fieldDetect';
 import { fieldsAnswering } from './answer';
-import { clearHighlights, optionFor, radioFor } from './fill';
+import { checkboxPicks, clearHighlights, optionFor, radioFor } from './fill';
 import { BindChip, type BindMenu } from './bindChip';
 import { FillerModal, type ModalData } from './modal/modal';
 import { QueueChip } from './queueChip';
@@ -96,6 +97,16 @@ interface LearnEvent {
 }
 
 const newToken = (): string => Math.random().toString(36).slice(2, 10);
+
+/**
+ * A saved long detail — the cover letter, additional information, a long answer the
+ * user wrote in Options: edited after it was filled, it is tailored for one employer.
+ */
+function isLongDetail(profile: Profile, field: FieldId): boolean {
+  if (field === 'coverLetter' || LONG_TEXT_FIELDS.has(field as FieldKey)) return true;
+  const custom = profile.customFields?.find((f) => f.id === field);
+  return !!custom && custom.kind === 'longText' && !custom.learned;
+}
 
 class Controller {
   private profile: Profile = DEFAULT_PROFILE;
@@ -160,6 +171,8 @@ class Controller {
       skipFilesOnForm: () => this.settings.skipFilesOnForm,
       // The one reader of `readWebComponents`.
       webComponents: () => this.settings.readWebComponents,
+      // Groups of tick boxes are questions only while they are learned.
+      tickGroups: () => learningPolicy(this.settings).tickBoxes,
       // The one reader of `fillDropdowns`.
       dropdowns: () => this.settings.fillDropdowns,
     });
@@ -300,8 +313,9 @@ class Controller {
     // off the numbers the user keeps, and is never written.
     const fieldEmpty = !!a.before.field && !isDerivedField(a.before.field)
       && fieldValue(this.profile, a.before.field) === undefined;
+    const before = { ...a.before, longDetail: !!a.before.field && isLongDetail(this.profile, a.before.field) };
     const d = decideLearning(
-      { kind: a.cand.kind, value: a.answer, matches, fieldEmpty, onForm: a.onForm, before: a.before },
+      { kind: a.cand.kind, value: a.answer, matches, fieldEmpty, onForm: a.onForm, before },
       learningPolicy(this.settings),
     );
     // A question nothing knew: Undo leaves it to the user rather than back to unknown.
@@ -455,6 +469,7 @@ class Controller {
     const fits = (value: string, id: FieldId): boolean => {
       if (cand.kind === 'select') return !!optionFor(cand.el as HTMLSelectElement, value, { field: id, country });
       if (cand.kind === 'radio') return !!radioFor(cand.group ?? [cand.el as HTMLInputElement], value);
+      if (cand.kind === 'checkboxes') return !!checkboxPicks(cand.group ?? [], value);
       return true;
     };
     const docs = { cv: this.cvFile?.name, cover: this.coverFile?.name };

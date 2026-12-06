@@ -65,6 +65,8 @@ export interface CollectOptions {
   deep?: boolean;
   /** Take the dropdowns a site drew: list buttons, and typeaheads as such (`fillDropdowns`). */
   dropdowns?: boolean;
+  /** Take a group of tick boxes as one question (`learnTickBoxes`). Off: left alone. */
+  tickGroups?: boolean;
 }
 
 /**
@@ -214,20 +216,32 @@ export function collectCandidates(root: ParentNode, opts: CollectOptions = {}): 
       group = radioGroup(radio);
       for (const r of group) seenGroups.add(r);
     }
+    let candKind: InputKind = kind;
     if (kind === 'checkbox') {
-      // A group of checkboxes is a multiple choice ("Which languages do you speak?"),
-      // and one stored value cannot say which of them to tick. Left to the user.
-      const name = (el as HTMLInputElement).name;
-      const scope: ParentNode = (el as HTMLInputElement).form ?? (el.getRootNode() as ParentNode);
+      // A group of checkboxes is a multiple choice ("Which languages do you speak?"):
+      // one question, answered by any number of its boxes — or, with the setting
+      // off, left to the user.
+      const box = el as HTMLInputElement;
+      if (seenGroups.has(box)) continue;
+      const scope: ParentNode = box.form ?? (el.getRootNode() as ParentNode);
       // Only the boxes on show: a responsive page's hidden second copy of the form
       // repeats every name, and would make a lone consent box a "group".
-      const boxes = name ? Array.from(scope.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) : [];
       const shown = (b: HTMLInputElement) => b === el || visible(b) || !!shownLabel(b, visible);
-      if (boxes.filter((b) => b.name === name && shown(b)).length > 1) continue;
+      const boxes = box.name
+        ? Array.from(scope.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
+          .filter((b) => b.name === box.name && (b.form ?? null) === (box.form ?? null) && shown(b) && isUsable(b))
+        : [];
+      if (boxes.length > 1) {
+        if (!opts.tickGroups) continue;
+        group = boxes;
+        for (const b of boxes) seenGroups.add(b);
+        candKind = 'checkboxes';
+      }
     }
 
     out.push({
-      el, group, kind, question: questionText(el), parts: signatureParts(el), ...(shownBy ? { standIn: shownBy } : {}),
+      el, group, kind: candKind, question: questionText(el, group), parts: signatureParts(el, candKind === 'checkboxes' ? group : undefined),
+      ...(shownBy ? { standIn: shownBy } : {}),
       ...(opts.dropdowns && isCombobox(el) ? { dropdown: true } : {}),
     });
   }

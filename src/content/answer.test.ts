@@ -14,7 +14,7 @@ function cand(html: string) {
   const root = document.createElement('div');
   root.innerHTML = html;
   document.body.appendChild(root);
-  return collectCandidates(root, { visible: isDisplayed })[0];
+  return collectCandidates(root, { visible: isDisplayed, tickGroups: true })[0];
 }
 
 afterEach(() => { document.body.innerHTML = ''; });
@@ -29,6 +29,22 @@ describe('readAnswer', () => {
 
     const radio = cand('<fieldset><legend>Where?</legend><label><input type="radio" name="r" value="a">Tel Aviv</label><label><input type="radio" name="r" value="b" checked>Haifa</label></fieldset>');
     expect(readAnswer(radio)).toBe('Haifa');
+  });
+
+  it('reads a tick box as Yes or No — unticked is an answer too', () => {
+    const box = cand('<label><input type="checkbox" id="b"> I can work weekends</label>');
+    expect(readAnswer(box)).toBe('No');
+    (box.el as HTMLInputElement).checked = true;
+    expect(readAnswer(box)).toBe('Yes');
+  });
+
+  it('reads a group of tick boxes as the boxes ticked, one per line', () => {
+    const group = cand(`<fieldset><legend>Languages</legend>
+      <label><input type="checkbox" name="l" checked> English</label>
+      <label><input type="checkbox" name="l"> French</label>
+      <label><input type="checkbox" name="l" checked> Hebrew</label></fieldset>`);
+    expect(readAnswer(group)).toBe('English\nHebrew');
+    expect(fieldsAnswering(PROFILE, group, NO_DOCS)).toEqual([]);
   });
 
   it('a select still on its prompt holds no answer', () => {

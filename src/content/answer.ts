@@ -34,12 +34,16 @@ function radioLabel(r: HTMLInputElement): string {
 /** What the input holds now, as text. Empty when it holds nothing. */
 export function readAnswer(cand: Candidate): string {
   const el = cand.el;
+  // A tick box always answers: unticked is "No".
+  if (cand.kind === 'checkbox') return (el as HTMLInputElement).checked ? 'Yes' : 'No';
   if (!hasValue(el, cand.group)) return '';
+  if (cand.kind === 'checkboxes') {
+    return (cand.group ?? []).filter((b) => b.checked).map(radioLabel).join('\n');
+  }
   if (cand.kind === 'radio') {
     const checked = (cand.group ?? [el as HTMLInputElement]).find((r) => r.checked);
     return checked ? radioLabel(checked) : '';
   }
-  if (cand.kind === 'checkbox') return (el as HTMLInputElement).checked ? 'Yes' : 'No';
   if (cand.kind === 'file') return (el as HTMLInputElement).files?.[0]?.name ?? '';
   if (el instanceof HTMLSelectElement) return el.selectedOptions[0]?.text.trim() ?? '';
   // A dropdown the site drew: what it shows — a typeahead may empty its box.
@@ -65,7 +69,9 @@ export function fieldsAnswering(profile: Profile, cand: Candidate, docs: Docs): 
     if (docs.cover?.name === name) out.push('coverLetter');
     return out;
   }
-  if (cand.kind === 'checkbox') return [];
+  // "Yes" would link every consent box to every yes/no field: tick boxes are kept
+  // for their own question only.
+  if (cand.kind === 'checkbox' || cand.kind === 'checkboxes') return [];
 
   const raw = readAnswer(cand);
   const current = normalizeAnswer(raw);

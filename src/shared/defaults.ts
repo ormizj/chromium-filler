@@ -11,6 +11,8 @@ export const DEFAULT_SETTINGS: Settings = {
   fillAutomatically: true,
   // On: every answer it remembers is named on the pill, with Undo beside it.
   learnFromTyping: true,
+  learnTickBoxes: true,
+  learnLongAnswers: true,
   // On: the chip appears only in the box the user is in, and only on a form.
   offerFieldMenu: true,
   // On: a part of the number in its own box is the one thing a whole number cannot fill.

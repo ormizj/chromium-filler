@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { fillCheckbox, fillFileInput, fillRadioGroup, fillTextField, hasValue, isPromptOption, optionFor } from './fill';
+import { fillCheckbox, fillCheckboxGroup, fillFileInput, fillRadioGroup, fillTextField, hasValue, isPromptOption, optionFor } from './fill';
 
 function mount(html: string): HTMLElement {
   const root = document.createElement('div');
@@ -145,6 +145,27 @@ describe('fillChoice — radio groups and checkboxes', () => {
     expect(fillCheckbox(box, 'Yes')).toBe(true);
     expect(box.checked).toBe(true);
     expect(fillCheckbox(box, 'maybe')).toBe(false);
+  });
+});
+
+describe('fillCheckboxGroup — "select all that apply"', () => {
+  const boxes = () => Array.from(mount(`
+    <label><input type="checkbox" name="l" value="en"> English</label>
+    <label><input type="checkbox" name="l" value="fr"> French</label>
+    <label><input type="checkbox" name="l" value="he"> Hebrew</label>`).querySelectorAll<HTMLInputElement>('input'));
+
+  it('ticks the box for each line, by its words or its value', () => {
+    const group = boxes();
+    expect(fillCheckboxGroup(group, 'English\nhe')).toBe(true);
+    expect(group.map((b) => b.checked)).toEqual([true, false, true]);
+    expect(hasValue(group[0], group)).toBe(true);
+  });
+
+  it('ticks nothing when any line names no one box — all or nothing', () => {
+    const group = boxes();
+    expect(fillCheckboxGroup(group, 'English\nGerman')).toBe(false);
+    expect(group.some((b) => b.checked)).toBe(false);
+    expect(hasValue(group[1], group)).toBe(false);
   });
 });
 

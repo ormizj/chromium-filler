@@ -2,10 +2,12 @@ import { describe, it, expect } from 'vitest';
 import { DEFAULT_SETTINGS } from './defaults';
 import {
   answerName, decideLearning, isDistinctive, learningPolicy, normalizeAnswer, samePhone,
-  MAX_REMEMBERED_LENGTH, type LearnInput, type LearningPolicy,
+  MAX_LONG_ANSWER, MAX_REMEMBERED_LENGTH, type LearnInput, type LearningPolicy,
 } from './learning';
 
-const ON: LearningPolicy = { on: true };
+const ON: LearningPolicy = { on: true, tickBoxes: true, longAnswers: true };
+/** The two kinds of answer this build began remembering, switched off. */
+const PLAIN: LearningPolicy = { on: true, tickBoxes: false, longAnswers: false };
 
 const input = (over: Partial<LearnInput> = {}): LearnInput => ({
   kind: 'text',
@@ -221,18 +223,70 @@ describe('decideLearning — one rule: next time, the question gets what you lef
       .toEqual({});
   });
 
-  it('a tick box teaches nothing — one "Yes" would tick every consent box', () => {
-    expect(decideLearning(input({ kind: 'checkbox', value: 'Yes', matches: ['c_x'] }), ON)).toEqual({});
-    expect(decideLearning(input({ kind: 'checkbox', value: 'No', before: ourFill('c_x', 'Yes') }), ON)).toEqual({});
+  it('with tick boxes off, a tick box teaches nothing', () => {
+    expect(decideLearning(input({ kind: 'checkbox', value: 'Yes', matches: ['c_x'] }), PLAIN)).toEqual({});
+    expect(decideLearning(input({ kind: 'checkbox', value: 'No', before: ourFill('c_x', 'Yes') }), PLAIN)).toEqual({});
+    expect(decideLearning(input({ kind: 'checkboxes', value: 'English' }), PLAIN)).toEqual({});
   });
 
-  it('long text and rich text are never kept, and replacing our fill there changes nothing', () => {
-    expect(decideLearning(input({ kind: 'textarea', value: 'Dear team, I am writing…' }), ON)).toEqual({});
-    expect(decideLearning(input({ kind: 'editable', value: 'hello there' }), ON)).toEqual({});
-    expect(decideLearning(input({ value: 'x'.repeat(MAX_REMEMBERED_LENGTH + 1) }), ON)).toEqual({});
+  it('a tick box ticked is kept for its own question — never linked to another Yes', () => {
+    expect(decideLearning(input({ kind: 'checkbox', value: 'Yes', matches: ['c_x'] }), ON))
+      .toEqual({ create: { kind: 'yesNo', value: 'Yes' } });
+    expect(decideLearning(input({
+      kind: 'checkbox', value: 'Yes', before: { field: 'c_t', confidence: 'high', filled: false, learnedField: true },
+    }), ON)).toEqual({ update: 'c_t' });
+    expect(decideLearning(input({ kind: 'checkbox', value: 'Yes', onForm: false }), ON)).toEqual({});
+  });
+
+  it('a tick box unticked: our tick is left off next time; one never ticked teaches nothing', () => {
+    expect(decideLearning(input({ kind: 'checkbox', value: 'No', before: ourFill('c_x', 'Yes') }), ON))
+      .toEqual({ ignore: true, narrow: true });
+    expect(decideLearning(input({
+      kind: 'checkbox', value: 'No', before: { field: 'c_t', confidence: 'high', source: 'lesson', filled: true, filledValue: 'Yes', learnedField: true },
+    }), ON)).toEqual({ update: 'c_t' });
+    // Ticked and unticked again on this page: the answer kept follows.
+    expect(decideLearning(input({
+      kind: 'checkbox', value: 'No', before: { field: 'c_t', confidence: 'high', filled: false, learnedField: true },
+    }), ON)).toEqual({ update: 'c_t' });
+    expect(decideLearning(input({ kind: 'checkbox', value: 'No' }), ON)).toEqual({});
+  });
+
+  it('a group of tick boxes keeps the boxes ticked, as one answer', () => {
+    expect(decideLearning(input({ kind: 'checkboxes', value: 'English\nHebrew' }), ON))
+      .toEqual({ create: { kind: 'choices', value: 'English\nHebrew' } });
+    expect(decideLearning(input({
+      kind: 'checkboxes', value: 'English', before: { field: 'c_l', confidence: 'high', filled: false, learnedField: true },
+    }), ON)).toEqual({ update: 'c_l' });
+    expect(decideLearning(input({ kind: 'checkboxes', value: '', before: ourFill('c_l', 'English') }), ON))
+      .toEqual({ ignore: true, narrow: true });
+  });
+
+  it('with long answers off, long text and rich text are never kept', () => {
+    expect(decideLearning(input({ kind: 'textarea', value: 'Dear team, I am writing…' }), PLAIN)).toEqual({});
+    expect(decideLearning(input({ kind: 'editable', value: 'hello there' }), PLAIN)).toEqual({});
+    expect(decideLearning(input({ value: 'x'.repeat(MAX_REMEMBERED_LENGTH + 1) }), PLAIN)).toEqual({});
+  });
+
+  it('a long answer is kept for its question, up to a limit', () => {
+    expect(decideLearning(input({ kind: 'textarea', value: 'Dear team, I am writing…' }), ON))
+      .toEqual({ create: { kind: 'longText', value: 'Dear team, I am writing…' } });
+    expect(decideLearning(input({ kind: 'editable', value: 'hello there' }), ON))
+      .toEqual({ create: { kind: 'longText', value: 'hello there' } });
+    const long = 'x'.repeat(MAX_REMEMBERED_LENGTH + 1);
+    expect(decideLearning(input({ value: long }), ON)).toEqual({ create: { kind: 'longText', value: long } });
+    expect(decideLearning(input({ kind: 'textarea', value: 'x'.repeat(MAX_LONG_ANSWER + 1) }), ON)).toEqual({});
+    expect(decideLearning(input({
+      kind: 'textarea', value: 'A new note', before: { field: 'c_n', confidence: 'high', source: 'lesson', filled: true, filledValue: 'Old note', learnedField: true },
+    }), ON)).toEqual({ update: 'c_n' });
+  });
+
+  it('editing our fill of a saved long detail is tailoring for one employer — nothing is kept', () => {
+    expect(decideLearning(input({
+      kind: 'textarea', value: 'Why I want this job…', before: { ...ourFill('additionalInfo', 'Available from March.'), longDetail: true },
+    }), ON)).toEqual({});
     expect(decideLearning(input({
       kind: 'textarea', value: 'Why I want this job…', before: ourFill('additionalInfo', 'Available from March.'),
-    }), ON)).toEqual({});
+    }), PLAIN)).toEqual({});
   });
 
   it('a page where nothing was recognised keeps no new answer — it still links a saved value', () => {
@@ -250,7 +304,7 @@ describe('decideLearning — one rule: next time, the question gets what you lef
   });
 
   it('learns nothing with the switch off', () => {
-    const OFF: LearningPolicy = { on: false };
+    const OFF: LearningPolicy = { on: false, tickBoxes: true, longAnswers: true };
     expect(decideLearning(input({ matches: ['email'] }), OFF)).toEqual({});
     expect(decideLearning(input({ value: '1 month' }), OFF)).toEqual({});
     expect(decideLearning(input({ value: '', before: ourFill('city', 'Haifa') }), OFF)).toEqual({});
@@ -276,7 +330,9 @@ describe('samePhone', () => {
 
 describe('learningPolicy', () => {
   it('reads the one switch', () => {
-    expect(learningPolicy(DEFAULT_SETTINGS)).toEqual({ on: true });
-    expect(learningPolicy({ ...DEFAULT_SETTINGS, learnFromTyping: false })).toEqual({ on: false });
+    expect(learningPolicy(DEFAULT_SETTINGS)).toEqual({ on: true, tickBoxes: true, longAnswers: true });
+    expect(learningPolicy({ ...DEFAULT_SETTINGS, learnFromTyping: false })).toMatchObject({ on: false });
+    expect(learningPolicy({ ...DEFAULT_SETTINGS, learnTickBoxes: false, learnLongAnswers: false }))
+      .toEqual({ on: true, tickBoxes: false, longAnswers: false });
   });
 });

@@ -155,10 +155,10 @@ function groupQuestion(el: HTMLInputElement, group: HTMLInputElement[]): string 
 }
 
 /** What this input asks, as the page words it. Empty when the page says nothing. */
-export function questionText(el: HTMLElement): string {
+export function questionText(el: HTMLElement, boxes?: HTMLInputElement[]): string {
   const kind = inputKind(el);
-  if (kind === 'radio') {
-    const group = radioGroup(el as HTMLInputElement);
+  if (kind === 'radio' || (kind === 'checkbox' && boxes && boxes.length > 1)) {
+    const group = kind === 'radio' ? radioGroup(el as HTMLInputElement) : boxes!;
     const q = groupQuestion(el as HTMLInputElement, group);
     if (q) return q;
   }
@@ -219,9 +219,9 @@ const HEADING_SELECTOR = 'h1, h2, h3, h4, h5, h6, [role="heading"]';
  * nearest heading above it. What tells "Name" under "Reference 1" from "Name" under
  * "Reference 2". A radio group's own legend is its *question*, so it is skipped.
  */
-export function sectionText(el: HTMLElement): string | undefined {
+export function sectionText(el: HTMLElement, grouped = false): string | undefined {
   let start: HTMLElement | null = el;
-  if (inputKind(el) === 'radio') {
+  if (inputKind(el) === 'radio' || grouped) {
     const fieldset = el.closest('fieldset');
     if (fieldset) start = fieldset.parentElement;
   }

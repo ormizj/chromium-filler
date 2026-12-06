@@ -65,6 +65,24 @@ describe('collectCandidates — what is ours to fill', () => {
     expect(collectCandidates(root, { visible: isDisplayed }).map((c) => c.el.id)).toEqual(['agree']);
   });
 
+  it('takes a group of tick boxes as one question, with the setting on', () => {
+    const root = mount(`
+      <fieldset><legend>Which languages do you speak?</legend>
+        <label><input type="checkbox" name="lang" id="l1" value="en"> English</label>
+        <label><input type="checkbox" name="lang" id="l2" value="he"> Hebrew</label>
+        <label><input type="checkbox" name="lang" id="l3" value="fr"> French</label>
+      </fieldset>
+      <label><input type="checkbox" name="agree" id="agree"> I agree</label>`);
+    const all = collectCandidates(root, { visible: isDisplayed, tickGroups: true });
+    expect(all.map((c) => [c.el.id, c.kind])).toEqual([['l1', 'checkboxes'], ['agree', 'checkbox']]);
+    const [group] = all;
+    expect(group.group?.map((b) => b.id)).toEqual(['l1', 'l2', 'l3']);
+    expect(group.question).toBe('Which languages do you speak?');
+    expect(group.parts).toMatchObject({ question: 'which languages do you speak', kind: 'checkboxes', options: 'english|hebrew|french' });
+    // The legend is the group's question, not its section.
+    expect(group.parts.section).toBeUndefined();
+  });
+
   it('takes a restyled radio, tick box or select hidden behind the control drawn for it', () => {
     // The site hides the native control itself and draws its own: the label is
     // what the user sees, and the native control is still what holds the answer.

@@ -173,7 +173,7 @@ export const SCENARIOS = [
     flow: 'teach',
     title: 'QuestionBoard — questions outside the built-in fields',
     url: site(HOSTS.board, 'questions'),
-    expect: 'your own fields answer the years and the visa radio; typing your first name into "Preferred name" learns it for every site; replacing "Name" under Reference 1 stops filling it there only, and never changes your profile; your first LinkedIn answer is saved to the empty detail; click into "Tell us more about yourself" and press "Set field" to bind it',
+    expect: 'your own fields answer the years and the visa radio; typing your first name into "Preferred name" learns it for every site; replacing "Name" under Reference 1 stops filling it there only, and never changes your profile; your first LinkedIn answer is saved to the empty detail; click into "Tell us more about yourself" and press "Set field" to bind it; a tick box, the languages you tick and why you want to work here are remembered and filled on the employer\'s site',
   },
 
   /* ---------------- Left alone ---------------- */

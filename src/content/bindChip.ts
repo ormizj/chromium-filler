@@ -52,6 +52,18 @@ const CONTAINED = [
   'keydown', 'keyup', 'focusout',
 ];
 
+/**
+ * Whether a press is down on the page right now. The chip appears on the focus a
+ * press gives a box, before the press is released: a press that brought it must
+ * finish on the box — a tick box's click lands where the press began, or it is no
+ * click. Watched from the start, since the first press comes before the first chip.
+ */
+let pressing = false;
+if (typeof window !== 'undefined') {
+  window.addEventListener('pointerdown', () => { pressing = true; }, true);
+  for (const t of ['pointerup', 'pointercancel']) window.addEventListener(t, () => { pressing = false; }, true);
+}
+
 export interface BindMenu {
   choices: BindChoice[];
   /** What fills the box now, for the menu's mark. */
@@ -113,6 +125,22 @@ export class BindChip {
     suppressTag(anchor);
     this.listen();
     this.place();
+    if (pressing) this.letPressFinish();
+  }
+
+  /** Out of the pointer's way until the press that brought it is released. */
+  private letPressFinish(): void {
+    const host = this.host;
+    if (!host) return;
+    host.style.pointerEvents = 'none';
+    const done = () => {
+      window.removeEventListener('pointerup', done, true);
+      window.removeEventListener('pointercancel', done, true);
+      // After the release's own click has gone to the box.
+      setTimeout(() => { host.style.pointerEvents = ''; }, 0);
+    };
+    window.addEventListener('pointerup', done, true);
+    window.addEventListener('pointercancel', done, true);
   }
 
   /** The box lost focus: go in a moment, unless the menu is open or the chip is pressed. */

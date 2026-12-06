@@ -722,6 +722,7 @@ const KIND_LABELS: Record<CustomFieldKind, string> = {
   text: 'Short answer',
   longText: 'Long answer',
   yesNo: 'Yes / No',
+  choices: 'Several choices',
 };
 
 /** Save one custom field's edit, without rewriting the others. */
@@ -744,11 +745,13 @@ function answerControl(field: CustomField): HTMLElement {
     select.addEventListener('change', () => void patchCustomField(field.id, { value: select.value }));
     return select;
   }
-  const box = field.kind === 'longText' ? document.createElement('textarea') : document.createElement('input');
+  const lines = field.kind === 'longText' || field.kind === 'choices';
+  const box = lines ? document.createElement('textarea') : document.createElement('input');
   box.className = 'custom-value';
   if (box instanceof HTMLTextAreaElement) box.rows = 3;
   box.value = field.value;
-  box.placeholder = 'Your answer';
+  // The boxes of a "select all that apply", ticked by their words.
+  box.placeholder = field.kind === 'choices' ? 'One choice per line' : 'Your answer';
   box.setAttribute('aria-label', `Answer for ${field.label}`);
   box.addEventListener('change', () => void patchCustomField(field.id, { value: box.value.trim() }));
   return box;
@@ -1248,6 +1251,8 @@ function guideStep(step: GuideStep, i: number): HTMLLIElement {
 async function initSettings(): Promise<void> {
   const fillAuto = $<HTMLInputElement>('fill-auto');
   const learnTyping = $<HTMLInputElement>('learn-typing');
+  const learnTicks = $<HTMLInputElement>('learn-tick-boxes');
+  const learnLong = $<HTMLInputElement>('learn-long-answers');
   const fieldMenu = $<HTMLInputElement>('offer-field-menu');
   const splitPhones = $<HTMLInputElement>('split-phones');
   const latinNames = $<HTMLInputElement>('prefer-latin-names');
@@ -1264,6 +1269,8 @@ async function initSettings(): Promise<void> {
   const settings = await getSettings();
   fillAuto.checked = settings.fillAutomatically;
   learnTyping.checked = settings.learnFromTyping;
+  learnTicks.checked = settings.learnTickBoxes;
+  learnLong.checked = settings.learnLongAnswers;
   fieldMenu.checked = settings.offerFieldMenu;
   splitPhones.checked = settings.splitPhoneNumbers;
   latinNames.checked = settings.preferLatinNames;
@@ -1283,6 +1290,8 @@ async function initSettings(): Promise<void> {
       ...s,
       fillAutomatically: fillAuto.checked,
       learnFromTyping: learnTyping.checked,
+      learnTickBoxes: learnTicks.checked,
+      learnLongAnswers: learnLong.checked,
       offerFieldMenu: fieldMenu.checked,
       splitPhoneNumbers: splitPhones.checked,
       preferLatinNames: latinNames.checked,
@@ -1302,7 +1311,7 @@ async function initSettings(): Promise<void> {
 
   for (const control of [
     fillAuto, learnTyping, fieldMenu, splitPhones, latinNames, skipFiles, showPill, openCard, keepInBrowser, queueTurnsOn, markStale,
-    carriesOn, webComponents, dropdowns,
+    carriesOn, webComponents, dropdowns, learnTicks, learnLong,
   ]) {
     control.addEventListener('change', persist);
   }
@@ -1314,6 +1323,8 @@ async function initSettings(): Promise<void> {
 
   attachRowHelp(fillAuto, SETTINGS_HELP.fillAutomatically);
   attachRowHelp(learnTyping, SETTINGS_HELP.learnFromTyping);
+  attachRowHelp(learnTicks, SETTINGS_HELP.learnTickBoxes);
+  attachRowHelp(learnLong, SETTINGS_HELP.learnLongAnswers);
   attachRowHelp(fieldMenu, SETTINGS_HELP.offerFieldMenu);
   attachRowHelp(splitPhones, SETTINGS_HELP.splitPhoneNumbers);
   attachRowHelp(latinNames, SETTINGS_HELP.preferLatinNames);
