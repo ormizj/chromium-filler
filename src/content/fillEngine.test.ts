@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { FillEngine, IDLE_STOP_MS, WAKE_THROTTLE_MS, type EngineDeps, type UserAnswer } from './fillEngine';
+import { FillEngine, IDLE_STOP_MS, SETTLE_MS, WAKE_THROTTLE_MS, type EngineDeps, type UserAnswer } from './fillEngine';
 import type { Lesson, Profile } from '../shared/types';
 import { isDisplayed } from '../shared/visible';
 
@@ -144,6 +144,32 @@ describe('FillEngine — inputs that appear later', () => {
     profile.customFields!.push({ id: 'c_np', label: 'Notice period', kind: 'text', value: '1 month', keywords: [] });
     e.reconsider();
     expect($('h').value).toBe('two weeks');
+    e.stop();
+  });
+
+  it('a field held by a box that has gone from view is free for the box that replaced it', () => {
+    // A wizard hides step one and shows step two: the email box there is the one to fill.
+    document.body.innerHTML = '<div id="s1"><label for="e1">Email</label><input id="e1"></div>';
+    const e = engine();
+    e.start();
+    e.sweep();
+    expect($('e1').value).toBe('ada@example.test');
+    $('s1').style.display = 'none';
+    document.body.insertAdjacentHTML('beforeend', '<div><label for="e2">Email address</label><input id="e2"></div>');
+    pageChanged();
+    expect($('e2').value).toBe('ada@example.test');
+    e.stop();
+  });
+
+  it('a guess it did not fill holds no field against a box that plainly asks for it', () => {
+    document.body.innerHTML = '<input id="g" placeholder="Your first name, please">';
+    const e = engine();
+    e.start();
+    e.sweep();
+    expect(e.rows[0]).toMatchObject({ field: 'firstName', confidence: 'low', filled: false });
+    document.body.insertAdjacentHTML('beforeend', '<label for="fn">First name</label><input id="fn">');
+    pageChanged();
+    expect($('fn').value).toBe('Ada');
     e.stop();
   });
 
@@ -636,6 +662,122 @@ describe('FillEngine — the watch while the user works', () => {
     vi.advanceTimersByTime(IDLE_STOP_MS - 1);
     expect(watching).toBe(1);
     e.stop();
+  });
+});
+
+describe('FillEngine — a page that changes without a mutation', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  /**
+   * What a press reveals is not always a mutation: a `:checked ~ .step` rule, a
+   * popover, an iframe that was `display: none`. The press itself is the signal.
+   */
+  it('looks again once the page settles after the user presses something', () => {
+    vi.useFakeTimers();
+    const e = engine();
+    e.start();
+    e.sweep();
+    document.body.innerHTML = '<label for="em">Email</label><input id="em">';
+    document.body.dispatchEvent(user('pointerdown'));
+    expect($('em').value).toBe('');
+    vi.advanceTimersByTime(SETTLE_MS);
+    expect($('em').value).toBe('ada@example.test');
+    e.stop();
+  });
+
+  it('looks again when a transition ends, or the frame is resized', () => {
+    vi.useFakeTimers();
+    const e = engine();
+    e.start();
+    e.sweep();
+    document.body.innerHTML = '<label for="em">Email</label><input id="em">';
+    document.body.dispatchEvent(new Event('transitionend', { bubbles: true }));
+    vi.advanceTimersByTime(SETTLE_MS);
+    expect($('em').value).toBe('ada@example.test');
+
+    document.body.insertAdjacentHTML('beforeend', '<label for="fn">First name</label><input id="fn">');
+    window.dispatchEvent(new Event('resize'));
+    vi.advanceTimersByTime(SETTLE_MS);
+    expect($('fn').value).toBe('Ada');
+    e.stop();
+  });
+
+  it('does not look for the transitions our own marks make', () => {
+    vi.useFakeTimers();
+    const e = engine();
+    e.start();
+    e.sweep();
+    const spy = vi.spyOn(e, 'sweep');
+    const mine = document.createElement('div');
+    mine.id = 'chromium-filler-modal-host';
+    document.body.append(mine);
+    mine.dispatchEvent(new Event('transitionend', { bubbles: true }));
+    vi.advanceTimersByTime(SETTLE_MS);
+    expect(spy).not.toHaveBeenCalled();
+    e.stop();
+  });
+});
+
+describe('FillEngine — our own UI, inside its shadow root', () => {
+  it('a focus on a control inside our own UI is never taken for the user moving into a box', () => {
+    document.body.innerHTML = '<label for="fn">First name</label><input id="fn"><div id="chromium-filler-bind-host"></div>';
+    const shadow = $('chromium-filler-bind-host').attachShadow({ mode: 'open' });
+    shadow.innerHTML = '<button id="pick">Email</button>';
+    const onFocusInput = vi.fn();
+    const e = engine({ onFocusInput });
+    e.start();
+    e.sweep();
+    const pick = shadow.getElementById('pick')!;
+    pick.dispatchEvent(Object.assign(new Event('pointerdown', { bubbles: true, composed: true }), { user: true }));
+    pick.dispatchEvent(Object.assign(new FocusEvent('focusin', { bubbles: true, composed: true }), { user: true }));
+    expect(onFocusInput).not.toHaveBeenCalled();
+    e.stop();
+  });
+});
+
+describe('FillEngine — a form inside a web component', () => {
+  function component(): ShadowRoot {
+    document.body.innerHTML = '<x-apply id="host"></x-apply>';
+    const shadow = $('host').attachShadow({ mode: 'open' });
+    shadow.innerHTML = '<label for="fn">First name</label><input id="fn"><label for="np">Notice period</label><input id="np">';
+    return shadow;
+  }
+
+  it('fills it, and learns from an answer committed inside it', () => {
+    const shadow = component();
+    const onAnswer = vi.fn();
+    const e = engine({ onAnswer });
+    e.start();
+    e.sweep();
+    expect((shadow.getElementById('fn') as HTMLInputElement).value).toBe('Ada');
+    // `change` is not composed: it never reaches the document from in there.
+    const np = shadow.getElementById('np') as HTMLInputElement;
+    np.value = 'one month';
+    np.dispatchEvent(user('input'));
+    np.dispatchEvent(user('change'));
+    expect(onAnswer).toHaveBeenCalledWith(expect.objectContaining({ answer: 'one month' }));
+    e.stop();
+  });
+
+  it('never writes again into a box typed in inside it', () => {
+    const shadow = component();
+    const e = engine();
+    e.start();
+    e.sweep();
+    const fn = shadow.getElementById('fn') as HTMLInputElement;
+    fn.value = '';
+    // Composed: the document hears it, retargeted to the host.
+    fn.dispatchEvent(Object.assign(new Event('input', { bubbles: true, composed: true }), { user: true }));
+    e.reconsider();
+    expect(fn.value).toBe('');
+    e.stop();
+  });
+
+  it('leaves it alone with the setting off', () => {
+    const shadow = component();
+    const e = engine({ webComponents: () => false });
+    e.sweep();
+    expect((shadow.getElementById('fn') as HTMLInputElement).value).toBe('');
   });
 });
 

@@ -132,6 +132,13 @@ export const SCENARIOS = [
     expect: 'with a Latin and a Hebrew name kept: the English boxes hold Ada · Lovelace, the Hebrew ones אדה · לאבלייס',
   },
   {
+    id: 'styled-controls',
+    flow: 'fill',
+    title: 'StyledHR — restyled radios, a select behind its widget, a web component, a login in the header',
+    url: site(HOSTS.board, 'styled-controls'),
+    expect: 'No is picked, London chosen, 7 years, email and phone filled, Last name inside the component filled; the header login stays empty',
+  },
+  {
     id: 'ats-form',
     flow: 'fill',
     title: 'AcmeATS — an employer form on another origin',

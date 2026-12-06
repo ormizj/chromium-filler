@@ -39,10 +39,35 @@ function isOwnChange(r: MutationRecord): boolean {
 }
 
 /**
+ * A settle: `schedule()` calls `cb` once `settleMs` pass with no further
+ * `schedule()` — but never later than `maxWaitMs` after the first one still waiting,
+ * so a page that never stops changing (a carousel, a ticking clock) cannot starve it.
+ */
+export function settler(cb: () => void, settleMs: number, maxWaitMs = Infinity): { schedule(): void; cancel(): void } {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let firstAt = 0;
+  const fire = (): void => { timer = undefined; firstAt = 0; cb(); };
+  return {
+    schedule(): void {
+      const now = Date.now();
+      if (!firstAt) firstAt = now;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(fire, Math.max(0, Math.min(settleMs, firstAt + maxWaitMs - now)));
+    },
+    cancel(): void {
+      if (timer) clearTimeout(timer);
+      timer = undefined;
+      firstAt = 0;
+    },
+  };
+}
+
+/**
  * Call `cb` whenever the page moves. Returns the detach.
  *
  * `settleMs` of 0 coalesces into the next animation frame; anything larger waits
- * for that many milliseconds of quiet, restarting on every further change.
+ * for that many milliseconds of quiet, restarting on every further change — up to
+ * `maxWaitMs` (`settler`).
  *
  * `layout: false` listens to the DOM alone. The fill engine wants to know when
  * inputs may have appeared, which a scroll or a resize never causes — and on every
@@ -52,15 +77,14 @@ function isOwnChange(r: MutationRecord): boolean {
 export function watchPageChange(
   cb: () => void,
   settleMs = 0,
-  { layout = true }: { layout?: boolean } = {},
+  { layout = true, maxWaitMs }: { layout?: boolean; maxWaitMs?: number } = {},
 ): () => void {
   let frame = 0;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const settle = settleMs > 0 ? settler(cb, settleMs, maxWaitMs) : undefined;
 
   const schedule = (): void => {
-    if (settleMs > 0) {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => { timer = undefined; cb(); }, settleMs);
+    if (settle) {
+      settle.schedule();
       return;
     }
     if (frame) return;
@@ -93,6 +117,6 @@ export function watchPageChange(
     window.removeEventListener('scroll', schedule, true);
     window.removeEventListener('resize', schedule);
     if (frame) cancelAnimationFrame(frame);
-    if (timer) clearTimeout(timer);
+    settle?.cancel();
   };
 }

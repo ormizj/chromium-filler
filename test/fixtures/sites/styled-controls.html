@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Apply — StyledHR</title>
+    <style>
+      body { font: 15px/1.6 system-ui, sans-serif; max-width: 640px; margin: 0 auto; padding: 0 16px; }
+      header { display: flex; gap: 8px; padding: 8px 0; border-bottom: 1px solid #ddd; }
+      header input { width: 140px; }
+      main label, main .q { display: block; margin: 14px 0 4px; font-weight: 600; }
+      main input:not([type=radio]):not([type=checkbox]), main select { width: 100%; padding: 8px; box-sizing: border-box; font: inherit; }
+      /* The restyled controls: the native one hidden itself, the label drawn instead. */
+      .pill input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+      .pill { display: inline-block; padding: 4px 12px; border: 1px solid #999; border-radius: 99px; margin-right: 6px; font-weight: 400; cursor: pointer; }
+      .pill:has(input:checked) { background: #222; color: #fff; }
+      /* A Select2-like widget: the select is display:none, the span is what shows. */
+      .fake-select { display: block; padding: 8px; border: 1px solid #999; border-radius: 4px; }
+    </style>
+  </head>
+  <body>
+    <!--
+      Everything the engine used to miss, in one ASP.NET-style page: one <form>
+      wrapping the whole page, a login in its header — which must stay empty — and
+      the application in <main>, with restyled radios, a select hidden behind its
+      widget, a "-- Select --" prompt with a real value, an anti-autofill token on an
+      ordinary box, an invalid input type, and a web component with its own shadow root.
+    -->
+    <form id="page-form">
+      <header>
+        <input id="login-email" type="email" autocomplete="email" placeholder="Email" />
+        <input id="login-pass" type="password" placeholder="Password" />
+      </header>
+      <main>
+        <h1>Data Engineer</h1>
+        <label for="email">Email</label>
+        <input id="email" name="email" autocomplete="new-password" />
+
+        <label for="phone">Phone</label>
+        <input id="phone" name="phone" type="phone" />
+
+        <span class="q" id="visa-q">Do you need visa sponsorship?</span>
+        <div role="radiogroup" aria-labelledby="visa-q">
+          <label class="pill"><input type="radio" name="visa" id="visa-yes" value="Yes" /> Yes</label>
+          <label class="pill"><input type="radio" name="visa" id="visa-no" value="No" /> No</label>
+        </div>
+
+        <label for="city">City</label>
+        <div class="select-wrap">
+          <select id="city" name="city" style="display:none">
+            <option value="">Choose a city</option>
+            <option>Paris</option>
+            <option>London</option>
+          </select>
+          <span class="fake-select select2-container" role="combobox" aria-haspopup="listbox">Choose a city</span>
+        </div>
+
+        <label for="years">Years of experience</label>
+        <select id="years" name="years">
+          <option value="0">-- Select --</option>
+          <option value="5">5</option>
+          <option value="7">7</option>
+          <option value="10">10</option>
+        </select>
+
+        <apply-extra id="extra"></apply-extra>
+      </main>
+    </form>
+    <script>
+      customElements.define('apply-extra', class extends HTMLElement {
+        constructor() {
+          super();
+          this.attachShadow({ mode: 'open' }).innerHTML =
+            '<label for="ln" style="display:block;font-weight:600;margin:14px 0 4px">Last name</label>'
+            + '<input id="ln" name="lastName" style="width:100%;padding:8px;box-sizing:border-box">';
+        }
+      });
+    </script>
+  </body>
+</html>

@@ -65,6 +65,77 @@ describe('collectCandidates — what is ours to fill', () => {
     expect(collectCandidates(root, { visible: isDisplayed }).map((c) => c.el.id)).toEqual(['agree']);
   });
 
+  it('takes a restyled radio, tick box or select hidden behind the control drawn for it', () => {
+    // The site hides the native control itself and draws its own: the label is
+    // what the user sees, and the native control is still what holds the answer.
+    const root = mount(`
+      <label><input type="radio" name="g" id="g1" style="opacity:0"> Yes</label>
+      <label><input type="radio" name="g" id="g2" style="opacity:0"> No</label>
+      <input type="checkbox" id="terms" style="opacity:0"><label for="terms">I agree</label>
+      <div><select id="country" style="display:none"><option value="">Choose</option><option>Spain</option></select>
+        <span class="select2-container" role="combobox">Choose</span></div>
+      <div><select id="bare" style="display:none"><option>A</option></select></div>
+      <div style="display:none"><label><input type="checkbox" id="gone" style="opacity:0"> Off</label></div>`);
+    const cands = collectCandidates(root, { visible: isDisplayed });
+    expect(cands.map((c) => c.el.id)).toEqual(['g1', 'terms', 'country']);
+    // Its mark goes on what the user sees.
+    expect(cands[1].standIn?.tagName).toBe('LABEL');
+    expect(cands[2].standIn?.classList.contains('select2-container')).toBe(true);
+  });
+
+  it('reads an anti-autofill token as forbidding a box only when the box is about a password', () => {
+    // Sites put `new-password` on ordinary boxes to stop the browser's autofill.
+    const root = mount(`
+      <label for="c">Country</label><input id="c" autocomplete="new-password">
+      <label for="city">City</label><input id="city" autocomplete="current-password">
+      <label for="pw">Confirm password</label><input id="pw" autocomplete="new-password">
+      <input id="u" autocomplete="username">`);
+    expect(collectCandidates(root, { visible: isDisplayed }).map((c) => c.el.id)).toEqual(['c', 'city']);
+  });
+
+  it('is not kept out of a form by a password box nobody can see', () => {
+    const root = mount(`
+      <form><input id="email" type="email"><div style="display:none"><input type="password"></div></form>`);
+    expect(collectCandidates(root, { visible: isDisplayed }).map((c) => c.el.id)).toEqual(['email']);
+  });
+
+  it('in a form that is the whole page, leaves only the login block alone', () => {
+    // ASP.NET wraps the whole page in one <form>, a header login included.
+    const root = mount(`
+      <form>
+        <header><div class="login"><input id="user" type="email"><input type="password" id="p"></div></header>
+        <main><label for="fn">First name</label><input id="fn"><label for="em">Email</label><input id="em" type="email"></main>
+      </form>`);
+    expect(collectCandidates(root, { visible: isDisplayed }).map((c) => c.el.id)).toEqual(['fn', 'em']);
+  });
+
+  it('counts only the tick boxes on show when deciding a box is one of a group', () => {
+    // A responsive page with a second, hidden copy of the form: still one box.
+    const root = mount(`
+      <input type="checkbox" name="agree" id="a1">
+      <div style="display:none"><input type="checkbox" name="agree" id="a2"></div>`);
+    expect(collectCandidates(root, { visible: isDisplayed }).map((c) => c.el.id)).toEqual(['a1']);
+  });
+
+  it('reads the forms inside web components, in page order, with the setting on', () => {
+    const root = mount('<input id="before"><my-form id="host"></my-form><input id="after">');
+    const shadow = document.getElementById('host')!.attachShadow({ mode: 'open' });
+    shadow.innerHTML = `
+      <label for="fn">First name</label><input id="fn">
+      <input type="radio" name="g" id="y"><input type="radio" name="g" id="n">`;
+    expect(collectCandidates(root, { visible: isDisplayed, deep: true }).map((c) => c.el.id))
+      .toEqual(['before', 'fn', 'y', 'after']);
+    // A radio group inside the component is its own group.
+    expect(collectCandidates(root, { visible: isDisplayed, deep: true })[2].group?.map((r) => r.id)).toEqual(['y', 'n']);
+    expect(collectCandidates(root, { visible: isDisplayed }).map((c) => c.el.id)).toEqual(['before', 'after']);
+  });
+
+  it('never reads into our own UI\'s shadow roots', () => {
+    const root = mount('<div id="chromium-filler-modal-host"></div><input id="page">');
+    document.getElementById('chromium-filler-modal-host')!.attachShadow({ mode: 'open' }).innerHTML = '<input id="mine">';
+    expect(collectCandidates(root, { visible: isDisplayed, deep: true }).map((c) => c.el.id)).toEqual(['page']);
+  });
+
   it('never offers our own UI', () => {
     const root = mount('<div id="chromium-filler-modal-host"><input id="mine"></div><input id="page">');
     expect(collectCandidates(root, { visible: isDisplayed }).map((c) => c.el.id)).toEqual(['page']);

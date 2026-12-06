@@ -44,11 +44,15 @@ import {
   clearHighlights, fillCheckbox, fillFileInput, fillRadioGroup, fillTextField, hasValue, highlight,
   unhighlight,
 } from './fill';
-import { watchPageChange } from './pageChange';
+import { settler, watchPageChange } from './pageChange';
+import { shadowRoots } from './deepDom';
+import { isRendered } from '../shared/visible';
 import { pageShowsFile } from './uploads';
 
 /** How long the page must hold still before a sweep — a page reacting to a click is a burst. */
 export const SETTLE_MS = 400;
+/** …but never longer than this after the first change: a carousel cannot starve the sweep. */
+export const SETTLE_MAX_MS = 2_000;
 /** With no new input for this long, the page is done arriving and the watch stands down. */
 export const IDLE_STOP_MS = 10 * 60_000;
 /**
@@ -117,9 +121,12 @@ export interface FocusInfo {
   recognisedOnPage: boolean;
 }
 
-/** Where a candidate's mark goes: a radio group is marked on its fieldset. */
+/**
+ * Where a candidate's mark goes: a radio group is marked on its fieldset, and a
+ * control the site hid behind its own drawing on that drawing (`standIn`).
+ */
 export function markTarget(cand: Candidate): HTMLElement {
-  return cand.group?.[0]?.closest('fieldset') as HTMLElement | null ?? cand.el;
+  return cand.group?.[0]?.closest('fieldset') as HTMLElement | null ?? cand.standIn ?? cand.el;
 }
 
 export interface EngineDeps {
@@ -150,6 +157,8 @@ export interface EngineDeps {
   latinNames?(): boolean;
   /** Leave a document the page already shows by name out of every upload. Absent: on. */
   skipFilesOnForm?(): boolean;
+  /** Read the forms inside web components' shadow roots. Absent: on. */
+  webComponents?(): boolean;
   /**
    * Whether an event came from the user. `isTrusted` — our own fills dispatch
    * untrusted events — and injectable only because no test can forge it.
@@ -166,6 +175,15 @@ interface Entry {
 }
 
 const RANK: Record<MatchConfidence, number> = { none: 0, low: 1, high: 2 };
+
+/**
+ * Where an event really happened. An event leaving a web component's shadow root is
+ * retargeted to its host on the way out; the box the user typed in is the first
+ * thing on its path.
+ */
+function origin(e: Event): HTMLElement | null {
+  return ((e.composedPath?.()[0] ?? e.target) as HTMLElement | null) ?? null;
+}
 
 /** A contenteditable root — by its attribute too, which is all jsdom implements. */
 function isEditable(el: HTMLElement): boolean {
@@ -205,6 +223,18 @@ export class FillEngine {
   private lastMoveKey = 0;
   /** We are writing into a box — its focus and blur are ours, never the user's. */
   private writing = false;
+  /**
+   * A sweep after the page settles, for changes no mutation reports: what a press, a
+   * `change`, a finished transition or a resize revealed (`:checked ~ .step` CSS, a
+   * popover, an iframe that was `display: none`).
+   */
+  private settle = settler(() => this.onPageChanged(), SETTLE_MS, SETTLE_MAX_MS);
+  /**
+   * The web components' shadow roots we listen in: `change` is not composed, and a
+   * mutation inside one is not the document's. Each root's detach, while started.
+   */
+  private roots = new Map<ShadowRoot, () => void>();
+  private started = false;
 
   constructor(private deps: EngineDeps) {}
 
@@ -230,7 +260,11 @@ export class FillEngine {
     document.addEventListener('focusout', this.onFocusOut, true);
     document.addEventListener('pointerdown', this.onActivity, true);
     document.addEventListener('keydown', this.onActivity, true);
+    document.addEventListener('transitionend', this.onReveal, true);
+    document.addEventListener('animationend', this.onReveal, true);
+    window.addEventListener('resize', this.onReveal);
     document.addEventListener('visibilitychange', this.onVisibility);
+    this.started = true;
     this.watchAgain();
   }
 
@@ -243,7 +277,14 @@ export class FillEngine {
     document.removeEventListener('focusout', this.onFocusOut, true);
     document.removeEventListener('pointerdown', this.onActivity, true);
     document.removeEventListener('keydown', this.onActivity, true);
+    document.removeEventListener('transitionend', this.onReveal, true);
+    document.removeEventListener('animationend', this.onReveal, true);
+    window.removeEventListener('resize', this.onReveal);
     document.removeEventListener('visibilitychange', this.onVisibility);
+    this.settle.cancel();
+    this.started = false;
+    for (const detach of this.roots.values()) detach();
+    this.roots.clear();
     this.stopWatch?.();
     this.stopWatch = undefined;
     if (this.idleTimer) clearTimeout(this.idleTimer);
@@ -251,7 +292,8 @@ export class FillEngine {
 
   private watchAgain(): void {
     if (this.stopWatch) return;
-    const watch = this.deps.watch ?? ((cb) => watchPageChange(cb, SETTLE_MS, { layout: false }));
+    const watch = this.deps.watch
+      ?? ((cb) => watchPageChange(cb, SETTLE_MS, { layout: false, maxWaitMs: SETTLE_MAX_MS }));
     this.stopWatch = watch(() => this.onPageChanged());
     this.armIdle();
   }
@@ -292,9 +334,18 @@ export class FillEngine {
     if (!this.stopWatch) {
       this.watchAgain();
       this.onPageChanged();
-    } else if (Date.now() - this.lastArm > WAKE_THROTTLE_MS) {
-      this.armIdle();
+    } else {
+      if (Date.now() - this.lastArm > WAKE_THROTTLE_MS) this.armIdle();
+      // Whatever the press opens may change no markup at all: look once it settles.
+      if (!isExtensionUi(e.target as Element)) this.settle.schedule();
     }
+  };
+
+  /** A transition or animation ended, or the frame was resized: something may be on show now. */
+  private onReveal = (e: Event): void => {
+    if (!this.stopWatch) return;
+    if (e.target instanceof Element && isExtensionUi(e.target)) return;
+    this.settle.schedule();
   };
 
   /**
@@ -304,7 +355,7 @@ export class FillEngine {
    */
   private onChange = (e: Event): void => {
     if (!this.isUser(e)) return;
-    const el = e.target as HTMLElement | null;
+    const el = origin(e);
     if (el && !isEditable(el)) this.commit(el);
   };
 
@@ -314,7 +365,7 @@ export class FillEngine {
    * never our own UI (the chip's own button is focused when it is pressed).
    */
   private onFocusIn = (e: Event): void => {
-    const el = e.target as HTMLElement | null;
+    const el = origin(e);
     if (el && isEditable(el)) this.editStart.set(el, el.textContent ?? '');
     if (!el || !this.deps.onFocusInput || !this.isUser(e) || isExtensionUi(el)) return;
     if (this.writing || !this.movedInto(el)) return;
@@ -358,7 +409,7 @@ export class FillEngine {
 
   /** …and commit as it leaves, if the user changed it in between. */
   private onFocusOut = (e: Event): void => {
-    const el = e.target as HTMLElement | null;
+    const el = origin(e);
     if (!el || !isEditable(el) || !this.touched.has(el)) return;
     const start = this.editStart.get(el);
     this.editStart.delete(el);
@@ -368,7 +419,7 @@ export class FillEngine {
   /** Only a *trusted* event is the user — our own fills dispatch untrusted ones. */
   private onUserInput = (e: Event): void => {
     if (!this.isUser(e)) return;
-    const el = e.target as HTMLElement | null;
+    const el = origin(e);
     if (!el) return;
     this.touched.add(el);
     if (el instanceof HTMLInputElement && el.type === 'radio') {
@@ -384,7 +435,8 @@ export class FillEngine {
 
   /** One pass over the page. Returns how many inputs it had not seen before. */
   sweep(): number {
-    const all = collectCandidates(document, { visible: this.deps.visible, known: this.candidates });
+    this.listenInRoots();
+    const all = collectCandidates(document, { visible: this.deps.visible, known: this.candidates, deep: this.deep });
     for (const c of all) this.remember(c);
     const fresh = all.filter((c) => !this.seen.has(c.el));
     const first = !this.swept;
@@ -457,13 +509,54 @@ export class FillEngine {
     return true;
   }
 
-  /** Fields that already hold a live input — a later sweep may not claim them again. */
+  /**
+   * Fields that already hold a live input — a later sweep may not claim them again.
+   * Live: still on the page *and on show* (a wizard's hidden step, a collapsed
+   * search bar holds nothing against the box that replaced it), and either filled or
+   * a confident match — a low guess we did not fill holds nothing against a box that
+   * plainly asks for the field.
+   */
   private liveClaims(): Set<FieldId> {
     const out = new Set<FieldId>();
     for (const e of this.entries) {
-      if (e.row.field && e.cand.el.isConnected) out.add(e.row.field);
+      if (!e.row.field || !e.cand.el.isConnected) continue;
+      if (e.row.confidence !== 'high' && !e.row.filled) continue;
+      if (e.cand.kind !== 'file' && !this.shown(e.cand)) continue;
+      out.add(e.row.field);
     }
     return out;
+  }
+
+  /** Whether to read inside web components (`readWebComponents`). */
+  private get deep(): boolean {
+    return this.deps.webComponents?.() !== false;
+  }
+
+  /**
+   * Listen inside every web component's shadow root found so far: its `change`
+   * (not composed — the document never hears it) and its mutations (not the
+   * document's). Found as sweeps find them; detached on stop.
+   */
+  private listenInRoots(): void {
+    if (!this.started || !this.deep) return;
+    for (const root of shadowRoots(document)) {
+      if (this.roots.has(root)) continue;
+      root.addEventListener('change', this.onUserInput, true);
+      root.addEventListener('change', this.onChange, true);
+      const mutations = new MutationObserver(() => this.settle.schedule());
+      mutations.observe(root, { childList: true, subtree: true, attributes: true });
+      this.roots.set(root, () => {
+        root.removeEventListener('change', this.onUserInput, true);
+        root.removeEventListener('change', this.onChange, true);
+        mutations.disconnect();
+      });
+    }
+  }
+
+  /** Whether the user can see a candidate — itself, or what the site drew for it. */
+  private shown(cand: Candidate): boolean {
+    const visible = this.deps.visible ?? isRendered;
+    return visible(cand.el) || (!!cand.standIn && visible(cand.standIn));
   }
 
   private makeEntry(res: Classified, later: boolean): Entry {
@@ -601,7 +694,7 @@ export class FillEngine {
   private ensureEntry(el: HTMLElement): Entry | undefined {
     const existing = this.entryForElement(el);
     if (existing) return existing;
-    const all = collectCandidates(document, { visible: () => true, known: this.candidates });
+    const all = collectCandidates(document, { visible: () => true, known: this.candidates, deep: this.deep });
     const cand = all.find((c) => c.el === el || c.group?.includes(el as HTMLInputElement));
     if (!cand) return undefined;
     this.remember(cand);
@@ -641,7 +734,7 @@ export class FillEngine {
 
   /** Every candidate on the page — the set a new lesson's signature must be unique in. */
   allCandidates(): Candidate[] {
-    return collectCandidates(document, { visible: () => true, known: this.candidates });
+    return collectCandidates(document, { visible: () => true, known: this.candidates, deep: this.deep });
   }
 
   /**

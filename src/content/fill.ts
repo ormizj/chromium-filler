@@ -3,6 +3,7 @@
  * attaches the CV file to a file input. Also provides on-page highlighting.
  */
 
+import { deepActiveElement } from './deepDom';
 import type { FieldId, MatchConfidence } from '../shared/types';
 import { dialCodeOf, isPhoneField, isPhonePart, samePhonePart } from '../shared/phoneParts';
 import { currentPalette } from '../ui/palette';
@@ -132,7 +133,8 @@ export function fits(el: HTMLElement, value: string, hint: FillHint = {}): boole
 
 /** The focus is in another box on the page — one the user is typing or choosing in. */
 function userIsElsewhere(el: HTMLElement): boolean {
-  const active = el.ownerDocument.activeElement as HTMLElement | null;
+  // Through shadow roots: a box inside a web component, or the field menu's own search.
+  const active = deepActiveElement(el.ownerDocument) as HTMLElement | null;
   if (!active || active === el) return false;
   return active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement
     || active instanceof HTMLSelectElement || active.isContentEditable;
@@ -220,7 +222,27 @@ export function fillCheckbox(box: HTMLInputElement, value: string): boolean {
 }
 
 /** The first option of a select that is a prompt rather than an answer. */
-const PROMPT = /^(-+|select|choose|please select|please choose|select an option|select one|choose one|pick one|none selected)\b/i;
+/**
+ * The words a prompt starts with, once its dashes and dots are gone: "-- Select --",
+ * "— Choose a country —", "Please select…", "בחר/י". A word, never a stem: "Selected
+ * works" and "Chooser" are answers.
+ */
+const PROMPT_WORD = /^(?:(?:please|kindly)\s+)?(?:select|choose|pick)(?![a-z])|^none selected(?![a-z])|^(?:נא |יש )?(?:לבחור|בחר)/i;
+
+/**
+ * Whether an option is the select's prompt rather than an answer — only ever the
+ * first: one the site disabled (it cannot be picked back), one that holds nothing
+ * but punctuation ("—", "..."), or one whose words, its dashes stripped, start
+ * with a prompt word.
+ */
+export function isPromptOption(opt: HTMLOptionElement, index: number): boolean {
+  if (index !== 0) return false;
+  if (opt.disabled) return true;
+  const text = opt.text.trim();
+  const words = text.replace(/^[\p{P}\p{S}\s]+/u, '');
+  if (words === '') return true;
+  return PROMPT_WORD.test(words);
+}
 
 /**
  * Whether an input already holds something — typed by the user, restored by the
@@ -240,7 +262,7 @@ export function hasValue(el: HTMLElement, group?: HTMLInputElement[]): boolean {
     if (!opt || opt.value === '') return false;
     // A site that writes its prompt as the first option with a real value ("Please
     // select") is still asking — the selection is the browser's default, not an answer.
-    return !(el.selectedIndex === 0 && PROMPT.test(opt.text.trim()));
+    return !isPromptOption(opt, el.selectedIndex);
   }
   return (el.textContent ?? '').trim() !== '';
 }

@@ -110,11 +110,26 @@ describe('inputKind', () => {
     expect(inputKind($('#ed'))).toBe('editable');
   });
 
+  it('reads an invalid type as the text box the browser draws', () => {
+    // `type="phone"` is not a type: the browser renders a text box, and `el.type` says so.
+    mount('<input id="ph" type="phone"><input id="mo" type="mobile"><input id="st" type="string">');
+    for (const id of ['ph', 'mo', 'st']) expect(inputKind($(`#${id}`))).toBe('text');
+  });
+
   it('refuses the controls that are never ours to fill', () => {
     mount(`
       <input id="pw" type="password"><input id="h" type="hidden"><input id="sr" type="search">
       <input id="sb" type="submit"><select id="m" multiple></select><div id="x"></div>`);
     for (const id of ['pw', 'h', 'sr', 'sb', 'm', 'x']) expect(inputKind($(`#${id}`))).toBeNull();
+  });
+});
+
+describe('inside a web component', () => {
+  it('reads aria-labelledby within the component\'s own root', () => {
+    mount('<x-field id="host"></x-field>');
+    const shadow = $('#host').attachShadow({ mode: 'open' });
+    shadow.innerHTML = '<span id="q">Notice period</span><input id="i" aria-labelledby="q">';
+    expect(questionText(shadow.getElementById('i')!)).toBe('Notice period');
   });
 });
 

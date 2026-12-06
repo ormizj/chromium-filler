@@ -33,5 +33,13 @@ export const OWN_SELECTOR = [
 ].join(', ');
 
 export function isExtensionUi(el: Element | null | undefined): boolean {
-  return !!el?.closest?.(OWN_SELECTOR);
+  // Up through shadow roots: `closest` stops at a root's edge, and a control inside
+  // one of our own shadow roots (the card, the field chip's menu) is ours too — the
+  // engine reads an event's real target (`composedPath`), not its retargeted host.
+  for (let node: Element | null | undefined = el; node; ) {
+    if (node.closest?.(OWN_SELECTOR)) return true;
+    const root = node.getRootNode?.();
+    node = root instanceof ShadowRoot ? root.host : null;
+  }
+  return false;
 }

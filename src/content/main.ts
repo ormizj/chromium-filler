@@ -158,6 +158,8 @@ class Controller {
       latinNames: () => this.settings.preferLatinNames,
       // The one reader of `skipFilesOnForm`.
       skipFilesOnForm: () => this.settings.skipFilesOnForm,
+      // The one reader of `readWebComponents`.
+      webComponents: () => this.settings.readWebComponents,
     });
   }
 

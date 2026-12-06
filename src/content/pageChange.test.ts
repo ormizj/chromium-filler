@@ -105,3 +105,32 @@ describe('watching the page for movement', () => {
     }
   });
 });
+
+describe('a settle that a busy page cannot starve', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('calls at least every maxWaitMs while the page never stops changing', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const moved = vi.fn();
+    detachers.push(watchPageChange(moved, 400, { layout: false, maxWaitMs: 2000 }));
+    // A carousel: a change every 100ms, for five seconds.
+    for (let t = 0; t < 5000; t += 100) {
+      document.body.append(document.createElement('i'));
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(moved.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('still waits for quiet when the page does go quiet', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const moved = vi.fn();
+    detachers.push(watchPageChange(moved, 400, { layout: false, maxWaitMs: 2000 }));
+    document.body.append(document.createElement('i'));
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(399);
+    expect(moved).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(moved).toHaveBeenCalledTimes(1);
+  });
+});

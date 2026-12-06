@@ -118,12 +118,17 @@ answers remembered outright.
 2. **The engine** (`src/content/fillEngine.ts`) sweeps the page: collect the
    candidate inputs, classify the ones not seen before, fill the confident empty
    ones, add a report row for each. A DOM-only `watchPageChange` (400ms settle,
-   no scroll/resize) re-sweeps as the page changes, so the form behind "Apply now"
-   and step 2 of a wizard are filled as they appear. It pauses while the tab is
-   hidden and stands down after ten minutes with no new input — but a trusted
-   `pointerdown`/`keydown` brings it back and sweeps at once (`wake`, throttled
-   to one re-arm per `WAKE_THROTTLE_MS`), because a long step one is not a quiet
-   page: step two behind "Next" is still to come.
+   never longer than `SETTLE_MAX_MS` = 2s after the first change — `settler` — so
+   a carousel cannot starve it; no scroll/resize) re-sweeps as the page changes,
+   so the form behind "Apply now" and step 2 of a wizard are filled as they
+   appear. What changes no markup is caught too: a trusted press or key, a
+   `transitionend`/`animationend` and a `resize` (an iframe that was
+   `display: none` gets one) each schedule a settled sweep — a `:checked ~ .step`
+   reveal, a popover. It pauses while the tab is hidden and stands down after ten
+   minutes with no new input — but a trusted `pointerdown`/`keydown` brings it
+   back and sweeps at once (`wake`, throttled to one re-arm per
+   `WAKE_THROTTLE_MS`), because a long step one is not a quiet page: step two
+   behind "Next" is still to come.
 3. **The card** (`src/content/modal/modal.ts`) shows the report. It appears as a
    folded pill — **on every page while the extension is on**
    (`settings.showActivePill`, on by default, read only in `shouldShow`), saying
@@ -149,13 +154,36 @@ The card's Fill again goes through `MSG.FILL_TAB` so it reaches every frame.
 `collectCandidates` (`src/content/fieldDetect.ts`): text-like inputs, textareas,
 single selects, radio *groups* (one candidate per group), lone checkboxes, file
 inputs (even hidden — the real control behind a styled "Upload CV"), and
-`contenteditable` roots. Never: password, search, hidden, submit/button types,
-multi-selects, a group of checkboxes (a multiple choice one value cannot answer),
-disabled/read-only inputs, anything with a `cc-*`, password, `one-time-code` or
-`username` autocomplete token, **anything inside a form that has a password box**
-(login, sign-up) or inside `role="search"`, and our own UI (`isExtensionUi`).
-The engine runs on every site, so this list is what keeps it out of forms that are
-none of its business — the E2E `login.html` fixture holds it.
+`contenteditable` roots. The kind is read from `el.type`, which the browser has
+already normalized (`type="phone"` is the text box it draws). Never: password,
+search, hidden, submit/button types, multi-selects, a group of checkboxes (a
+multiple choice one value cannot answer — counted among the boxes *on show*, so a
+responsive page's hidden copy of the form does not make a lone box a group),
+disabled/read-only inputs, anything with a `cc-*`, `one-time-code`, `username` or
+`webauthn` autocomplete token — the password tokens (`new-password`,
+`current-password`) only when the box's own words are about a password, because
+sites put them on "Country" to keep the browser's autofill out — **anything inside
+a form with a password box on show** (login, sign-up; a collapsed one does not
+count) or inside `role="search"`, and our own UI (`isExtensionUi`). A form that is
+the whole page (it holds a `header`/`nav`/`main`… landmark — ASP.NET's one `<form>`)
+leaves alone only the password's own block (`loginBlock`: up from it while it holds
+≤ 8 controls, stopping at a landmark). The engine runs on every site, so this list
+is what keeps it out of forms that are none of its business — the E2E `login.html`
+fixture holds it, and `styled-controls.html` holds what it must *not* miss.
+
+**A control hidden itself behind what the site drew is still a candidate**
+(`standIn`): a radio or tick box at opacity 0 whose `<label>` is on show, a select
+`display: none` beside an enhancement widget (`role=combobox`, `aria-haspopup`,
+Select2, Chosen, bootstrap-select, nice-select…). Its outline and name chip go on
+the stand-in (`markTarget`); a control whose whole region is hidden has none.
+
+**Web components** (`settings.readWebComponents`, on; read only by the Controller):
+`deepDom.ts` reads through open shadow roots, and closed ones on custom elements via
+`chrome.dom.openOrClosedShadowRoot`, in page order, never into our own hosts. The
+engine listens for `change` inside each root it finds (`change` is not composed —
+the document never hears it) and observes its mutations, reads an event's real
+target from `composedPath()` (`origin`), and `userIsElsewhere` asks
+`deepActiveElement`. Radio groups and `aria-labelledby` look in the input's own root.
 
 ### Classifying an input
 `classify` decides each fresh candidate, in order of authority:
@@ -168,7 +196,9 @@ none of its business — the E2E `login.html` fixture holds it.
    label and keywords, or the extra wordings the user gave a built-in, matched as
    **whole phrases** of the fingerprinted question, at weight 8 (beats every guess
    but autocomplete). Greedy, one input per field per page; a field already
-   holding a live input from an earlier sweep cannot be claimed again.
+   holding a live input from an earlier sweep cannot be claimed again — live meaning
+   on show (a wizard's hidden step holds nothing) and filled or a confident match (a
+   low guess we did not fill holds nothing against a box that plainly asks).
 3. **Uploads**: every *named* file input is claimed first; only then may `resume`
    fall back to an unlabelled one (at `low`). The cover letter never falls back.
 
@@ -249,7 +279,7 @@ re-check after a lesson is learned would otherwise pull the focus out of the box
 user just moved to, and blur it mid-answer.
 
 **Never write over an answer.** The engine fills only inputs where `hasValue` is
-false (a select whose selected option is a prompt counts as empty), and marks an
+false (a select whose selected option is a prompt counts as empty — `isPromptOption`: the first option, disabled, punctuation only, or starting with a prompt word once its dashes are gone, "-- Select --", "בחר"), and marks an
 input the user has typed in (a *trusted* `input`/`change` — our own fills dispatch
 untrusted events) as never to be written again. `reconsider()` (on a profile or
 lesson change) re-classifies only rows still open, unanswered and untouched.

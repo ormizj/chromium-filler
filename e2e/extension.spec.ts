@@ -881,6 +881,24 @@ test('Login: a login form, a search box and a card number are never touched', as
   await page.close();
 });
 
+test('Fill: restyled controls, a select behind its widget and a web component are filled; the header login is not', async () => {
+  const page = await context.newPage();
+  await page.goto(urlFor('styled-controls'));
+  await expect(page.locator('#email')).toHaveValue('ada@example.com', { timeout: 20_000 });
+  // An invalid type is the text box the browser draws.
+  await expect(page.locator('#phone')).toHaveValue('+1 555 123 4567');
+  // The radio hidden behind its pill, and the select behind its widget.
+  await expect(page.locator('#visa-no')).toBeChecked();
+  await expect(page.locator('#city')).toHaveValue('London');
+  // "-- Select --" with a real value is a prompt, not an answer.
+  await expect(page.locator('#years')).toHaveValue('7');
+  // Inside the web component's shadow root.
+  await expect(page.locator('apply-extra #ln')).toHaveValue('Lovelace');
+  // The page-wide form's login block is left alone.
+  await expect(page.locator('#login-email')).toHaveValue('');
+  await page.close();
+});
+
 /* ---------------- On / off ---------------- */
 
 test('Switch: off in the popup pauses every tab; on brings them back', async () => {

@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { fillCheckbox, fillFileInput, fillRadioGroup, fillTextField, hasValue, optionFor } from './fill';
+import { fillCheckbox, fillFileInput, fillRadioGroup, fillTextField, hasValue, isPromptOption, optionFor } from './fill';
 
 function mount(html: string): HTMLElement {
   const root = document.createElement('div');
@@ -170,6 +170,37 @@ describe('hasValue — what the engine must leave alone', () => {
   it('a select whose first option is a prompt counts as empty', () => {
     document.body.innerHTML = '<select id="s"><option>Please select</option><option>Spain</option></select>';
     expect(hasValue(document.getElementById('s') as HTMLElement)).toBe(false);
+  });
+
+  /**
+   * The prompt rule had a `\b` after `-+`, which never matches between a dash and a
+   * space: "-- Select --" read as an answer, so the select was kept, never filled.
+   */
+  it('reads the prompts sites really write as empty', () => {
+    const prompts = ['-- Select --', '— Choose —', '- Please select -', '...', '—', 'Select…', 'בחר', 'בחר/י מדינה', 'Choose a country'];
+    for (const text of prompts) {
+      document.body.innerHTML = `<select id="s"><option value="x">${text}</option><option value="es">Spain</option></select>`;
+      expect(hasValue(document.getElementById('s') as HTMLElement), text).toBe(false);
+    }
+  });
+
+  it('reads a disabled first option as a prompt, whatever it says', () => {
+    document.body.innerHTML = '<select id="s"><option value="x" disabled selected>Country</option><option value="es">Spain</option></select>';
+    expect(hasValue(document.getElementById('s') as HTMLElement)).toBe(false);
+  });
+
+  it('never takes a real first answer for a prompt', () => {
+    for (const text of ['Selected works', 'Chooser', 'Afghanistan', 'Yes']) {
+      document.body.innerHTML = `<select id="s"><option value="a">${text}</option><option value="b">Other</option></select>`;
+      expect(hasValue(document.getElementById('s') as HTMLElement), text).toBe(true);
+    }
+  });
+
+  it('isPromptOption looks only at the first option', () => {
+    document.body.innerHTML = '<select id="s"><option>Pick one</option><option>-- Select --</option></select>';
+    const [first, second] = Array.from((document.getElementById('s') as HTMLSelectElement).options);
+    expect(isPromptOption(first, 0)).toBe(true);
+    expect(isPromptOption(second, 1)).toBe(false);
   });
 });
 

@@ -56,7 +56,9 @@ export function inputKind(el: Element): InputKind | null {
   if (el instanceof HTMLTextAreaElement) return 'textarea';
   if (el instanceof HTMLSelectElement) return el.multiple ? null : 'select';
   if (el instanceof HTMLInputElement) {
-    const type = (el.getAttribute('type') ?? 'text').toLowerCase();
+    // `el.type`, not the attribute: the browser has already read an invalid type
+    // ("phone", "mobile", "string") as the text box it draws.
+    const type = (el.type || 'text').toLowerCase();
     switch (type) {
       case '': case 'text': return 'text';
       case 'email': return 'email';
@@ -83,7 +85,8 @@ export function inputKind(el: Element): InputKind | null {
 /** Every radio sharing this one's group — its form and its name. */
 export function radioGroup(el: HTMLInputElement): HTMLInputElement[] {
   if (!el.name) return [el];
-  const scope: ParentNode = el.form ?? el.ownerDocument;
+  // The input's own root: inside a web component, its document is the shadow root.
+  const scope: ParentNode = el.form ?? (el.getRootNode() as ParentNode);
   return Array.from(scope.querySelectorAll<HTMLInputElement>('input[type="radio"]'))
     .filter((r) => r.name === el.name && (r.form ?? null) === (el.form ?? null));
 }
@@ -115,11 +118,17 @@ function precedingText(el: HTMLElement): string {
   return '';
 }
 
+/** An id looked up in the element's own root first — a web component's shadow root. */
+function byId(el: Element, id: string): HTMLElement | null {
+  const root = el.getRootNode() as Document | ShadowRoot;
+  return (root.getElementById?.(id) as HTMLElement | null) ?? el.ownerDocument.getElementById(id);
+}
+
 function labelledBy(el: Element): string {
   const ids = el.getAttribute('aria-labelledby');
   if (!ids) return '';
   return clean(ids.split(/\s+/)
-    .map((id) => el.ownerDocument.getElementById(id))
+    .map((id) => byId(el, id))
     .filter((n): n is HTMLElement => !!n)
     .map(textOf)
     .join(' '));

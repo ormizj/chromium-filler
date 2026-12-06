@@ -28,6 +28,7 @@ import { PHONE_PART_KEYS, dialCodeOf, isPhonePart } from '../shared/phoneParts';
 import { LATIN_NAME, hasLetters, isLatinScript, isNameKey } from '../shared/nameScript';
 import { isRendered } from '../shared/visible';
 import { isExtensionUi } from './extensionUi';
+import { deepQueryAll } from './deepDom';
 import { fits } from './fill';
 
 /** One input the engine may fill. A radio group is one candidate, keyed on its first radio. */
@@ -35,6 +36,12 @@ export interface Candidate {
   el: HTMLElement;
   /** The whole group, for a radio. */
   group?: HTMLInputElement[];
+  /**
+   * What the user sees in its place, when the site hid the native control itself and
+   * drew its own: the label of a restyled radio or tick box, the widget beside a
+   * select a library enhanced. Its outline and name chip go there.
+   */
+  standIn?: HTMLElement;
   kind: InputKind;
   /** What it asks, as the page words it — the row's title in the report. */
   question: string;
@@ -50,30 +57,65 @@ export interface CollectOptions {
    * times; an input's words do not change between sweeps often enough to pay that.
    */
   known?: WeakMap<Element, Candidate>;
+  /** Read inside web components' shadow roots too (`readWebComponents`). */
+  deep?: boolean;
 }
 
 /**
  * Autocomplete tokens that mark an input as somebody else's business: card
- * details, passwords, one-time codes, a login's username. Filling any of them
- * with profile data is wrong on every site in the world.
+ * details, one-time codes, a login's username. Filling any of them with profile
+ * data is wrong on every site in the world.
  */
-const FORBIDDEN_AUTOCOMPLETE = /\b(cc-[a-z-]+|current-password|new-password|one-time-code|username|webauthn)\b/;
+const FORBIDDEN_AUTOCOMPLETE = /\b(cc-[a-z-]+|one-time-code|username|webauthn)\b/;
+/**
+ * The password tokens — which sites also put on ordinary boxes ("Country",
+ * "City") to keep the browser's own autofill out. They forbid a box only when
+ * the box's own words are about a password.
+ */
+const PASSWORD_AUTOCOMPLETE = /\b(current-password|new-password)\b/;
+const PASSWORD_WORDS = /(?:^|[^a-z])(?:pass(?:word|wd|phrase|wort)?|pwd)(?:[^a-z]|$)|סיסמ|kennwort|mot de passe|contraseña|senha|пароль/i;
 
 const CONTROL_SELECTOR = 'input, select, textarea, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]';
 
+/** A page's landmarks — a form holding them is the whole page, not one form. */
+const LANDMARKS = 'header, nav, main, footer, aside, [role="banner"], [role="navigation"], [role="main"], '
+  + '[role="contentinfo"], [role="complementary"]';
+/** How many controls a login's own block may hold before it is the page's form. */
+const LOGIN_BLOCK_MAX = 8;
+
+/**
+ * The block a password box sits in: up from it while the block holds a login's
+ * worth of controls, and no further than a landmark (a header's login stops at the
+ * header) or the form itself.
+ */
+function loginBlock(pw: HTMLElement, form: HTMLElement): Element {
+  let block: Element = pw.parentElement ?? pw;
+  while (block !== form && !block.matches(LANDMARKS)) {
+    const up = block.parentElement;
+    if (!up || up === form || up.querySelectorAll(CONTROL_SELECTOR).length > LOGIN_BLOCK_MAX) break;
+    block = up;
+  }
+  return block;
+}
+
 /**
  * Inside something that is not an application form: a form with a password box
- * (login, sign-up), or a search. The engine runs on every site, so this is what
- * keeps it out of the forms that are none of its business.
+ * on show (login, sign-up), or a search. The engine runs on every site, so this is
+ * what keeps it out of the forms that are none of its business.
+ *
+ * A password box nobody can see does not count (a collapsed "create an account"
+ * section). And in a form that is the whole page — ASP.NET wraps everything in one
+ * `<form>`, the header's login included — only the login's own block is left alone.
  */
-function inForbiddenForm(el: HTMLElement): boolean {
+function inForbiddenForm(el: HTMLElement, visible: (el: HTMLElement) => boolean): boolean {
   if (el.closest('[role="search"], search')) return true;
   const form = el.closest('form');
-  if (form) {
-    if (form.querySelector('input[type="password"]')) return true;
-    if (form.getAttribute('role') === 'search') return true;
-  }
-  return false;
+  if (!form) return false;
+  if (form.getAttribute('role') === 'search') return true;
+  const passwords = Array.from(form.querySelectorAll<HTMLElement>('input[type="password"]')).filter(visible);
+  if (passwords.length === 0) return false;
+  if (!form.querySelector(LANDMARKS)) return true;
+  return passwords.some((pw) => loginBlock(pw, form).contains(el));
 }
 
 function isUsable(el: HTMLElement): boolean {
@@ -81,7 +123,49 @@ function isUsable(el: HTMLElement): boolean {
   if (el.getAttribute('aria-disabled') === 'true' || el.getAttribute('aria-readonly') === 'true') return false;
   const ac = (el.getAttribute('autocomplete') ?? '').toLowerCase();
   if (FORBIDDEN_AUTOCOMPLETE.test(ac)) return false;
+  if (PASSWORD_AUTOCOMPLETE.test(ac)) {
+    const words = [
+      el.id, el.getAttribute('name'), el.getAttribute('placeholder'), el.getAttribute('aria-label'), questionText(el),
+    ].join(' ');
+    if (PASSWORD_WORDS.test(words)) return false;
+  }
   return true;
+}
+
+/** Native controls a site restyles by hiding them and drawing its own. */
+const RESTYLED = new Set<InputKind>(['radio', 'checkbox', 'select']);
+/** The widget a select library draws beside the select it hides. */
+const SELECT_WIDGET = '[role="combobox"], [role="button"], [aria-haspopup], .select2-container, .select2, '
+  + '.chosen-container, .bootstrap-select, .nice-select, .selectize-control, .choices, .ts-wrapper, .dropdown-toggle';
+
+/** A tick box's or radio's label on show — what the user presses instead. */
+function shownLabel(box: HTMLInputElement, visible: (el: HTMLElement) => boolean): HTMLElement | undefined {
+  return Array.from(box.labels ?? []).find((l) => visible(l));
+}
+
+/**
+ * What stands in for a native control hidden *itself* (opacity 0, clipped,
+ * `display: none` on the control alone): its label on show, for a radio or tick box;
+ * for a select, the widget an enhancement library drew beside it. A control whose
+ * whole region is hidden has none, and stays out.
+ */
+export function standIn(
+  el: HTMLElement, kind: InputKind, group: HTMLInputElement[] | undefined, visible: (el: HTMLElement) => boolean,
+): HTMLElement | undefined {
+  if (kind === 'radio' || kind === 'checkbox') {
+    for (const box of group ?? [el as HTMLInputElement]) {
+      const label = shownLabel(box, visible);
+      if (label) return label;
+    }
+    return undefined;
+  }
+  if (kind === 'select') {
+    const parent = el.parentElement;
+    if (!parent) return undefined;
+    return Array.from(parent.children).find((c): c is HTMLElement =>
+      c !== el && c instanceof HTMLElement && c.matches(SELECT_WIDGET) && visible(c));
+  }
+  return undefined;
 }
 
 /** Every input on the page the extension may fill, in page order. */
@@ -90,14 +174,21 @@ export function collectCandidates(root: ParentNode, opts: CollectOptions = {}): 
   const out: Candidate[] = [];
   const seenGroups = new Set<HTMLInputElement>();
 
-  for (const node of Array.from(root.querySelectorAll(CONTROL_SELECTOR))) {
+  const controls = opts.deep ? deepQueryAll(root, CONTROL_SELECTOR) : Array.from(root.querySelectorAll(CONTROL_SELECTOR));
+  for (const node of controls) {
     const el = node as HTMLElement;
     const kind = inputKind(el);
     if (!kind) continue;
-    if (isExtensionUi(el) || !isUsable(el) || inForbiddenForm(el)) continue;
+    if (isExtensionUi(el) || !isUsable(el) || inForbiddenForm(el, visible)) continue;
     // A file input is routinely `display: none` behind a styled "Upload CV" button,
-    // and is still the control that takes the file.
-    if (kind !== 'file' && !visible(el)) continue;
+    // and is still the control that takes the file. A restyled radio, tick box or
+    // select is hidden too, behind what the site drew for it (`standIn`).
+    let shownBy: HTMLElement | undefined;
+    if (kind !== 'file' && !visible(el)) {
+      if (!RESTYLED.has(kind)) continue;
+      shownBy = standIn(el, kind, kind === 'radio' ? radioGroup(el as HTMLInputElement) : undefined, visible);
+      if (!shownBy) continue;
+    }
 
     const cached = opts.known?.get(el);
     if (cached) {
@@ -120,12 +211,17 @@ export function collectCandidates(root: ParentNode, opts: CollectOptions = {}): 
       // A group of checkboxes is a multiple choice ("Which languages do you speak?"),
       // and one stored value cannot say which of them to tick. Left to the user.
       const name = (el as HTMLInputElement).name;
-      const scope: ParentNode = (el as HTMLInputElement).form ?? el.ownerDocument;
+      const scope: ParentNode = (el as HTMLInputElement).form ?? (el.getRootNode() as ParentNode);
+      // Only the boxes on show: a responsive page's hidden second copy of the form
+      // repeats every name, and would make a lone consent box a "group".
       const boxes = name ? Array.from(scope.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) : [];
-      if (boxes.filter((b) => b.name === name).length > 1) continue;
+      const shown = (b: HTMLInputElement) => b === el || visible(b) || !!shownLabel(b, visible);
+      if (boxes.filter((b) => b.name === name && shown(b)).length > 1) continue;
     }
 
-    out.push({ el, group, kind, question: questionText(el), parts: signatureParts(el) });
+    out.push({
+      el, group, kind, question: questionText(el), parts: signatureParts(el), ...(shownBy ? { standIn: shownBy } : {}),
+    });
   }
   return out;
 }

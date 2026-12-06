@@ -390,6 +390,12 @@ export interface Settings {
    */
   skipFilesOnForm: boolean;
   /**
+   * Read the forms inside web components — the shadow roots some application forms
+   * are built from (SmartRecruiters, UI5, Shoelace), invisible to an ordinary look at
+   * the page. Read in one place: the Controller's `webComponents`.
+   */
+  readWebComponents: boolean;
+  /**
    * Keep the pill on every page while the extension is on, so the user can always
    * see that it is filling and learning — not only once something was filled.
    */

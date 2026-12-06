@@ -118,6 +118,15 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
     when: 'Turn it off if a site shows the name of a file it does not really have, and the '
       + 'upload is left empty.',
   },
+  readWebComponents: {
+    title: 'Read forms built from web components',
+    short: 'Boxes inside a site’s own components are filled and learned from too.',
+    body: 'Some application forms are built from web components, whose boxes sit inside the '
+      + 'component, out of sight of an ordinary look at the page. With this on, the extension '
+      + 'looks inside them as well: their boxes are filled, named and learned from like any '
+      + 'other. Its own card and chips are never looked into.',
+    when: 'Turn it off if a site’s own widgets start getting filled where they should not be.',
+  },
   showActivePill: {
     title: 'Show the pill on every page',
     short: 'A small pill in the corner says filling is on, even where nothing was filled.',
