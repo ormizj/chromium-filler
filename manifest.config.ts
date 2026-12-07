@@ -11,7 +11,11 @@ export default defineManifest({
   // and when Options opens — all events that wake the worker, never a timer. No `scripting`
   // or `activeTab` either: the content script is declared below, and the popup
   // reaches the page with `tabs.sendMessage`, which the host permission covers.
-  permissions: ['storage', 'unlimitedStorage', 'tabs', 'identity'],
+  // No `tabs` either (the Web Store rejected 0.5.0 for it, unused): it only exposes
+  // a tab's url/title/favIconUrl, and nothing here reads them. `tabs.create`, `get`,
+  // `query`, `remove`, `sendMessage`, `onCreated` (with `openerTabId`) and
+  // `onRemoved` all work without it. Read a tab's URL and it has to come back.
+  permissions: ['storage', 'unlimitedStorage', 'identity'],
   // Already broad enough for googleapis.com; nothing was added for sync.
   host_permissions: ['<all_urls>'],
   // A `key` pins the extension ID. Unpacked, the ID is derived from the install
