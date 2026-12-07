@@ -10,7 +10,7 @@ import { describe, it, expect } from 'vitest';
 import {
   ACTION_LABELS, FLOW_TEXT, JOB_STATUS_LABELS, STATUS_TEXT,
   addedText, phoneSplitLines, pillText, queueChipText, queueStateText, type ActionKey,
-  removedText, cleanupSummary, batchName, batchPickText, batchAddText, NEW_BATCH_TEXT, postingLine, addedRangeText, CLEANUP_PRESET_LABELS,
+  removedText, cleanupSummary, batchName, batchPickText, batchAddText, NEW_BATCH_TEXT, BATCH_STATE_TEXT, batchCountsText, batchTally, batchOptionText, postingLine, addedRangeText, CLEANUP_PRESET_LABELS,
 } from './labels';
 import { CLEANUP_PRESETS } from './cleanup';
 import { STATUS_LABELS } from './fieldStatus';
@@ -136,6 +136,16 @@ describe('Clean up — what the view says', () => {
     expect(batchPickText({ waiting: 3, done: 0 }, 'Dec 5')).toBe('Dec 5 — 3 waiting');
     expect(batchAddText({ total: 12 }, 'Dec 5')).toBe('Dec 5 · 12 links');
     expect(batchAddText({ total: 1 }, 'Dec 5')).toBe('Dec 5 · 1 link');
+  });
+
+  it('words every batch state, and a batch\'s counts', () => {
+    expect(Object.values(BATCH_STATE_TEXT)).toEqual(['Running', 'In progress', 'Not started', 'Finished', 'Stale']);
+    expect(batchCountsText({ waiting: 3, done: 4 }, 2)).toBe('3 waiting · 2 open');
+    expect(batchCountsText({ waiting: 2, done: 0 })).toBe('2 waiting');
+    expect(batchCountsText({ waiting: 0, done: 5 })).toBe('5 done');
+    expect(batchTally({ done: 4, total: 9 })).toBe('4/9');
+    expect(batchOptionText({ total: 5 }, 'Dec 1', 'stale')).toBe('Dec 1 · 5 links · stale');
+    expect(batchOptionText({ total: 1 }, 'Dec 1', 'started')).toBe('Dec 1 · 1 link · in progress');
   });
 });
 

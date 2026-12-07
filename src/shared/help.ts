@@ -592,7 +592,10 @@ export const CONCEPT_HELP: Record<ConceptKey, HelpEntry> = {
       + 'next links you add begin a new batch, and the ones after them join it. To keep adding '
       + 'to an earlier batch, pick it in Add to: links keep going there until you start a queue '
       + 'again. A batch whose postings are all done is finished, and takes no more. Start offers the batch your last queue ran while anything in it is waiting, '
-      + 'else the newest batch with postings waiting — and you can pick any other.',
+      + 'else the newest batch with postings waiting — and you can pick any other. Under '
+      + 'Postings each batch says where it stands: Running, In progress or Not started while '
+      + 'postings wait in it, and — folded under Finished batches — Finished, or Stale once a '
+      + 'later batch has been run. Press a batch to see its postings.',
     when: 'Stale postings are the done ones in batches older than the one your latest queue ran.',
   },
   queueChip: {

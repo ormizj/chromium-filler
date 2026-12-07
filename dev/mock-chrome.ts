@@ -65,7 +65,7 @@ function seedIfEmpty(): void {
   const all = readAll();
   // Versioned: bump it whenever the seed's shape changes, or a browser that ran the
   // harness before keeps the old store and shows none of the new data.
-  const mode = FRESH ? 'fresh' : LONG ? 'long-v2' : 'full-v12';
+  const mode = FRESH ? 'fresh' : LONG ? 'long-v2' : 'full-v13';
   // Keyed on the mode, not on a bare flag: the two share one localStorage, so
   // `?state=fresh` would otherwise inherit whatever the last page seeded — and
   // the page after it would inherit the empty store.
@@ -180,23 +180,30 @@ function longSeed(): Record<string, unknown> {
 }
 
 const HOUR = 3600_000;
-/** Three batches: six days ago (all done — Stale), yesterday (the queue's), three hours ago. */
+/**
+ * Four batches, one in each state the batch cards draw: six days ago (all done —
+ * Stale), yesterday (the queue's — In progress, or Running with `?queue=running`),
+ * ten hours ago (all done, newer than the run — Finished), three hours ago (Not
+ * started).
+ */
 const BATCH_OLD = Date.now() - 6 * 24 * HOUR;
 const BATCH_RUN = Date.now() - 26 * HOUR;
+const BATCH_DONE = Date.now() - 10 * HOUR;
 const BATCH_NEW = Date.now() - 3 * HOUR;
 
 /**
- * Fourteen postings in three batches — what Start, Add to, the Postings batch
- * list and Clean up's Batch list name:
+ * Sixteen postings in four batches — what Start, Add to, the Postings batch
+ * cards and Clean up's Batch list name:
  * - six days ago: five, all done — Stale (its filter, its tile, Remove stale);
  * - yesterday, the batch the latest queue ran: four done, three waiting — two
  *   of them added later into the same batch (Add to);
+ * - ten hours ago: two, both done — Finished, not Stale (newer than the run);
  * - three hours ago: two waiting.
  * Every fourth is a LinkedIn link, for Clean up's site chips and "Link has".
  */
 function seedJobUrls(): JobUrlEntry[] {
   const hosts = ['boards.example', 'jobs.acme.test', 'careers.widget.dev', 'www.linkedin.com'];
-  return Array.from({ length: 14 }, (_, i) => {
+  return Array.from({ length: 16 }, (_, i) => {
     const host = hosts[i % hosts.length];
     const path = host === 'www.linkedin.com' ? `jobs/view/${38000 + i}` : `postings/${1000 + i}`;
     const url = `https://${host}/${path}`;
@@ -209,7 +216,9 @@ function seedJobUrls(): JobUrlEntry[] {
       return applyStatus([entry], url, 'done', BATCH_RUN + (i + 1) * HOUR)[0];
     }
     if (i < 12) return makeEntry(url, i < 10 ? BATCH_RUN : BATCH_RUN + 5 * HOUR, BATCH_RUN);
-    return makeEntry(url, BATCH_NEW);
+    if (i < 14) return makeEntry(url, BATCH_NEW);
+    const entry = makeEntry(url, BATCH_DONE);
+    return applyStatus([entry], url, 'done', BATCH_DONE + (i - 13) * HOUR)[0];
   });
 }
 seedIfEmpty();

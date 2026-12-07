@@ -43,10 +43,15 @@ import {
   getLessons, mutateLessons,
   getJobUrls, mutateJobUrls, getQueueChoices, setAddTarget,
 } from '../shared/storage';
-import { addableBatches, batchForAdd, batchSummaries, resolveAddTarget, type AddTarget, type BatchSummary } from '../shared/batches';
 import {
-  ACTION_LABELS, CLEANUP_PRESET_LABELS, JOB_STATUS_LABELS, JOB_VIEW_LABELS, NEW_BATCH_TEXT, QUEUE_CONTROL_ARIA,
-  addedRangeText, addedText, batchAddText, batchName, batchTitle, batchPickText, cleanupSummary, postingLine,
+  addableBatches, batchForAdd, batchIsOver, batchState, batchSummaries, resolveAddTarget,
+  type AddTarget, type BatchState, type BatchStateContext, type BatchSummary,
+} from '../shared/batches';
+import {
+  ACTION_LABELS, BATCH_STATE_TEXT, CLEANUP_PRESET_LABELS, FINISHED_BATCHES_TEXT, JOB_STATUS_LABELS, JOB_VIEW_LABELS,
+  NEW_BATCH_TEXT, QUEUE_CONTROL_ARIA,
+  addedRangeText, addedText, batchAddText, batchCountsText, batchName, batchOptionText, batchPickText, batchTally,
+  cleanupSummary, postingLine,
   phoneSplitLines,
   removedText,
 } from '../shared/labels';
@@ -1883,34 +1888,142 @@ function inUrlBatch(list: JobUrlEntry[]): JobUrlEntry[] {
   return urlBatch === undefined ? visibleUrls(list) : visibleUrls(list).filter((e) => batchOf(e) === urlBatch);
 }
 
-/**
- * The Postings view's batch list: every batch, newest first. Rebuilt only when the
- * batches change, so a storage write from a queue tab does not shut it under the
- * hand. A batch that has gone falls back to every batch.
- */
-function renderUrlBatch(): void {
-  if (urlBatch !== undefined && !batchList.some((b) => b.id === urlBatch)) urlBatch = undefined;
-  const select = $<HTMLSelectElement>('url-batch');
-  const options: Array<[string, string]> = [
-    ['', 'Every batch'],
-    // No label beside this list: each option says it is a batch.
-    ...batchList.map((b): [string, string] => [String(b.id), batchTitle(batchAddText(b, nameOfBatch(b.id)))]),
-  ];
-  fillSelectOnce(select, options);
-  select.value = urlBatch === undefined ? '' : String(urlBatch);
-  select.hidden = batchList.length < 2;
+/** The finished batches' fold, as the user left it — kept across redraws. */
+let finishedOpen = false;
+
+/** What the batch cards are drawn against: the running batch and the stale line. */
+function batchContext(): BatchStateContext {
+  return { running: session?.active ? session.batch : undefined, staleLine };
 }
 
+/** A batch's mark: an open ring/dot, or the icon dot of a batch that is over. */
+function batchDot(state: BatchState): HTMLElement {
+  const dot = document.createElement('span');
+  dot.setAttribute('aria-hidden', 'true');
+  if (state === 'finished') dot.className = 'cf-dot ok';
+  else if (state === 'stale') dot.className = 'cf-dot idle';
+  else dot.className = `cf-batch-dot ${state}`;
+  return dot;
+}
+
+/**
+ * One batch card: its dot and state, its name and tally on the first line; an open
+ * batch adds its bar and counts under them. Pressing it shows that batch's
+ * postings; pressing it again, every batch's.
+ */
+function batchRow(b: BatchSummary, state: BatchState): HTMLButtonElement {
+  const over = batchIsOver(state);
+  const row = document.createElement('button');
+  row.type = 'button';
+  row.className = `batch-row ${state}`;
+  row.dataset.batch = String(b.id);
+  row.dataset.state = state;
+  row.setAttribute('aria-pressed', String(urlBatch === b.id));
+
+  const head = document.createElement('span');
+  head.className = 'batch-head';
+  const word = document.createElement('span');
+  word.className = 'batch-state';
+  word.textContent = BATCH_STATE_TEXT[state];
+  const name = document.createElement('span');
+  name.className = 'batch-name';
+  name.textContent = nameOfBatch(b.id);
+  const tally = document.createElement('span');
+  tally.className = 'batch-tally';
+  tally.textContent = over ? batchCountsText(b) : batchTally(b);
+  head.append(batchDot(state), word, name, tally);
+  row.append(head);
+
+  if (!over) {
+    const foot = document.createElement('span');
+    foot.className = 'batch-foot';
+    const bar = document.createElement('span');
+    bar.className = 'cf-bar';
+    const fill = document.createElement('i');
+    fill.style.width = `${b.total ? Math.round((b.done / b.total) * 100) : 0}%`;
+    bar.append(fill);
+    const counts = document.createElement('span');
+    counts.className = 'batch-counts';
+    counts.textContent = batchCountsText(b, state === 'running' ? session?.progress.inFlight ?? 0 : 0);
+    foot.append(bar, counts);
+    row.append(foot);
+  }
+
+  row.addEventListener('click', () => {
+    urlBatch = urlBatch === b.id ? undefined : b.id;
+    shownCount = PAGE_SIZE;
+    void renderQueue();
+  });
+  return row;
+}
+
+/**
+ * The Postings view's batches: the open ones as cards, the running one first and
+ * then newest first, then the finished and stale ones folded under one line.
+ * Rebuilt only when what it shows changes, so a storage write from a queue tab
+ * does not redraw it under the hand.
+ * A batch that has gone falls back to every batch; with one batch there is nothing
+ * to choose, and no list.
+ */
+function renderUrlBatches(): void {
+  if (urlBatch !== undefined && !batchList.some((b) => b.id === urlBatch)) urlBatch = undefined;
+  const box = $('url-batches');
+  const ctx = batchContext();
+  const rows = batchList.map((b) => ({ b, state: batchState(b, ctx) }));
+  // The batch the queue is running leads; the rest stay newest first.
+  const open = rows.filter((r) => !batchIsOver(r.state))
+    .sort((a, b) => Number(b.state === 'running') - Number(a.state === 'running'));
+  const over = rows.filter((r) => batchIsOver(r.state));
+  // The batch picked is in the fold: show it.
+  if (over.some((r) => r.b.id === urlBatch)) finishedOpen = true;
+  const inFlight = ctx.running === undefined ? 0 : session?.progress.inFlight ?? 0;
+  const shape = JSON.stringify([rows, urlBatch, inFlight, finishedOpen, batchList.map((b) => nameOfBatch(b.id))]);
+  box.hidden = batchList.length < 2;
+  if (box.dataset.shape === shape) return;
+  box.dataset.shape = shape;
+
+  const children: HTMLElement[] = open.map((r) => batchRow(r.b, r.state));
+  if (over.length > 0) {
+    const fold = document.createElement('details');
+    fold.className = 'batch-fold';
+    fold.open = finishedOpen;
+    const summary = document.createElement('summary');
+    const label = document.createElement('span');
+    label.textContent = FINISHED_BATCHES_TEXT;
+    summary.append(batchDot('finished'), label, countBadge(over.length));
+    const list = document.createElement('div');
+    list.className = 'batch-fold-list';
+    list.append(...over.map((r) => batchRow(r.b, r.state)));
+    fold.append(summary, list);
+    fold.addEventListener('toggle', () => {
+      finishedOpen = fold.open;
+      box.dataset.shape = '';
+    });
+    children.push(fold);
+  }
+  box.replaceChildren(...children);
+}
+
+/** A select's option, or a labelled group of them. */
+type SelectItem = [string, string] | { group: string; options: Array<[string, string]> };
+
 /** Replace a select's options only when they changed (an open list stays open). */
-function fillSelectOnce(select: HTMLSelectElement, options: Array<[string, string]>): void {
-  const shape = JSON.stringify(options);
+function fillSelectOnce(select: HTMLSelectElement, items: SelectItem[]): void {
+  const shape = JSON.stringify(items);
   if (select.dataset.shape === shape) return;
   select.dataset.shape = shape;
-  select.replaceChildren(...options.map(([value, label]) => {
+  const option = ([value, label]: [string, string]) => {
     const opt = document.createElement('option');
     opt.value = value;
     opt.textContent = label;
     return opt;
+  };
+  select.replaceChildren(...items.map((item) => {
+    if (Array.isArray(item)) return option(item);
+    const group = document.createElement('optgroup');
+    group.label = item.group;
+    group.append(...item.options.map(option));
+    return group;
   }));
 }
 
@@ -1948,13 +2061,14 @@ async function renderQueue(): Promise<void> {
   cleanupSyncOn = settings.syncEnabled;
   batchList = batchSummaries(list);
   renderStats(jobUrlStats(list, staleLine));
-  renderUrlBatch();
+  // The session first: the batch cards name the one it is running.
+  await renderSession(list);
+  renderUrlBatches();
   // The chips' counts and Remove stale follow the batch picked beside them.
   const stats = jobUrlStats(inUrlBatch(list), staleLine);
   renderFilters(stats);
   $('remove-stale').hidden = stats.stale === 0;
   renderAddTarget(list, choices.addTarget);
-  await renderSession(list);
 
   renderCleanup(list);
   const shown = visibleEntries(list);
@@ -2237,10 +2351,16 @@ function renderCleanupBatches(list: JobUrlEntry[]): void {
   }
   const select = $<HTMLSelectElement>('cleanup-batch');
   const ids = batches.map((b) => b.id);
-  fillSelectOnce(select, [
-    ['', 'Any batch'],
-    ...batches.map((b): [string, string] => [String(b.id), batchAddText(b, batchName(b.id, ids))]),
-  ]);
+  // Grouped as the batch cards are: the ones with postings waiting, then the finished.
+  const ctx = batchContext();
+  const item = (b: BatchSummary): [string, string] =>
+    [String(b.id), batchOptionText(b, batchName(b.id, ids), batchState(b, ctx))];
+  const open = batches.filter((b) => !batchIsOver(batchState(b, ctx)));
+  const over = batches.filter((b) => batchIsOver(batchState(b, ctx)));
+  const groups: SelectItem[] = [];
+  if (open.length > 0) groups.push({ group: 'Waiting', options: open.map(item) });
+  if (over.length > 0) groups.push({ group: FINISHED_BATCHES_TEXT, options: over.map(item) });
+  fillSelectOnce(select, [['', 'Any batch'], ...groups]);
   select.value = cleanupFilter.batch === undefined ? '' : String(cleanupFilter.batch);
 }
 
@@ -2654,12 +2774,6 @@ async function initUrls(): Promise<void> {
   // and the list, and was part of the list's click target.
   attachHelp($('add-target-label'), CONCEPT_HELP.batches,
     (panel) => $('add-target').closest('label')!.after(panel));
-  $('url-batch').addEventListener('change', (e) => {
-    const value = (e.target as HTMLSelectElement).value;
-    urlBatch = value === '' ? undefined : Number(value);
-    shownCount = PAGE_SIZE;
-    void renderQueue();
-  });
   $('add-undo-inline').addEventListener('click', () => void undoAdd());
   // The clock stops while the user is on the line — hovering it, or tabbed to
   // its Undo — and starts again in full once they leave.

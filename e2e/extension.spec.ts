@@ -2375,11 +2375,35 @@ test('Options: Add to keeps adding to the batch a press began, and Clean up\'s B
     await page.click('#add-urls');
     await expect(page.locator('#add-result-text')).toHaveText('Added 2 links to the queue. In a new batch.');
 
+    // The Postings view tells the two apart: the new one a card, Not started; the
+    // finished one folded away, with its check dot and its word.
+    await showSection(page, 'postings-section');
+    const cards = page.locator('#url-batches');
+    await expect(cards.locator('.batch-row.fresh')).toContainText('Not started');
+    await expect(cards.locator('.batch-row.fresh')).toContainText('2 waiting');
+    const fold = cards.locator('.batch-fold');
+    await expect(fold.locator('summary')).toContainText('Finished batches');
+    await expect(fold.locator('.batch-row.finished')).toBeHidden();
+    await fold.locator('summary').click();
+    const finished = fold.locator('.batch-row.finished');
+    await expect(finished).toContainText('Finished');
+    await expect(finished).toContainText('4 done');
+    await expect(finished.locator('.cf-dot.ok')).toBeVisible();
+    // Pressing a card shows its postings; pressing it again, every batch's.
+    await finished.click();
+    await expect(finished).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#urls-list li')).toHaveCount(4);
+    await finished.click();
+    await expect(page.locator('#urls-list li')).toHaveCount(6);
+
     await showSection(page, 'cleanup-section');
     const batch = page.locator('#cleanup-batch');
     await expect(batch.locator('option')).toHaveCount(3);
     await expect(batch.locator('option').nth(1)).toContainText('2 links');
     await expect(batch.locator('option').nth(2)).toContainText('4 links');
+    // Grouped as the cards are, the state in words.
+    await expect(batch.locator('optgroup[label="Waiting"] option')).toContainText('not started');
+    await expect(batch.locator('optgroup[label="Finished batches"] option')).toContainText('4 links · finished');
     await batch.selectOption({ index: 2 });
     await expect(page.locator('#cleanup-list li')).toHaveCount(4);
     await expect(page.locator('#cleanup-list')).not.toContainText('second.example');

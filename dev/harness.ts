@@ -81,7 +81,7 @@ async function bootPage(name: 'popup' | 'options'): Promise<void> {
     // The two stored documents: the seeded cover letter with Preview · Download, no CV.
     documents: 'profile&at=cv-section',
     // The Postings view: All · New · Done · Stale chips, the Stale tile, Remove
-    // stale, the batch list beside the search.
+    // stale, the batch cards above the chips (all five states with &queue=running).
     postings: 'queue&at=postings-section',
     // The Queue view: Start's batch picker in the session panel, and Add to.
     batches: 'queue&at=urls-section',

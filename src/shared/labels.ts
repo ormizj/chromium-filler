@@ -19,7 +19,7 @@ import { derivePhoneParts } from './phoneParts';
 import type { SyncBadgeState } from './syncBadge';
 import type { JobView } from './jobUrls';
 import type { CleanupPreset } from './cleanup';
-import type { BatchSummary } from './batches';
+import type { BatchState, BatchSummary } from './batches';
 import { daysBack, formatDay, formatDayTime, relativeDay } from './timeText';
 
 export interface StatusText {
@@ -148,11 +148,6 @@ export function batchName(id: number, ids: readonly number[] = [], now: number =
   return twin ? formatDayTime(id, now, locale) : formatDay(id, now, locale);
 }
 
-/** "Batch of Dec 5" — a batch named in a sentence or a list. */
-export function batchTitle(name: string): string {
-  return `Batch of ${name}`;
-}
-
 /**
  * A batch in Start's picker: "Dec 5 — 51 waiting · 9 done". The list's label says
  * "Batch", so the option does not: on a phone the words after it were cut off.
@@ -164,10 +159,38 @@ export function batchPickText(b: Pick<BatchSummary, 'waiting' | 'done'>, name: s
 
 /**
  * A batch in a list labelled for batches (Add to, Clean up's Batch): "Dec 5 · 12
- * links". Where nothing beside the list says so, wrap it in `batchTitle`.
+ * links".
  */
 export function batchAddText(b: Pick<BatchSummary, 'total'>, name: string): string {
   return `${name} · ${b.total} link${b.total === 1 ? '' : 's'}`;
+}
+
+/** A batch's state, beside its dot on the batch card (`batchState`). */
+export const BATCH_STATE_TEXT: Record<BatchState, string> = {
+  running: 'Running',
+  started: 'In progress',
+  fresh: 'Not started',
+  finished: 'Finished',
+  stale: 'Stale',
+};
+
+/** A batch card's counts: "3 waiting · 2 open" while open, "5 done" once over. */
+export function batchCountsText(b: Pick<BatchSummary, 'waiting' | 'done'>, open = 0): string {
+  if (b.waiting === 0) return `${b.done} done`;
+  return open > 0 ? `${b.waiting} waiting · ${open} open` : `${b.waiting} waiting`;
+}
+
+/** How far through a batch is: "4/9". */
+export function batchTally(b: Pick<BatchSummary, 'done' | 'total'>): string {
+  return `${b.done}/${b.total}`;
+}
+
+/** The fold under the open batches: "Finished batches". */
+export const FINISHED_BATCHES_TEXT = 'Finished batches';
+
+/** A batch in Clean up's Batch list, its state in words: "Dec 1 · 5 links · stale". */
+export function batchOptionText(b: Pick<BatchSummary, 'total'>, name: string, state: BatchState): string {
+  return `${batchAddText(b, name)} · ${BATCH_STATE_TEXT[state].toLowerCase()}`;
 }
 
 /** "Add to"'s first choice. */

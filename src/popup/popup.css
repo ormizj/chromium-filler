@@ -164,21 +164,6 @@ button.reset-link {
   font-variant-numeric: tabular-nums;
 }
 
-.bar {
-  height: 6px;
-  border-radius: var(--radius-pill);
-  background: var(--track);
-  overflow: hidden;
-}
-
-.bar > i {
-  display: block;
-  height: 100%;
-  background: var(--accent);
-  border-radius: var(--radius-pill);
-  transition: width 200ms ease;
-}
-
 .session-detail {
   margin-top: calc(var(--space-2) * -1);
   font-size: var(--text-sm);

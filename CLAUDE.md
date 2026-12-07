@@ -30,7 +30,7 @@ assertion. New MCP servers load on Claude Code restart.
 For UI work also start `npm run dev` and open `http://localhost:5173/dev/`, which
 renders every surface against a mocked `chrome.*`, including a **390px phone
 frame**. `dev/frame.html?page=…` takes `popup`, `options`, `modal` and `chip`.
-The mock's seed is versioned (`full-v12` in `dev/mock-chrome.ts`): bump it
+The mock's seed is versioned (`full-v13` in `dev/mock-chrome.ts`): bump it
 whenever its shape changes, or a browser that ran the harness before keeps the old
 store.
 
@@ -65,7 +65,8 @@ store.
   cover-letter file with Preview · Download beside an empty CV), `sync-guide`, `queue-added`
   (one press of "Add to queue" — the result line with its Undo; it goes after ten
   seconds, so hover it to keep it), `postings` (the Postings view: All · New · Done ·
-  Stale with their count badges, the batch list, Remove stale), `batches` (the
+  Stale with their count badges, the batch cards — with `&queue=running` all five
+  states, the fold opened by a press — Remove stale), `batches` (the
   session panel: Start's batch picker), `add-to` (Add to, on the newest batch),
   `cleanup` (the Clean up view with
   "linkedin" in Link has and one row unticked), `cleanup-removed` (the same right after
@@ -730,9 +731,10 @@ close), `queueStateText`, `queueChipText(done, total, batchName)`, `batchName`.
   when the box is typed in; the clock stops while the pointer is on the line or focus
   is in it, so the Undo never vanishes from under the hand reaching for it); the
   Postings view is newest first (`lastAddedAt`), ten at a time (`PAGE_SIZE`), with
-  the filters All · New · Done · Stale (All is every posting), a batch list
-  (`#url-batch`, which the chips' counts and Remove stale follow) and **Remove
-  stale** (one press, one Undo) — see Stale, under Job-URL database. **A row carries
+  the **batch cards** above the filters (`#url-batches`, `renderUrlBatches`: one
+  `button.batch-row[aria-pressed]` per batch — pressing one is what the chips' counts
+  and Remove stale follow, pressing it again is every batch), the filters All · New ·
+  Done · Stale (All is every posting) and **Remove stale** (one press, one Undo) — see Stale, under Job-URL database. **A row carries
   no status tag** (the filters say it): its small line does — `postingLine`, "added
   Dec 5 · done Dec 6 · earlier batch". **Clean up**
   (`#cleanup-section`, `shared/cleanup.ts` pure) removes a slice of the queue: Status
@@ -1074,6 +1076,16 @@ batch, opened, restoreFillingOff, endedAt }` in `chrome.storage.local`, the tab 
 (and `queueLingerTabs`) in `chrome.storage.session`. `startSession(size, batch)`
 records `runBatch`, points Add to at a new batch, and resets `opened`; while one
 runs it only resizes.
+
+**A batch's state is shown, never stored** (`batchState`, pure: `running` — the
+active session's batch — `started` "In progress", `fresh` "Not started", `finished`
+— nothing waiting — and `stale`, finished and older than the stale line;
+`BATCH_STATE_TEXT` words them). The batch cards draw an open batch as a paper card
+with a `.cf-batch-dot` (filled / half / ring), its tally, a `.cf-bar` and its counts,
+the running one first; the finished and stale ones fold under "Finished batches" as
+quiet dashed lines with an icon dot (`.cf-dot.ok` / `.cf-dot.idle`) — shape *and*
+word, never colour alone. Clean up's Batch list groups the same split in
+`<optgroup>`s, the state in each option's words (`batchOptionText`).
 
 **Progress is the batch's, not the database's.** `batchProgress(list, inFlight,
 batch)` counts the batch's own postings — waiting, open, done. A batch stopped at

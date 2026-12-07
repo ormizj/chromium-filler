@@ -119,9 +119,12 @@
 
         <section id="postings-section" hidden>
           <h2>Postings</h2>
+          <!-- The batches as cards, each with its state (Running, In progress, Not
+               started) in a dot and a word; the finished ones fold under one line.
+               Pressing one shows its postings — the chips below count that batch. -->
+          <div id="url-batches" class="batch-list" role="group" aria-label="Batches" hidden></div>
           <div class="filters" id="url-filters" role="group" aria-label="Filter by status"></div>
           <div class="url-tools">
-            <select id="url-batch" aria-label="Batch"></select>
             <input type="search" id="url-search" class="search" placeholder="Search by host or path…" />
           </div>
 

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
-  addableBatches, batchForAdd, batchSummaries, carryOnBatch, nextRunBatch, resolveAddTarget,
+  addableBatches, batchForAdd, batchState, batchSummaries, carryOnBatch, nextRunBatch, resolveAddTarget,
+  splitBatches,
 } from './batches';
 import { addUrls, applyStatus, deleteUrls } from './jobUrls';
 import type { JobUrlEntry } from './types';
@@ -87,5 +88,42 @@ describe('resolveAddTarget / batchForAdd — where new links go', () => {
   it('starts a batch at the moment of the add, or joins the one chosen', () => {
     expect(batchForAdd('new', 999)).toBe(999);
     expect(batchForAdd(100, 999)).toBe(100);
+  });
+});
+
+describe('batchState — what a batch is now', () => {
+  const b = (id: number, waiting: number, done: number) => ({ id, total: waiting + done, waiting, done });
+
+  it('the batch the queue is running is Running, whatever its counts', () => {
+    expect(batchState(b(100, 3, 2), { running: 100, staleLine: 0 })).toBe('running');
+    expect(batchState(b(100, 0, 5), { running: 100, staleLine: 200 })).toBe('running');
+  });
+
+  it('waiting with some done is In progress; with none done, Not started', () => {
+    expect(batchState(b(100, 3, 2), { staleLine: 0 })).toBe('started');
+    expect(batchState(b(100, 3, 0), { staleLine: 0 })).toBe('fresh');
+  });
+
+  it('nothing waiting is Finished — Stale once older than the latest run', () => {
+    expect(batchState(b(100, 0, 5), { staleLine: 0 })).toBe('finished');
+    expect(batchState(b(100, 0, 5), { staleLine: 100 })).toBe('finished');
+    expect(batchState(b(100, 0, 5), { staleLine: 200 })).toBe('stale');
+  });
+
+  it('an old batch with postings waiting is still open, never Stale', () => {
+    expect(batchState(b(100, 1, 4), { staleLine: 200 })).toBe('started');
+  });
+});
+
+describe('splitBatches — open ones, then the finished fold', () => {
+  it('keeps each side newest first, and the running batch open', () => {
+    let list = build();
+    list = applyStatus(list, 'a', 'done', 500);
+    // 200: three waiting (open); 100: all done (finished).
+    expect(splitBatches(list, { staleLine: 0 })).toEqual({
+      open: [{ id: 200, total: 3, waiting: 3, done: 0 }],
+      finished: [{ id: 100, total: 2, waiting: 0, done: 2 }],
+    });
+    expect(splitBatches(list, { running: 100, staleLine: 0 }).open.map((x) => x.id)).toEqual([200, 100]);
   });
 });

@@ -880,21 +880,149 @@ label.fld.inline input {
   margin-bottom: var(--space-4);
 }
 
-/* The Postings view's batch list beside its search box. */
+/* The Postings view's search box, under its filters. */
 .url-tools {
   display: flex;
   gap: var(--space-3);
   margin-top: var(--space-4);
   flex-wrap: wrap;
 }
-.url-tools select {
-  flex: 0 1 auto;
-  width: auto;
-  max-width: 100%;
-}
 .url-tools .search {
   flex: 1 1 200px;
   margin-top: 0;
+}
+
+/* ---------------- Batch cards ----------------
+ * The Postings view's batches. An open batch is a paper card: dot, state word,
+ * name and tally, then its bar and counts. The finished ones fold under one line
+ * and are a single quiet line each — over, so they step back: no paper, muted
+ * words, an icon dot (check / dash) where the open ones have a ring. The state is
+ * always the word beside the dot, never the shape or colour alone. */
+.batch-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+.batch-list[hidden] {
+  display: none;
+}
+button.batch-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-card);
+  text-align: left;
+  font-weight: 400;
+}
+button.batch-row[aria-pressed='true'] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: var(--accent-weak);
+}
+.batch-head,
+.batch-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.batch-state {
+  flex: none;
+  font-weight: 600;
+  color: var(--fg);
+}
+.batch-row.running .batch-state {
+  color: var(--accent);
+}
+.batch-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.batch-tally,
+.batch-counts {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.batch-foot .cf-bar {
+  flex: 1 1 auto;
+}
+
+/* Over: one line, the recessed body showing through. */
+.batch-fold {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+.batch-fold > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--tap);
+  padding: 0 var(--space-5);
+  color: var(--muted);
+  font-size: var(--text-md);
+  font-weight: 500;
+  cursor: pointer;
+  list-style: none;
+}
+.batch-fold > summary::-webkit-details-marker {
+  display: none;
+}
+/* The page's one disclosure chevron (`.reference > summary`). */
+.batch-fold > summary::after {
+  content: '';
+  flex: none;
+  margin-left: auto;
+  width: 16px;
+  height: 16px;
+  background: currentcolor;
+  -webkit-mask: var(--icon-chevron) center / contain no-repeat;
+  mask: var(--icon-chevron) center / contain no-repeat;
+  transition: transform 120ms ease;
+}
+.batch-fold[open] > summary::after {
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .batch-fold > summary::after {
+    transition: none;
+  }
+}
+.batch-fold-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0 var(--space-3) var(--space-3);
+}
+button.batch-row.finished,
+button.batch-row.stale {
+  padding-block: var(--space-3);
+  background: transparent;
+  border-style: dashed;
+}
+button.batch-row.finished .batch-state,
+button.batch-row.stale .batch-state {
+  font-weight: 500;
+  color: var(--muted);
+}
+button.batch-row.stale .batch-state,
+button.batch-row.stale .batch-name {
+  color: var(--muted-2);
+}
+button.batch-row.finished[aria-pressed='true'],
+button.batch-row.stale[aria-pressed='true'] {
+  border-style: solid;
+  background: var(--accent-weak);
 }
 
 /* Filter chips replace a <select> that was impossible to scan on a phone. */

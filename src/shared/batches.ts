@@ -14,6 +14,8 @@
  *   carry on    with `queueCarriesOn`, a drained batch hands over to the next
  *               (`carryOnBatch`) instead of ending the queue
  *   Stale       done postings in a batch older than the last run (`jobView`)
+ *   state       what a batch is now, drawn on its card (`batchState`): Running,
+ *               In progress, Not started — open — or Finished, Stale
  */
 
 import type { JobUrlEntry, Settings } from './types';
@@ -41,6 +43,45 @@ export function batchSummaries(list: JobUrlEntry[]): BatchSummary[] {
     byId.set(id, b);
   }
   return [...byId.values()].sort((a, b) => b.id - a.id);
+}
+
+/**
+ * What a batch is now — told apart on its card by a dot's shape and a word:
+ *   running   the queue is working through it
+ *   started   postings waiting, some done ("In progress")
+ *   fresh     postings waiting, none done ("Not started")
+ *   finished  nothing waiting
+ *   stale     finished, and older than the batch the latest queue ran
+ */
+export type BatchState = 'running' | 'started' | 'fresh' | 'finished' | 'stale';
+
+export interface BatchStateContext {
+  /** The batch a running queue has; undefined while idle. */
+  running?: number;
+  /** Where the stale line falls (`staleBefore`); 0: no line. */
+  staleLine: number;
+}
+
+export function batchState(b: BatchSummary, ctx: BatchStateContext): BatchState {
+  if (ctx.running === b.id) return 'running';
+  if (b.waiting === 0) return ctx.staleLine > 0 && b.id < ctx.staleLine ? 'stale' : 'finished';
+  return b.done > 0 ? 'started' : 'fresh';
+}
+
+/** A batch that is over: finished or stale. */
+export function batchIsOver(state: BatchState): boolean {
+  return state === 'finished' || state === 'stale';
+}
+
+/** The batches split into the open ones and the finished ones, each newest first. */
+export function splitBatches(
+  list: JobUrlEntry[],
+  ctx: BatchStateContext,
+): { open: BatchSummary[]; finished: BatchSummary[] } {
+  const open: BatchSummary[] = [];
+  const finished: BatchSummary[] = [];
+  for (const b of batchSummaries(list)) (batchIsOver(batchState(b, ctx)) ? finished : open).push(b);
+  return { open, finished };
 }
 
 export interface RunBatchOptions {
