@@ -254,7 +254,8 @@ test('SlowBoards: fills the late-injected form + attaches CV, with no config at 
   await expect(page.locator('#last_name')).toHaveValue('Lovelace');
   await expect(page.locator('#email')).toHaveValue('ada@example.com');
   await expect(page.locator('#phone')).toHaveValue('+1 555 123 4567');
-  expect(await filesIn(page, '#resume-file')).toEqual(['cv.pdf']);
+  // Documents wait for the page to be still (`waitBeforeUploads`): poll for it.
+  await expect.poll(() => filesIn(page, '#resume-file'), { timeout: 10_000 }).toEqual(['cv.pdf']);
 
   await page.close();
 });
@@ -294,7 +295,7 @@ test('QuickBoard: a cover-letter upload takes the cover letter, not the CV', asy
     const attached = (sel: string) => page.locator(sel).evaluate(
       (el) => [...((el as HTMLInputElement).files ?? [])].map((f) => f.name),
     );
-    expect(await attached('#resume-file')).toEqual(['cv.pdf']);
+    await expect.poll(() => attached('#resume-file'), { timeout: 10_000 }).toEqual(['cv.pdf']);
     expect(await attached('#cover')).toEqual(['cover.pdf']);
   } finally {
     await page.close();
@@ -347,6 +348,39 @@ test('StrictUpload: a CV stored without a type goes in as a PDF, and never into 
   } finally {
     await page.close();
     await onExtensionPage((p) => p.evaluate(async (cv) => { await chrome.storage.local.set({ cv }); }, stored));
+  }
+});
+
+/*
+ * "Cannot read properties of undefined (reading 'uploadFile')": Greenhouse sets each
+ * upload box up with a request made after the form mounts, and a CV handed over before
+ * it returns failed on the site's side — and, on record as attached, was never tried
+ * again. Documents wait for the page to load and be still (`waitBeforeUploads`).
+ */
+test('LateUpload: the CV waits until the site can take it', async () => {
+  const page = await context.newPage();
+  try {
+    await page.goto(urlFor('upload-late'));
+    await expect(page.locator('#resume-msg')).toHaveText('Uploaded cv.pdf', { timeout: 20_000 });
+    const counts = await page.evaluate(() => {
+      const w = window as unknown as { __failed: number; __uploads: number };
+      return { failed: w.__failed, uploads: w.__uploads };
+    });
+    expect(counts).toEqual({ failed: 0, uploads: 1 });
+  } finally {
+    await page.close();
+  }
+});
+
+test('LateUpload: with the wait off, the site is too early — the failure the wait is for', async () => {
+  await patchSettings({ waitBeforeUploads: false });
+  const page = await context.newPage();
+  try {
+    await page.goto(urlFor('upload-late'));
+    await expect(page.locator('#resume-msg')).toContainText('Cannot read properties of undefined', { timeout: 20_000 });
+  } finally {
+    await patchSettings({ waitBeforeUploads: true });
+    await page.close();
   }
 });
 
@@ -502,7 +536,7 @@ test('ChaosForm: the disguised city is new; typing your city learns it, without 
   // and its fields are filled as it appears.
   await page.click('#next-btn');
   await expect(page.getByLabel('Cover letter')).toHaveValue('I love building widgets.', { timeout: 10_000 });
-  expect((await filesIn(page, 'input[type=file]')).length).toBe(1);
+  await expect.poll(async () => (await filesIn(page, 'input[type=file]')).length, { timeout: 10_000 }).toBe(1);
 
   await expect(page.getByLabel('Where are you located?')).toHaveValue('');
   await openCard(page);

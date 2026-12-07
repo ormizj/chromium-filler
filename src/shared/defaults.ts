@@ -22,6 +22,8 @@ export const DEFAULT_SETTINGS: Settings = {
   // On: a second copy of the CV is never what an employer wants; a false match only
   // leaves a box empty, with its row saying which file the page showed.
   skipFilesOnForm: true,
+  // On: a second and a half is nothing beside a CV the site failed to take.
+  waitBeforeUploads: true,
   readWebComponents: true,
   fillDropdowns: true,
   // On: the extension reads every page while it is on, so it should say so.

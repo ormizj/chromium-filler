@@ -1257,6 +1257,7 @@ async function initSettings(): Promise<void> {
   const splitPhones = $<HTMLInputElement>('split-phones');
   const latinNames = $<HTMLInputElement>('prefer-latin-names');
   const skipFiles = $<HTMLInputElement>('skip-files-on-form');
+  const waitUploads = $<HTMLInputElement>('wait-before-uploads');
   const webComponents = $<HTMLInputElement>('read-web-components');
   const dropdowns = $<HTMLInputElement>('fill-dropdowns');
   const showPill = $<HTMLInputElement>('show-pill');
@@ -1275,6 +1276,7 @@ async function initSettings(): Promise<void> {
   splitPhones.checked = settings.splitPhoneNumbers;
   latinNames.checked = settings.preferLatinNames;
   skipFiles.checked = settings.skipFilesOnForm;
+  waitUploads.checked = settings.waitBeforeUploads;
   webComponents.checked = settings.readWebComponents;
   dropdowns.checked = settings.fillDropdowns;
   showPill.checked = settings.showActivePill;
@@ -1296,6 +1298,7 @@ async function initSettings(): Promise<void> {
       splitPhoneNumbers: splitPhones.checked,
       preferLatinNames: latinNames.checked,
       skipFilesOnForm: skipFiles.checked,
+      waitBeforeUploads: waitUploads.checked,
       readWebComponents: webComponents.checked,
       fillDropdowns: dropdowns.checked,
       showActivePill: showPill.checked,
@@ -1311,7 +1314,7 @@ async function initSettings(): Promise<void> {
 
   for (const control of [
     fillAuto, learnTyping, fieldMenu, splitPhones, latinNames, skipFiles, showPill, openCard, keepInBrowser, queueTurnsOn, markStale,
-    carriesOn, webComponents, dropdowns, learnTicks, learnLong,
+    carriesOn, webComponents, dropdowns, learnTicks, learnLong, waitUploads,
   ]) {
     control.addEventListener('change', persist);
   }
@@ -1329,6 +1332,7 @@ async function initSettings(): Promise<void> {
   attachRowHelp(splitPhones, SETTINGS_HELP.splitPhoneNumbers);
   attachRowHelp(latinNames, SETTINGS_HELP.preferLatinNames);
   attachRowHelp(skipFiles, SETTINGS_HELP.skipFilesOnForm);
+  attachRowHelp(waitUploads, SETTINGS_HELP.waitBeforeUploads);
   attachRowHelp(webComponents, SETTINGS_HELP.readWebComponents);
   attachRowHelp(dropdowns, SETTINGS_HELP.fillDropdowns);
   attachRowHelp(showPill, SETTINGS_HELP.showActivePill);

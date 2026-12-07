@@ -159,6 +159,11 @@ export interface EngineDeps {
   latinNames?(): boolean;
   /** Leave a document the page already shows by name out of every upload. Absent: on. */
   skipFilesOnForm?(): boolean;
+  /**
+   * Hold a document back until the page has loaded and been still for a moment
+   * (`UPLOAD_QUIET_MS`). Absent: on.
+   */
+  waitBeforeUploads?(): boolean;
   /** Read the forms inside web components' shadow roots. Absent: on. */
   webComponents?(): boolean;
   /** Take a group of tick boxes as one question (while tick boxes are learned). Absent: on. */
@@ -191,6 +196,18 @@ function isDropdown(cand: Candidate): boolean {
 
 /** How long a group of tick boxes rests before its ticks are learned as one answer. */
 export const GROUP_SETTLE_MS = 1_200;
+
+/**
+ * How long the page must be still, once it has loaded, before a document goes into
+ * an upload. An upload widget may not be ready when the page shows it: Greenhouse
+ * fetches each box's upload target only after it mounts, and a file handed over
+ * before that comes back fails — "Cannot read properties of undefined (reading
+ * 'uploadFile')" — and, the attach being on record from the handover, was never
+ * tried again.
+ */
+export const UPLOAD_QUIET_MS = 1_500;
+/** …but no longer than this, so a page that never stops changing still gets its documents. */
+export const UPLOAD_MAX_WAIT_MS = 8_000;
 
 /** How long after a press on a drawn list's option the widget has taken it. */
 const PICK_SETTLE_MS = 300;
@@ -267,6 +284,11 @@ export class FillEngine {
   /** Drawn dropdowns are worked one at a time, in order: each opens a list. */
   private dropdownChain: Promise<void> = Promise.resolve();
   private queuedDropdowns = new Set<Entry>();
+  /** Uploads waiting for the page to be ready for them (`waitBeforeUploads`). */
+  private pendingUploads = new Set<Entry>();
+  private uploadTimer?: ReturnType<typeof settler>;
+  /** Listening for `load`, before which no upload's wait starts. */
+  private awaitingLoad = false;
   /** Waiting for the user to leave the box they are in. */
   private deferredDropdowns = new Map<Entry, { field: FieldId; over: boolean }>();
   private groupTimers = new Map<Entry, ReturnType<typeof setTimeout>>();
@@ -321,6 +343,7 @@ export class FillEngine {
     window.removeEventListener('resize', this.onReveal);
     document.removeEventListener('visibilitychange', this.onVisibility);
     this.settle.cancel();
+    this.dropPendingUploads();
     for (const t of this.groupTimers.values()) clearTimeout(t);
     this.groupTimers.clear();
     this.started = false;
@@ -349,6 +372,8 @@ export class FillEngine {
   }
 
   private onPageChanged(): void {
+    // The page is still changing: what is waiting for it to be still waits on.
+    if (this.pendingUploads.size) this.scheduleUploads();
     if (document.visibilityState === 'hidden') { this.pending = true; return; }
     if (this.sweep() > 0) this.armIdle();
   }
@@ -703,7 +728,7 @@ export class FillEngine {
    * something to fill it with — and, for an upload, a document this page does not
    * have yet. The outline is painted either way.
    */
-  private tryFill(entry: Entry): void {
+  private tryFill(entry: Entry, now = false): void {
     const { row, cand } = entry;
     if (row.field && row.confidence === 'high' && !this.isTouched(cand)) {
       if (hasValue(cand.el, cand.group)) row.kept = true;
@@ -712,9 +737,66 @@ export class FillEngine {
         if (!this.attachedHere.has(row.field)) row.shownOnForm = true;
       } else if (cand.kind === 'file' && this.refuses(cand, row.field)) {
         row.refused = acceptList((cand.el as HTMLInputElement).accept);
-      } else this.fillWith(entry, row.field);
+      } else if (cand.kind === 'file' && !now && this.waitsForUploads) this.holdUpload(entry);
+      else this.fillWith(entry, row.field);
     }
     this.paint(entry);
+  }
+
+  /** The upload wait's timer, made on first use. */
+  private get uploadSettle(): ReturnType<typeof settler> {
+    return this.uploadTimer ??= settler(() => this.attachPending(), UPLOAD_QUIET_MS, UPLOAD_MAX_WAIT_MS);
+  }
+
+  private get waitsForUploads(): boolean {
+    return this.deps.waitBeforeUploads?.() !== false;
+  }
+
+  /** An upload to fill once the page is ready for it — see `UPLOAD_QUIET_MS`. */
+  private holdUpload(entry: Entry): void {
+    this.pendingUploads.add(entry);
+    this.scheduleUploads();
+  }
+
+  /** (Re)start the wait: from `load`, then until the page has been still. */
+  private scheduleUploads(): void {
+    if (document.readyState === 'complete') { this.uploadSettle.schedule(); return; }
+    if (this.awaitingLoad) return;
+    this.awaitingLoad = true;
+    window.addEventListener('load', this.onLoad);
+  }
+
+  private onLoad = (): void => {
+    window.removeEventListener('load', this.onLoad);
+    this.awaitingLoad = false;
+    if (this.pendingUploads.size) this.uploadSettle.schedule();
+  };
+
+  private dropPendingUploads(): void {
+    this.pendingUploads.clear();
+    this.uploadSettle.cancel();
+    window.removeEventListener('load', this.onLoad);
+    this.awaitingLoad = false;
+  }
+
+  /**
+   * The page is ready: each upload still waiting is looked at again as it is *now* —
+   * the user may have attached a file by hand, the page may show the document, the
+   * box may be gone — and filled by the same rules as the sweep.
+   */
+  private attachPending(): void {
+    const due = [...this.pendingUploads];
+    this.pendingUploads.clear();
+    const hits: string[] = [];
+    let changed = false;
+    for (const entry of due) {
+      if (!this.entries.includes(entry) || !entry.cand.el.isConnected || entry.row.filled) continue;
+      this.tryFill(entry, true);
+      changed = true;
+      if (entry.row.filled && entry.lessonId) hits.push(entry.lessonId);
+    }
+    if (hits.length) this.deps.onLessonHits?.(hits);
+    if (changed) this.deps.onReport();
   }
 
   /**
@@ -1159,6 +1241,7 @@ export class FillEngine {
 
   /** Everything we filled goes back to empty, and the report starts over. */
   reset(): void {
+    this.dropPendingUploads();
     for (const e of this.entries) if (e.row.filled) this.empty(e);
     clearHighlights();
     this.entries = [];

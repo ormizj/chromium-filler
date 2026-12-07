@@ -12,7 +12,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { Lesson, Profile } from '../shared/types';
 import { isDisplayed } from '../shared/visible';
-import { FillEngine, type EngineDeps } from './fillEngine';
+import { FillEngine, UPLOAD_MAX_WAIT_MS, UPLOAD_QUIET_MS, type EngineDeps } from './fillEngine';
 
 const attaches: Array<{ id: string; name: string }> = [];
 
@@ -49,6 +49,8 @@ function engine(over: Partial<EngineDeps> = {}): FillEngine {
     watch: (cb) => { pageChanged = cb; return () => {}; },
     host: 'jobs.test',
     isUserEvent: (e) => (e as Event & { user?: boolean }).user === true,
+    // The wait for the page has its own block below; the rest attach in the sweep.
+    waitBeforeUploads: () => false,
     ...over,
   });
 }
@@ -228,5 +230,156 @@ describe('FillEngine — each document is attached once per page', () => {
       expect(attaches.map((a) => a.id)).toEqual(['cv1']);
       expect(e.rows[0]).toMatchObject({ filled: true, attachedOnce: false, shownOnForm: false });
     });
+  });
+});
+
+/**
+ * A site's upload widget may not be ready when the page first shows it: Greenhouse
+ * fetches each box's upload target after it mounts, and a file handed over before
+ * that comes back fails ("Cannot read properties of undefined (reading
+ * 'uploadFile')") — and since the attach is on record from the handover, it was
+ * never tried again. So a document waits for the page to load and be still.
+ */
+describe('FillEngine — documents wait for the page to be ready', () => {
+  let readyState: DocumentReadyState;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    readyState = 'complete';
+    vi.spyOn(document, 'readyState', 'get').mockImplementation(() => readyState);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const waiting = (over: Partial<EngineDeps> = {}): FillEngine => engine({ waitBeforeUploads: () => true, ...over });
+
+  it('attaches the CV once the page has been still for a moment, not in the sweep', () => {
+    let reports = 0;
+    const e = waiting({ onReport: () => { reports++; } });
+    e.start();
+    e.sweep();
+    expect(attaches).toHaveLength(0);
+    expect(e.rows[0]).toMatchObject({ field: 'resume', filled: false });
+
+    const before = reports;
+    vi.advanceTimersByTime(UPLOAD_QUIET_MS);
+    expect(attaches).toEqual([{ id: 'cv1', name: 'cv.pdf' }]);
+    expect(e.rows[0]).toMatchObject({ field: 'resume', filled: true });
+    expect(reports).toBeGreaterThan(before);
+    e.stop();
+  });
+
+  it('the page still changing pushes the attach back', () => {
+    const e = waiting();
+    e.start();
+    e.sweep();
+    vi.advanceTimersByTime(UPLOAD_QUIET_MS - 100);
+    pageChanged();
+    vi.advanceTimersByTime(200);
+    expect(attaches).toHaveLength(0);
+    vi.advanceTimersByTime(UPLOAD_QUIET_MS);
+    expect(attaches).toHaveLength(1);
+    e.stop();
+  });
+
+  it('a page that never stops changing still gets it, by the cap', () => {
+    const e = waiting();
+    e.start();
+    e.sweep();
+    for (let t = 0; t < UPLOAD_MAX_WAIT_MS; t += 500) {
+      pageChanged();
+      vi.advanceTimersByTime(500);
+    }
+    expect(attaches).toHaveLength(1);
+    e.stop();
+  });
+
+  it('waits for the page to finish loading first', () => {
+    readyState = 'interactive';
+    const e = waiting();
+    e.start();
+    e.sweep();
+    vi.advanceTimersByTime(UPLOAD_MAX_WAIT_MS * 2);
+    expect(attaches).toHaveLength(0);
+
+    readyState = 'complete';
+    window.dispatchEvent(new Event('load'));
+    vi.advanceTimersByTime(UPLOAD_QUIET_MS);
+    expect(attaches).toHaveLength(1);
+    e.stop();
+  });
+
+  it('a box the user attached to meanwhile is theirs', () => {
+    const e = waiting();
+    e.start();
+    e.sweep();
+    const input = document.getElementById('cv1') as HTMLInputElement;
+    Object.defineProperty(input, 'files', { value: [new File(['x'], 'mine.pdf')], configurable: true });
+    input.dispatchEvent(Object.assign(new Event('change', { bubbles: true }), { user: true }));
+    vi.advanceTimersByTime(UPLOAD_MAX_WAIT_MS);
+    expect(attaches).toHaveLength(0);
+    e.stop();
+  });
+
+  it('a page that shows the file by the time it is due is not sent it', () => {
+    const e = waiting();
+    e.start();
+    e.sweep();
+    document.body.insertAdjacentHTML('afterbegin', '<p>cv.pdf</p>');
+    vi.advanceTimersByTime(UPLOAD_QUIET_MS);
+    expect(attaches).toHaveLength(0);
+    expect(e.rows[0]).toMatchObject({ filled: false, attachedOnce: true, shownOnForm: true });
+    e.stop();
+  });
+
+  it('Reset this page, or the engine standing down, drops what was waiting', () => {
+    const e = waiting();
+    e.start();
+    e.sweep();
+    e.reset();
+    vi.advanceTimersByTime(UPLOAD_MAX_WAIT_MS);
+    expect(attaches).toHaveLength(0);
+
+    e.sweep();
+    e.stop();
+    vi.advanceTimersByTime(UPLOAD_MAX_WAIT_MS);
+    expect(attaches).toHaveLength(0);
+  });
+
+  it('text fields are not held back', () => {
+    document.body.insertAdjacentHTML('beforeend', '<label for="fn">First name</label><input id="fn">');
+    const e = waiting();
+    e.start();
+    e.sweep();
+    expect((document.getElementById('fn') as HTMLInputElement).value).toBe('Ada');
+    expect(attaches).toHaveLength(0);
+    e.stop();
+  });
+
+  it('the field menu attaches at once: the user is on the page', () => {
+    const e = waiting();
+    e.start();
+    e.sweep();
+    e.bind(document.getElementById('cv1')!, { field: 'resume' }, 'l9');
+    expect(attaches).toHaveLength(1);
+    vi.advanceTimersByTime(UPLOAD_MAX_WAIT_MS);
+    expect(attaches).toHaveLength(1);
+    e.stop();
+  });
+
+  it('an upload that appears later waits as well', () => {
+    document.body.innerHTML = '<div id="w"></div>';
+    const e = waiting();
+    e.start();
+    e.sweep();
+    redraw('cv2');
+    pageChanged();
+    expect(attaches).toHaveLength(0);
+    vi.advanceTimersByTime(UPLOAD_QUIET_MS);
+    expect(attaches).toEqual([{ id: 'cv2', name: 'cv.pdf' }]);
+    e.stop();
   });
 });

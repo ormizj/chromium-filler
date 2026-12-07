@@ -111,6 +111,13 @@ export const SCENARIOS = [
     expect: 'the CV goes into "Résumé" as a PDF even when it was stored without a type; "Profile photo" is left empty',
   },
   {
+    id: 'upload-late',
+    flow: 'fill',
+    title: 'LateUpload — an upload box that is not ready when the page shows it',
+    url: site(HOSTS.board, 'upload-late'),
+    expect: 'the CV goes in once the site has set its upload up: "Uploaded cv.pdf", no "Cannot read properties of undefined"',
+  },
+  {
     id: 'phone-code',
     flow: 'fill',
     title: 'DialCode — the phone number as a dial-code list and the rest',

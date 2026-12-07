@@ -139,6 +139,17 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
     when: 'Turn it off if a site shows the name of a file it does not really have, and the '
       + 'upload is left empty.',
   },
+  waitBeforeUploads: {
+    title: 'Wait for the page before attaching files',
+    short: 'Your CV and cover letter go in once the page has finished loading.',
+    body: 'Some sites set up their upload boxes a moment after the page appears. A file '
+      + 'attached before that fails on the site’s side, with an error such as “Cannot read '
+      + 'properties of undefined”. With this on, your CV and cover letter wait until the page '
+      + 'has loaded and been still for a second and a half — a few seconds at most — while '
+      + 'everything else is filled at once. A file you pick from the field menu goes in '
+      + 'straight away.',
+    when: 'Turn it off if your files should go in the moment the page shows the box.',
+  },
   readWebComponents: {
     title: 'Read forms built from web components',
     short: 'Boxes inside a site’s own components are filled and learned from too.',

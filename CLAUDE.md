@@ -228,6 +228,18 @@ that a failure, so nothing was recorded, the row stayed open, and every `reconsi
 re-draw sent the CV again. `upload-widget.html?clear=1` holds it (with
 `skipFilesOnForm` off, so the record stands alone).
 
+**A document waits for the page to be ready for it** (`settings.waitBeforeUploads`, on;
+read only by the Controller). An upload widget may not be ready when the page shows it:
+Greenhouse's job board sets each file box up with a request made after the form mounts,
+and a CV handed over before it returns failed on the site's side — "Cannot read
+properties of undefined (reading 'uploadFile')" — and, the attach being on record from
+the handover, was never tried again. So `tryFill` holds an upload (`holdUpload`) until
+`load` and then `UPLOAD_QUIET_MS` (1.5s) with no page change, never longer than
+`UPLOAD_MAX_WAIT_MS` (8s, a `settler`); `attachPending` then looks at each one again as
+it is *now* (the user may have attached by hand, the page may show the file). Text
+fields are not held, nor is a field-chip pick; Reset and stop drop what waits.
+`upload-late.html` holds it, and holds the failure with the setting off.
+
 **A document goes in with the type its name says, and only where it is accepted**
 (`shared/docType.ts`, pure). A file picked by hand reaches a site with the type the
 browser read off its name; ours is rebuilt from storage, and a CV stored from a

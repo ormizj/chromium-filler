@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>LateUpload — Platform Engineer</title>
+    <style>
+      body { font: 15px/1.6 system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; }
+      label { display: block; margin: 12px 0 4px; font-weight: 600; }
+      input[type=email] { width: 100%; padding: 8px; box-sizing: border-box; font: inherit; }
+      .msg { margin: 4px 0; color: #555; }
+    </style>
+  </head>
+  <body>
+    <!--
+      An upload box the site is not ready to take a file into when it first shows it —
+      Greenhouse's job board, as it is built: each file box's upload target comes from a
+      request made after the form mounts (presigned S3 fields), and the box's change
+      handler reads `uploaders[id].uploadFile`. A file handed over before that request
+      returns fails with "Cannot read properties of undefined (reading 'uploadFile')",
+      shown as the box's error, and the widget resets.
+
+      Here the target is ready 700ms after `load`. Failures are counted in
+      window.__failed, uploads in window.__uploads.
+    -->
+    <h1>Platform Engineer</h1>
+    <form id="apply">
+      <label for="email">Email</label>
+      <input id="email" type="email" name="email" />
+
+      <label for="resume">Resume/CV</label>
+      <input id="resume" type="file" name="resume" accept=".pdf,.doc,.docx,.txt,.rtf" />
+      <p class="msg" id="resume-msg"></p>
+
+      <button type="submit">Submit application</button>
+    </form>
+    <script>
+      window.__failed = 0;
+      window.__uploads = 0;
+      const uploaders = {};
+      window.addEventListener('load', () => setTimeout(() => {
+        uploaders.resume = { uploadFile: () => { window.__uploads += 1; } };
+      }, 700));
+      document.getElementById('apply').addEventListener('submit', (e) => e.preventDefault());
+      const resume = document.getElementById('resume');
+      resume.addEventListener('change', () => {
+        const file = resume.files[0];
+        const msg = document.getElementById('resume-msg');
+        if (!file) return;
+        try {
+          uploaders[resume.id].uploadFile(file);
+          msg.textContent = `Uploaded ${file.name}`;
+        } catch (err) {
+          window.__failed += 1;
+          msg.textContent = err.message;
+        }
+      });
+    </script>
+  </body>
+</html>

@@ -414,6 +414,14 @@ export interface Settings {
    */
   skipFilesOnForm: boolean;
   /**
+   * Hold the CV and cover letter back until the page has loaded and been still for a
+   * moment: an upload widget may not be ready when the page first shows it (Greenhouse
+   * fetches each box's upload target after it mounts), and a file handed over before
+   * then fails on the site's side. Read in one place: the Controller's
+   * `waitBeforeUploads`.
+   */
+  waitBeforeUploads: boolean;
+  /**
    * Read the forms inside web components — the shadow roots some application forms
    * are built from (SmartRecruiters, UI5, Shoelace), invisible to an ordinary look at
    * the page. Read in one place: the Controller's `webComponents`.
