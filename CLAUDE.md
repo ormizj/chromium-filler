@@ -745,8 +745,9 @@ close), `queueStateText`, `queueChipText(done, total, batchName)`, `batchName`.
   fill them, and the range in words under them, `addedRangeText`), and **Batch** (the
   queue's own batches, `batchSummaries` — `batchOf` per posting, so they sync with
   the log). Every filter combines (AND). The
-  preview under the button is exactly what Remove takes, every match up to
-  `PREVIEW_LIMIT` (1000). Each filter's name carries a `?` explaining exactly how it
+  preview under the button is exactly what Remove takes — every match,
+  `CLEANUP_PAGE` (100) at a time with Show more (Remove takes every ticked match,
+  drawn or not; a filter change goes back to the first page). Each filter's name carries a `?` explaining exactly how it
   matches (`CLEANUP_HELP` in help.ts, typed by `CleanupFilterKey`); its panel opens
   after the row's control and spans the grid (`.cleanup-help`), and each name's words
   are one `<span>`, because the name is a flex box and `trailHelp`'s split would eat

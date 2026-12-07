@@ -2129,10 +2129,18 @@ function showToast(label: string, action: string, onAction: () => void): void {
 /* ---------------- Clean up ---------------- */
 
 /**
- * The most rows the preview draws. Everything that matches is listed up to here;
- * past it the line under the list says how many more Remove would take too.
+ * The rows the preview draws at first, and how many more each Show more adds.
+ * Remove takes every ticked match, drawn or not — the summary and the button
+ * count them all.
  */
-const PREVIEW_LIMIT = 1000;
+const CLEANUP_PAGE = 100;
+/** How many rows are drawn now. */
+let cleanupShown = CLEANUP_PAGE;
+/**
+ * The filter `cleanupShown` belongs to: a filter change starts again at the first
+ * page, while a redraw from a storage write keeps the user's place.
+ */
+let cleanupShownFor = '';
 
 /** The filter, in module state: the list redraws on every storage change. */
 let cleanupFilter: CleanupFilter = { ...EMPTY_CLEANUP };
@@ -2380,6 +2388,13 @@ function renderCleanup(list: JobUrlEntry[] = cleanupList): void {
   const hits = cleanupHits(list);
   renderCleanupBar(hits);
 
+  const filterKey = JSON.stringify(cleanupFilter);
+  if (filterKey !== cleanupShownFor) {
+    cleanupShownFor = filterKey;
+    cleanupShown = CLEANUP_PAGE;
+  }
+  const { page, left } = pageOf(hits, cleanupShown);
+
   const ul = $('cleanup-list');
   const focusUrl = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('#cleanup-list li')?.dataset.url;
   if (hits.length === 0) {
@@ -2390,17 +2405,14 @@ function renderCleanup(list: JobUrlEntry[] = cleanupList): void {
       : 'Nothing matches these filters.';
     ul.replaceChildren(empty);
   } else {
-    ul.replaceChildren(...hits.slice(0, PREVIEW_LIMIT).map(cleanupRow));
+    ul.replaceChildren(...page.map(cleanupRow));
   }
   if (focusUrl) {
     ul.querySelector<HTMLInputElement>(`li[data-url="${CSS.escape(focusUrl)}"] input`)?.focus();
   }
-  const more = $('cleanup-more');
-  const left = hits.length - PREVIEW_LIMIT;
-  more.hidden = left <= 0;
-  more.textContent = left > 0
-    ? `Showing the first ${PREVIEW_LIMIT}. ${left} more match${left === 1 ? 'es' : ''} and go too — narrow the filters to see them.`
-    : '';
+  const more = $<HTMLButtonElement>('cleanup-more');
+  more.hidden = left === 0;
+  more.textContent = `Show more (${left} left)`;
 }
 
 /**
@@ -2498,6 +2510,10 @@ function initCleanup(): void {
     $('cleanup-remove').focus();
   });
   $('cleanup-really').addEventListener('click', () => void removeCleanup());
+  $('cleanup-more').addEventListener('click', () => {
+    cleanupShown += CLEANUP_PAGE;
+    renderCleanup();
+  });
   $('cleanup-confirm').addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     closeCleanupConfirm();

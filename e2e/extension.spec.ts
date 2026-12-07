@@ -2204,6 +2204,34 @@ test('Options: the postings list shows ten, newest first, and Show more adds ten
   });
 });
 
+test('Options: Clean up draws a hundred matches, Show more adds a hundred, and Remove still counts them all', async () => {
+  const base = Date.now() - 1_000_000;
+  await seedJobUrls(Array.from({ length: 250 }, (_, i) => jobEntry(`https://bulk.example/jobs/${i}`, {
+    addedAt: base + i * 1000, updatedAt: base + i * 1000, history: [{ status: 'new', at: base + i * 1000 }],
+  })));
+
+  await onExtensionPage(async (page) => {
+    await page.click('#tab-queue');
+    await showSection(page, 'cleanup-section');
+    const rows = page.locator('#cleanup-list li');
+    const more = page.locator('#cleanup-more');
+    await expect(rows).toHaveCount(100);
+    await expect(more).toHaveText('Show more (150 left)');
+    await expect(page.locator('#cleanup-remove')).toHaveText('Remove 250 postings');
+
+    await more.click();
+    await expect(rows).toHaveCount(200);
+    await more.click();
+    await expect(rows).toHaveCount(250);
+    await expect(more).toBeHidden();
+
+    // A filter change starts again at the first page.
+    await page.locator('#cleanup-status button[data-view="new"]').click();
+    await expect(rows).toHaveCount(100);
+    await expect(more).toHaveText('Show more (150 left)');
+  });
+});
+
 test('Options: done postings in batches older than the latest queue\'s are Stale, in All, and Remove stale has an Undo', async () => {
   const line = Date.now() - 3_600_000;
   const done = (url: string, at: number) => jobEntry(url, {
