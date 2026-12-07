@@ -144,6 +144,21 @@ button.cf-btn.btn-ghost:hover {
   border-color: transparent;
 }
 
+/* The quiet destructive one: a ghost with the danger colour, for a Remove that
+   acts on one item of a list — a row, a card, a document. The outlined
+   `.btn-danger` is kept for a removal of many and for the confirm that asks
+   first; a column of outlined red boxes, one per card, shouted over the cards. */
+.btn-ghost.btn-danger,
+button.cf-btn.btn-ghost.btn-danger {
+  color: var(--err);
+  border-color: transparent;
+}
+.btn-ghost.btn-danger:hover,
+button.cf-btn.btn-ghost.btn-danger:hover {
+  background: var(--err-weak);
+  border-color: transparent;
+}
+
 /* Unavailable, not absent: the border stays and only the emphasis goes. Fading
    the whole control took its outline with it, which turned the setup panel's
    first ↑ and last ↓ into ghosts of a button rather than a button that cannot act
@@ -1317,7 +1332,7 @@ select:not([multiple]) {
 }
 
 
-   A box that narrows a list in front of it — the field menu's. An inset inside the
+/* A box that narrows a list in front of it — the field menu's. An inset inside the
    paper it sits on, with the magnifier masked in at its start; a tap tall, like every
    control. Its colour is the field's own, not the page's (which may be anything). */
 .cf-search {

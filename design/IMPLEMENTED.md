@@ -142,8 +142,8 @@ only place that draws.
   the flex properties its children inherit — they are all written for a row axis,
   and turned on their side `flex-wrap: wrap` wrapped the `?` disclosure into a
   second *column*, off the card and over the page.
-- **The options tab strip spans the panel it opens** (`flex: 1 1 0`; a 3-column grid
-  under 640px), so the first and last tabs stand on the panel's two top corners —
+- **The options tab strip spans the panel it opens** (`flex: 1 1 0`, the six on one
+  row down to a 360px screen), so the first and last tabs stand on the panel's two top corners —
   which is what lets the sheet square off only the corner a tab is actually joined
   to and round the other, instead of carrying two hard corners joined to nothing.
   Both ends of the page carry a scroll fade (`--fade-down` / `--fade-up`), because

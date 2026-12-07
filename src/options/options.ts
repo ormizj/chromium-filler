@@ -367,8 +367,11 @@ async function initProfile(): Promise<void> {
     if (field === 'resume' || field === 'coverLetter' || isDerivedField(field)) continue;
     const key = field as TextFieldKey;
     const label = document.createElement('label');
-    label.className = LONG_TEXT_FIELDS.has(field) ? 'fld wide' : 'fld';
-    label.textContent = FIELD_LABELS[field];
+    label.className = LONG_TEXT_FIELDS.has(field) ? 'field wide' : 'field';
+    const words = document.createElement('span');
+    words.className = 'field-label';
+    words.textContent = FIELD_LABELS[field];
+    label.appendChild(words);
     // Prose gets a text area across the whole grid — "Additional information" is a
     // paragraph, and a one-line box would hide all of it but the first words.
     const input = LONG_TEXT_FIELDS.has(field) ? document.createElement('textarea') : document.createElement('input');
@@ -393,10 +396,10 @@ async function initProfile(): Promise<void> {
  */
 function phoneSplitBlock(form: HTMLElement): HTMLElement {
   const block = document.createElement('div');
-  block.className = 'fld wide phone-split';
+  block.className = 'field wide phone-split';
   block.id = 'phone-split';
   const title = document.createElement('span');
-  title.className = 'phone-split-title';
+  title.className = 'field-label phone-split-title';
   title.textContent = CONCEPT_HELP.phoneParts.title;
   const lines = document.createElement('ul');
   lines.className = 'phone-split-lines';
@@ -795,7 +798,8 @@ function customCard(field: CustomField, lessons: Lesson[]): HTMLElement {
   // stray press. The confirm is the button itself, worded with the count.
   const used = lessonsFor(lessons, field.id).length;
   const remove = document.createElement('button');
-  remove.className = 'btn-danger custom-remove';
+  // Quiet: one answer's Remove, on every card — the outlined red is for removing many.
+  remove.className = 'btn-ghost btn-danger custom-remove';
   remove.textContent = 'Remove';
   let armed = false;
   remove.addEventListener('click', async () => {
@@ -815,29 +819,32 @@ function customCard(field: CustomField, lessons: Lesson[]): HTMLElement {
   });
   head.append(name, kind, remove);
 
+  // Two fields, laid out like every other field on the page: the words over the
+  // control, and a remembered answer's note under its value.
   const answer = document.createElement('label');
-  answer.className = 'custom-line';
+  answer.className = 'field';
   const answerCap = document.createElement('span');
-  answerCap.className = 'custom-cap';
+  answerCap.className = 'field-label';
   answerCap.textContent = 'Answer';
   answer.append(answerCap, answerControl(field));
+  if (field.learned) {
+    const meta = document.createElement('small');
+    meta.className = 'field-hint custom-meta';
+    meta.textContent = 'Remembered from your answers — it changes when you give a different one.';
+    answer.append(meta);
+  }
 
+  // Not a <label>: it holds a row of chips, each with its own ×.
   const words = document.createElement('div');
-  words.className = 'custom-line';
+  words.className = 'field';
   const wordsCap = document.createElement('span');
-  wordsCap.className = 'custom-cap';
+  wordsCap.className = 'field-label';
   wordsCap.textContent = 'Fills questions like';
   words.append(wordsCap, chipEditor(field.keywords, 'Add a wording…', `Questions ${field.label} fills`, (next) => {
     void patchCustomField(field.id, { keywords: next });
   }, learnedChips(lessons, field.id)));
 
   card.append(head, answer, words);
-  if (field.learned) {
-    const meta = document.createElement('small');
-    meta.className = 'custom-meta';
-    meta.textContent = 'Remembered from your answers — it changes when you give a different one.';
-    card.append(meta);
-  }
   return card;
 }
 
@@ -971,12 +978,14 @@ async function downloadDoc(kind: DocKind): Promise<void> {
  * arrived by sync since the page loaded is the one opened.
  */
 function initDoc(kind: DocKind, ids: {
-  input: string; current: string; clear: string; actions: string; preview: string; download: string;
+  input: string; pick: string; current: string; clear: string; preview: string; download: string;
 }): Promise<void> {
   const input = $<HTMLInputElement>(ids.input);
+  const pick = $(ids.pick);
   const current = $(ids.current);
-  const actions = $(ids.actions);
   const preview = $<HTMLButtonElement>(ids.preview);
+  const download = $<HTMLButtonElement>(ids.download);
+  const clear = $<HTMLButtonElement>(ids.clear);
   const show = async () => {
     const doc = await getDoc(kind);
     // The date says which version this is — the one point of a CV that gets
@@ -985,7 +994,12 @@ function initDoc(kind: DocKind, ids: {
     current.textContent = doc
       ? `Current: ${doc.name} (${Math.round(doc.data.byteLength / 1024)} KB)${uploaded}`
       : 'None stored.';
-    actions.hidden = !doc;
+    current.classList.toggle('none', !doc);
+    // What the picker does now: put a file there, or put another in its place.
+    pick.textContent = doc ? 'Replace file' : 'Choose file';
+    // Nothing held, nothing to open, save or take away.
+    download.hidden = !doc;
+    clear.hidden = !doc;
     // A Word file cannot be shown in a tab; it can still be downloaded.
     preview.hidden = !doc || !previewType(doc);
   };
@@ -995,20 +1009,20 @@ function initDoc(kind: DocKind, ids: {
     await setDoc(kind, file);
     await show();
   });
-  $(ids.clear).addEventListener('click', async () => {
+  clear.addEventListener('click', async () => {
     await clearDoc(kind);
     input.value = '';
     await show();
   });
   preview.addEventListener('click', () => void previewDoc(kind));
-  $(ids.download).addEventListener('click', () => void downloadDoc(kind));
+  download.addEventListener('click', () => void downloadDoc(kind));
   return show();
 }
 
 async function initCv(): Promise<void> {
   await initDoc('resume', {
-    input: 'cv-input', current: 'cv-current', clear: 'clear-cv',
-    actions: 'cv-actions', preview: 'preview-cv', download: 'download-cv',
+    input: 'cv-input', pick: 'cv-pick', current: 'cv-current', clear: 'clear-cv',
+    preview: 'preview-cv', download: 'download-cv',
   });
 }
 
@@ -1024,8 +1038,8 @@ async function initCoverLetter(): Promise<void> {
 
   bindSavebar(text, $('cover-savebar'), () => saveValues([text]));
   await initDoc('coverLetter', {
-    input: 'cover-input', current: 'cover-current', clear: 'clear-cover',
-    actions: 'cover-actions', preview: 'preview-cover', download: 'download-cover',
+    input: 'cover-input', pick: 'cover-pick', current: 'cover-current', clear: 'clear-cover',
+    preview: 'preview-cover', download: 'download-cover',
   });
 }
 
@@ -1352,9 +1366,10 @@ async function initSettings(): Promise<void> {
   attachRowHelp(carriesOn, SETTINGS_HELP.queueCarriesOn);
   attachHelp($('queue-settings-heading'), CONCEPT_HELP.sessions);
 
-  // What the stored rectangle *is* — that a drag on a page does not write it, that
-  // it is desktop-only. The hint paragraphs below are the simulator's own
-  // operating instructions and stay where they are.
+  // One line under the heading; how the drag, the snapping and the keys work, what
+  // the frame stands for and that it is desktop-only, behind its `?`. Two
+  // paragraphs of operating instructions above the frame pushed it off the screen.
+  $('panels-hint').textContent = SETTINGS_HELP.modalLayout.short ?? '';
   attachHelp($('panels-heading'), SETTINGS_HELP.modalLayout);
 
   await initModalLayout(settings.modalLayout);
@@ -2078,7 +2093,6 @@ async function renderQueue(): Promise<void> {
   if (page.length === 0) {
     const empty = document.createElement('li');
     empty.className = 'empty';
-    empty.style.border = 'none';
     // Which of the two it is turns on whether anything is *there*, not on how
     // long the stored list is: removed postings stay as tombstones, so after
     // Clear all the raw list is still full and this read "Nothing matches this
@@ -2118,7 +2132,7 @@ function urlRow(entry: JobUrlEntry): HTMLElement {
   meta.append(a, sub);
 
   const actions = document.createElement('div');
-  actions.className = 'actions';
+  actions.className = 'row-actions';
   actions.append(inlineActions(entry), rowMenu(entry));
 
   li.append(meta, actions);
@@ -2133,7 +2147,7 @@ async function setEntryStatus(url: string, status: JobUrlStatus): Promise<void> 
 /** Desktop: status select + Remove, side by side. CSS hides this under 640px. */
 function inlineActions(entry: JobUrlEntry): HTMLElement {
   const wrap = document.createElement('div');
-  wrap.className = 'inline-actions actions';
+  wrap.className = 'inline-actions row-actions';
 
   const status = document.createElement('select');
   status.setAttribute('aria-label', `Status for ${shortUrl(entry.url)}`);
@@ -2146,7 +2160,10 @@ function inlineActions(entry: JobUrlEntry): HTMLElement {
   }
   status.addEventListener('change', () => setEntryStatus(entry.url, status.value as JobUrlStatus));
 
+  // Quiet, like every one-item Remove: it has an Undo, and a column of red boxes
+  // down the list shouted over the postings.
   const remove = document.createElement('button');
+  remove.className = 'btn-ghost btn-danger';
   remove.textContent = 'Remove';
   remove.addEventListener('click', () => removeWithUndo(entry));
 
@@ -2175,7 +2192,7 @@ function rowMenu(entry: JobUrlEntry): HTMLElement {
     menu.append(b);
   }
   const remove = document.createElement('button');
-  remove.className = 'btn-danger';
+  remove.className = 'btn-ghost btn-danger';
   remove.textContent = 'Remove';
   remove.addEventListener('click', () => removeWithUndo(entry));
   menu.append(remove);
@@ -2578,15 +2595,11 @@ function initCleanup(): void {
   attachHelp($('cleanup-heading'), CONCEPT_HELP.cleanup);
   $('cleanup-section').querySelector('.hint')!.textContent = CONCEPT_HELP.cleanup.short ?? '';
 
-  // A `?` on each filter's name. The grid pairs a name with its control, so the
-  // panel goes after the control and spans both columns: placed after the name it
-  // would be a grid item of its own, and every row below would change column.
+  // A `?` on each filter's name, its panel opening under that filter's control —
+  // the last thing in its field, so the next filter moves down rather than apart.
   for (const key of Object.keys(CLEANUP_HELP) as CleanupFilterKey[]) {
     const name = $(`cleanup-${key}-label`);
-    attachHelp(name, CLEANUP_HELP[key], (panel) => {
-      panel.classList.add('cleanup-help');
-      name.nextElementSibling!.after(panel);
-    });
+    attachHelp(name, CLEANUP_HELP[key], (panel) => name.closest('.field')!.append(panel));
   }
 
   const from = $<HTMLInputElement>('cleanup-from');
@@ -2676,10 +2689,12 @@ async function renderSession(list: JobUrlEntry[]): Promise<void> {
   if (session?.active) {
     pickRow.hidden = true;
     const running = session.batchName ? `Running · ${session.batchName}` : 'Running';
-    lead.textContent = `${running} — ${p?.inFlight ?? 0} tab(s) open`;
+    const open = p?.inFlight ?? 0;
+    lead.textContent = `${running} — ${open} ${open === 1 ? 'tab' : 'tabs'} open`;
     sub.textContent = p && p.total > 0 ? `${p.done}/${p.total} done · ${p.queued} waiting` : '';
     toggle.textContent = ACTION_LABELS.stopQueue;
     toggle.setAttribute('aria-label', QUEUE_CONTROL_ARIA.stop);
+    // Stop is not what the panel is for, so it is the plain button.
     toggle.className = '';
     toggle.disabled = false;
   } else {
@@ -2690,12 +2705,12 @@ async function renderSession(list: JobUrlEntry[]): Promise<void> {
     if (chosen !== undefined && document.activeElement !== pick) pick.value = String(chosen);
     pickRow.hidden = waiting.length === 0;
     const b = waiting.find((w) => String(w.id) === pick.value);
-    lead.textContent = b ? `${b.waiting} posting(s) waiting` : 'Queue is empty';
+    lead.textContent = b ? `${b.waiting} ${b.waiting === 1 ? 'posting' : 'postings'} waiting` : 'Queue is empty';
     // The batch's own tally: a batch stopped at 9/60 reads 9/60 here, and goes on from it.
     sub.textContent = b && b.done > 0 ? `${b.done}/${b.total} done` : '';
     toggle.textContent = ACTION_LABELS.startQueue;
     toggle.removeAttribute('aria-label');
-    toggle.className = 'primary';
+    toggle.className = 'btn-primary';
     toggle.disabled = !b;
   }
 
@@ -2714,14 +2729,12 @@ async function initSession(): Promise<void> {
     if (settings.sessionBatchSize > 2) batch.placeholder = '2 suggested on mobile';
   }
 
-  // Not `attachRowHelp`: these controls are not in a `.setrow`, they are bare
-  // labelled inputs in the session card. The panels go after that whole card,
-  // because the anchors sit inside a `<label>` and a panel there would be part of
-  // the control's click target.
-  attachHelp($('batch-label'), SETTINGS_HELP.sessionBatchSize,
-    (panel) => $('session-panel').after(panel));
-  attachHelp($('session-batch-label'), CONCEPT_HELP.batches,
-    (panel) => $('session-panel').after(panel));
+  // Not `attachRowHelp`: these controls are not in a `.setrow`, they are fields in
+  // the session card. The panels open under the two fields, inside the card —
+  // not inside a `<label>`, where a panel would be part of the control's target.
+  const placeUnderFields = (panel: HTMLElement) => $('session-fields').after(panel);
+  attachHelp($('batch-label'), SETTINGS_HELP.sessionBatchSize, placeUnderFields);
+  attachHelp($('session-batch-label'), CONCEPT_HELP.batches, placeUnderFields);
 
   batch.addEventListener('change', async () => {
     const size = Math.min(20, Math.max(1, Number(batch.value) || 1));

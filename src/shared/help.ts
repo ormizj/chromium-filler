@@ -240,10 +240,19 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
   },
   modalLayout: {
     title: 'Card size & position',
-    body: 'Where the review card sits on screen and how big it is, set by dragging the '
-      + 'card in the simulator below. Dragging or resizing the card on a page moves it for '
-      + 'that page only and leaves this default alone. Desktop only: at 640px wide and '
-      + 'under, the card is always a full-width bottom sheet.',
+    short: 'Drag the card in the frame below to set where it opens and how big it is.',
+    body: 'Where the review card sits on screen and how big it is. Drag the card to move it; '
+      + 'drag its top-left corner to resize it, or its left or top edge to resize one way only. '
+      + 'Edges snap to the screen edge and to the default gutter, and an edge that has run out '
+      + 'of room lights up — clay against the screen, amber at the smallest usable size. With '
+      + 'the keyboard, focus the card and use the arrow keys (hold Shift for 10px); focus a '
+      + 'handle to resize with them instead. The frame is your screen to scale — the display '
+      + 'less your browser’s tab strip, address bar and bookmarks bar, measured when this page '
+      + 'loaded — so resizing this window does not change it. Preview at full size draws the '
+      + 'card in this window, so in a window smaller than your screen it is clamped to fit. '
+      + 'Dragging or resizing the card on a page moves it for that page only and leaves this '
+      + 'default alone. Desktop only: at 640px wide and under, the card is always a full-width '
+      + 'bottom sheet, so on a phone the frame stands in for a desktop screen.',
   },
   syncEnabled: {
     title: 'Sync this browser',

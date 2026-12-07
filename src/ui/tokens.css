@@ -133,6 +133,8 @@
   --radius-xl: 20px;
   --radius-pill: 999px;
 
+  /* A hairline step: between the segments of a track, a title and its subtitle. */
+  --space-0: 2px;
   --space-1: 4px;
   --space-2: 6px;
   --space-3: 8px;
@@ -140,6 +142,16 @@
   --space-5: 12px;
   --space-6: 16px;
   --space-7: 24px;
+
+  /* The vertical rhythm of a page, named for what each gap separates, so the
+     same distance always means the same relation (see "Options layout" in
+     CLAUDE.md). A label sits closer to its control than a field to the next
+     field; a group stands further off than either. */
+  --gap-hint: var(--space-1); /* a control → its hint; a title → its description */
+  --gap-label: var(--space-2); /* a label → its control */
+  --gap-item: var(--space-3); /* list items, chips, buttons in a row */
+  --gap-field: var(--space-6); /* field → field; header → body → actions */
+  --gap-group: var(--space-7); /* before a subgroup heading */
 
   --font: 'Inter', system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, monospace;

@@ -1804,6 +1804,90 @@ test('Options: every `?` sits on the line of the words it explains, the same dis
   }
 });
 
+test('Options: one left edge and one rhythm, in every view', async () => {
+  // Each view solved layout on its own: a label beside its control here and above
+  // it there, buttons after a short input, under a list or at the far right, and
+  // 0 to 24px between the same two things. The rules (CLAUDE.md → "Options
+  // layout") are geometry, which jsdom cannot see — so every tab and every view is
+  // measured here, at a desktop width and a phone's.
+  const page = await context.newPage();
+  try {
+    for (const width of [1100, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`chrome-extension://${extId}/src/options/options.html`);
+      await page.waitForFunction(() => document.body.dataset.ready === '1');
+      const wrong: string[] = [];
+      let measured = 0;
+      for (const tab of ['queue', 'profile', 'questions', 'settings', 'sync', 'help']) {
+        await page.locator(`#tab-${tab}`).click();
+        const views = page.locator(`#panel-${tab} .seg-btn`);
+        for (let v = 0; v < Math.max(1, await views.count()); v++) {
+          if (await views.count()) await views.nth(v).click();
+          const found = await page.evaluate((where) => {
+            const out: string[] = [];
+            let n = 0;
+            const shown = (el: Element) => el.checkVisibility() && el.getBoundingClientRect().height > 0;
+            const name = (el: Element) => `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}`
+              + `${el.className && typeof el.className === 'string' ? `.${el.className.trim().split(/\s+/).join('.')}` : ''}`;
+            const contentLeft = (el: Element) => {
+              const cs = getComputedStyle(el);
+              return el.getBoundingClientRect().left + parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft);
+            };
+            const panel = document.querySelector('[role="tabpanel"]:not([hidden])')!;
+            const blocks = [...panel.querySelectorAll(':scope > section, .stack')].filter(shown);
+            for (const block of blocks) {
+              const edge = contentLeft(block);
+              const kids = [...block.children].filter(shown);
+              kids.forEach((kid, i) => {
+                n++;
+                const r = kid.getBoundingClientRect();
+                // One left edge: everything a section holds starts where its words do.
+                if (Math.abs(r.left - edge) > 1) {
+                  out.push(`${where}: ${name(kid)} starts ${Math.round(r.left - edge)}px off ${name(block)}'s edge`);
+                }
+                if (i === 0) return;
+                const prev = kids[i - 1];
+                const gap = Math.round(r.top - prev.getBoundingClientRect().bottom);
+                // One rhythm: 16 between things, 4 from a heading to its line, 24
+                // before a subgroup, 8 from a list's caption to the list.
+                const heading = (el: Element) => /^H[23]$/.test(el.tagName);
+                const opensGroup = (el: Element) => el.tagName === 'H3'
+                  || (el.classList.contains('stack') && [...el.children].find(shown)?.tagName === 'H3');
+                const want = heading(prev) && kid.classList.contains('hint') ? 4
+                  : opensGroup(kid) ? 24
+                  : prev.classList.contains('list-caption') ? 8
+                  : 16;
+                if (Math.abs(gap - want) > 1) {
+                  out.push(`${where}: ${gap}px from ${name(prev)} to ${name(kid)}, not ${want}`);
+                }
+              });
+            }
+            // One field: its words over its control, on one edge, 6px apart.
+            for (const field of [...panel.querySelectorAll('.field')].filter(shown)) {
+              const [label, control] = [...field.children].filter(shown);
+              if (!label || !control) continue;
+              n++;
+              const [a, b] = [label.getBoundingClientRect(), control.getBoundingClientRect()];
+              if (Math.abs(a.left - b.left) > 1) {
+                out.push(`${where}: ${name(field)}'s words start ${Math.round(a.left - b.left)}px off its control`);
+              }
+              const gap = Math.round(b.top - a.bottom);
+              if (Math.abs(gap - 6) > 1) out.push(`${where}: ${name(field)}'s words are ${gap}px above its control`);
+            }
+            return { out, n };
+          }, `${width}px ${tab} view ${v}`);
+          wrong.push(...found.out);
+          measured += found.n;
+        }
+      }
+      expect(measured, 'measured the page').toBeGreaterThan(40);
+      expect(wrong).toEqual([]);
+    }
+  } finally {
+    await page.close();
+  }
+});
+
 test('Modal: the header\'s close button is one tap tall', async () => {
   // `--tap` on every pointer, like every other button — the header's icon button
   // kept the pre-reskin 26px on a mouse once. Layout, so only a browser sees it.
@@ -2489,14 +2573,17 @@ test('Options: a stored CV can be downloaded and previewed', async () => {
   await onExtensionPage(async (page) => {
     await page.click('#tab-profile');
     await page.click('.seg-btn:has-text("Documents")');
-    // Nothing stored, nothing to open.
-    await page.click('#clear-cv');
-    await expect(page.locator('#cv-actions')).toBeHidden();
+    // Nothing stored, nothing to open, save or take away — only the picker.
+    if (await page.locator('#clear-cv').isVisible()) await page.click('#clear-cv');
+    for (const id of ['#preview-cv', '#download-cv', '#clear-cv']) await expect(page.locator(id)).toBeHidden();
+    await expect(page.locator('#cv-pick')).toHaveText('Choose file');
+    await expect(page.locator('#cv-current')).toHaveText('None stored.');
 
     const pdf = Buffer.from('%PDF-1.4 preview me');
     await page.setInputFiles('#cv-input', { name: 'my-cv.pdf', mimeType: 'application/pdf', buffer: pdf });
     await expect(page.locator('#cv-current')).toContainText('my-cv.pdf');
     await expect(page.locator('#preview-cv')).toBeVisible();
+    await expect(page.locator('#cv-pick')).toHaveText('Replace file');
 
     // Download: the file under its own name, byte for byte.
     const [download] = await Promise.all([page.waitForEvent('download'), page.click('#download-cv')]);
@@ -2520,7 +2607,7 @@ test('Options: a stored CV can be downloaded and previewed', async () => {
     await expect(page.locator('#download-cv')).toBeVisible();
 
     await page.click('#clear-cv');
-    await expect(page.locator('#cv-actions')).toBeHidden();
+    for (const id of ['#preview-cv', '#download-cv', '#clear-cv']) await expect(page.locator(id)).toBeHidden();
   });
 });
 

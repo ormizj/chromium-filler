@@ -750,10 +750,9 @@ close), `queueStateText`, `queueChipText(done, total, batchName)`, `batchName`.
   preview under the button is exactly what Remove takes — every match,
   `CLEANUP_PAGE` (100) at a time with Show more (Remove takes every ticked match,
   drawn or not; a filter change goes back to the first page). Each filter's name carries a `?` explaining exactly how it
-  matches (`CLEANUP_HELP` in help.ts, typed by `CleanupFilterKey`); its panel opens
-  after the row's control and spans the grid (`.cleanup-help`), and each name's words
-  are one `<span>`, because the name is a flex box and `trailHelp`'s split would eat
-  the space between two words. A row unticked stays kept (`cleanupKept`) through filter
+  matches (`CLEANUP_HELP` in help.ts, typed by `CleanupFilterKey`); each filter is a
+  `.field` (its name over its control) and its panel opens at the end of that field,
+  under the control. A row unticked stays kept (`cleanupKept`) through filter
   changes, redraws and the Remove itself. **Remove asks first** (`#cleanup-confirm`,
   the count kept live while open, naming the other browser with sync on), then
   tombstones in one `mutateJobUrls` (`deleteUrls`) and shows "Removed n postings" with
@@ -894,6 +893,63 @@ overflow menu and the help disclosure. Where the two
 disagree, design.html wins on values (colour, radius, density, casing) and the
 gallery wins on structure (which controls a state has, and how loud each one is).
 
+### Options layout
+The Options page follows one set of layout rules (December 2026: each view had
+solved layout on its own — eight ways to pair a label with a control, buttons in five
+places, 0 to 24px between the same two things). The primitives sit at the top of
+`options.css`, between its "Layout: one edge, one rhythm" marks.
+
+1. **One left edge.** Every label, control, hint and action row in a section starts
+   on the section's content edge; labels sit **above** their controls. Two exceptions,
+   both conventions: the **setting row** (title and caption left, its switch right on
+   the title line) and the **list row** (the item left, its own controls trailing).
+2. **One field** — `.field`: `.field-label` (13px/500, `--fg`) → the control →
+   `.field-hint` (12px, `--muted`). A `label.field` when it wraps one control, a
+   `div.field` with a `label.field-label[for]` (or a span) when it holds a group. A
+   control's text is `--text-base`, never the label's size. Every control has a
+   visible label, except a search box and a section's one control its heading names
+   (both carry an `aria-label`). **A field is never a card**: cards are list items
+   and setting rows.
+3. **Fields side by side**: `.field-grid` (columns `auto-fill minmax(220px, 1fr)` —
+   so grids line up under each other; `.wide` spans the row; `.pair` is two halves)
+   or `.field-row` (wrapping; `.field.narrow` for a number, at a fixed width on the
+   same edge).
+4. **Actions come after what they act on, on the left**: `.actions`, primary first,
+   then secondaries, then the status line or result with its Undo. On a phone the
+   buttons fill the row between them (never wrapping their labels) and the status
+   takes its own line. Inline buttons only in a **compound control** (`.compound`:
+   one value and the button that completes it — a wording and Add, the redirect URI
+   and Copy). A **list** has its filters, search and bulk actions *above* it,
+   "add one" after it, per-item controls trailing. A **bar** (`.confirm`,
+   `.sync-mismatch`) is its message with an action row under it. The **savebar** is
+   `[Save …] Unsaved changes`.
+5. **One rhythm**: `--gap-hint` 4 (control → hint, heading → its line), `--gap-label`
+   6 (label → control), `--gap-item` 8 (list items, chips, buttons in a row),
+   `--gap-field` 16 (field → field, header → body → actions), `--gap-group` 24 (before
+   an h3 subgroup), all on the `--space-*` scale. A tab's sections and every `.stack`
+   are flex columns at `--gap-field`, so spacing comes from the container, never from
+   a child's margin; `[hidden]` is `display: none !important` and an empty status,
+   list or Show more takes no gap. `options.css` spells no raw length in a margin,
+   padding or gap — the layout simulator's scale drawing alone, fenced between
+   `@raw-spacing-start`/`-end`.
+6. **One button vocabulary**: one size and padding for every button; `.btn-primary`
+   (at most one per view — never `.primary`), the secondary, outlined `.btn-danger`
+   for removing many (and its confirm), `.btn-ghost`; a one-item Remove is quiet:
+   `.btn-ghost.btn-danger`. A file input is the real control, visually hidden but
+   focusable (`.file-input`), its `<label for>` drawn as the button (`.file-pick`).
+7. **A section is**: the section switch (first section of a view), a header (h2,
+   its `?`, at most one short line), the body, the action row, the status. What takes
+   longer to say goes behind the `?`, in help.ts (the Review card's drag instructions
+   are `SETTINGS_HELP.modalLayout`'s body, its line its `short`).
+
+`designSystem.test.ts` holds the tokens, the raw-length ban, the retired classes
+(`.row`, `.grid`, `.fld`…), no `style=` and no `.primary`, and that every control in
+options.html is named. The E2E "Options: one left edge and one rhythm" measures every
+tab and view at 1100 and 390px: each visible child of a section or `.stack` on the
+content edge and 16px from the last (4 after a heading's line, 24 before a subgroup,
+8 from a list's caption), and each `.field`'s words on its control's edge, 6px above
+it.
+
 ### In-app help
 `src/shared/help.ts` is the **only** place the extension explains itself: the
 Settings `?` toggles and captions (`SETTINGS_HELP`, `Record<keyof Settings, …>` —
@@ -917,9 +973,7 @@ every Options view at desktop and phone width. A settings row's title is rendere
 from `SETTINGS_HELP` (the `<h5>`s in options.html are empty), and must stand on
 its own; its `short` caption is a sentence of its own — capital, full stop
 (`help.test.ts`) — never the title's second half. A settings row's caption is a line
-of the *row* (so the control sits on the title line); a `.setrow.stacked` must
-carry `flex-wrap: nowrap` and reset its children to `flex: 0 0 auto`, or the
-disclosure wraps into a second column and hangs off the card.
+of the *row* (so the control sits on the title line).
 
 ### Data model & storage
 `src/shared/types.ts` is the source of truth. Everything persists in

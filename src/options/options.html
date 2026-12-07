@@ -69,25 +69,30 @@
 
           <div id="url-stats" class="cf-stats"></div>
 
-          <div id="session-panel" class="session-panel">
+          <!-- What Start would run, the two choices it takes side by side, and
+               Start under them: laid out like a section, on its left edge. -->
+          <div id="session-panel" class="session-panel stack">
             <div class="lead">
               <b id="session-lead">Not running</b>
               <small id="session-sub"></small>
             </div>
-            <!-- The label's text is a span so the `?` can hang off the words
-                 rather than off the <label>: inside the label, a click anywhere on
-                 the help button would also be a click on the number input. -->
-            <!-- Which batch Start runs: the one it offers is preselected
-                 (`nextRunBatch`). Hidden while a queue runs, and with nothing waiting. -->
-            <label class="batch-pick" id="session-batch-row">
-              <span id="session-batch-label">Batch</span>
-              <select id="session-batch"></select>
-            </label>
-            <label class="batch">
-              <span id="batch-label">Tabs at once</span>
-              <input type="number" id="batch-size" min="1" max="20" step="1" />
-            </label>
-            <button id="session-toggle" class="primary">Start queue</button>
+            <!-- The label's words are a span so the `?` hangs off them; a press on a
+                 button inside a label is the button's alone. -->
+            <div class="field-row" id="session-fields">
+              <!-- Which batch Start runs: the one it offers is preselected
+                   (`nextRunBatch`). Hidden while a queue runs, and with nothing waiting. -->
+              <label class="field" id="session-batch-row">
+                <span class="field-label" id="session-batch-label">Batch</span>
+                <select id="session-batch"></select>
+              </label>
+              <label class="field narrow">
+                <span class="field-label" id="batch-label">Tabs at once</span>
+                <input type="number" id="batch-size" min="1" max="20" step="1" />
+              </label>
+            </div>
+            <div class="actions">
+              <button id="session-toggle" class="btn-primary">Start queue</button>
+            </div>
           </div>
         </section>
 
@@ -96,14 +101,15 @@
         <section id="import-section">
           <h2>Add to the queue</h2>
           <p class="hint">Paste a messy blob of text — every link in it is picked out, tidied and added once.</p>
-          <textarea id="urls-paste" rows="5" placeholder="Paste anything containing links…"></textarea>
+          <!-- The section's one text box: its heading is its label. -->
+          <textarea id="urls-paste" rows="5" placeholder="Paste anything containing links…" aria-label="Links to add to the queue"></textarea>
           <!-- Which batch the next links join: New batch after a queue start, then the
                batch that add began; another picked here sticks until the next start. -->
-          <label class="add-target">
-            <span id="add-target-label">Add to</span>
+          <label class="field">
+            <span class="field-label" id="add-target-label">Add to</span>
             <select id="add-target"></select>
           </label>
-          <div class="row">
+          <div class="actions">
             <button id="add-urls">Add to queue</button>
             <span id="extract-status" class="status" role="status" aria-live="polite"></span>
             <!-- What one press added, with the way back. Not the status line: this
@@ -117,6 +123,8 @@
           </div>
         </section>
 
+        <!-- A list: what narrows it and what acts on all of it above it — so a long
+             list never pushes them out of reach — then the rows, then Show more. -->
         <section id="postings-section" hidden>
           <h2>Postings</h2>
           <!-- The batches as cards, each with its state (Running, In progress, Not
@@ -124,52 +132,56 @@
                Pressing one shows its postings — the chips below count that batch. -->
           <div id="url-batches" class="batch-list" role="group" aria-label="Batches" hidden></div>
           <div class="filters" id="url-filters" role="group" aria-label="Filter by status"></div>
-          <div class="url-tools">
-            <input type="search" id="url-search" class="search" placeholder="Search by host or path…" />
-          </div>
-
-          <ul id="urls-list" class="urls"></ul>
-          <div class="more-row"><button id="show-more" hidden>Show more</button></div>
-
-          <div class="row">
+          <input type="search" id="url-search" class="search" placeholder="Search by host or path…" aria-label="Search postings" />
+          <div class="actions">
             <button id="open-new">Open all “new” now</button>
             <button id="remove-stale" hidden>Remove stale</button>
             <button id="clear-urls" class="btn-danger">Clear all</button>
             <span id="queue-status" class="status" role="status" aria-live="polite"></span>
           </div>
           <div id="clear-confirm" class="confirm" hidden>
-            <span class="label" id="clear-confirm-label"></span>
-            <button id="clear-cancel">Cancel</button>
-            <button id="clear-really" class="btn-danger">Delete</button>
+            <p class="label" id="clear-confirm-label"></p>
+            <div class="actions">
+              <button id="clear-really" class="btn-danger">Delete</button>
+              <button id="clear-cancel">Cancel</button>
+            </div>
           </div>
+
+          <ul id="urls-list" class="urls"></ul>
+          <div class="more-row"><button id="show-more" hidden>Show more</button></div>
         </section>
 
         <!-- Remove a slice of the queue: every filter narrows one list, the list is
              exactly what Remove takes (untick a row to keep it), and Remove has an
              Undo beside it. Built by options.ts (`renderCleanup`) from module state,
-             because the list redraws on every storage change while a queue runs. -->
+             because the list redraws on every storage change while a queue runs.
+             Each filter is a field — its name over its control — and each name's `?`
+             opens under that control (`initCleanup`). -->
         <section id="cleanup-section" hidden>
           <h2 id="cleanup-heading">Clean up</h2>
           <p class="hint"></p>
-          <!-- Each name's words are one span: the name is a flex box (centred on its
-               control's first line), and the `?` that trailHelp binds to the last word
-               would otherwise split the words into two flex items and eat the space. -->
-          <div class="cleanup-grid">
-            <span class="cleanup-k" id="cleanup-status-label"><span>Status</span></span>
+          <div class="field">
+            <span class="field-label" id="cleanup-status-label">Status</span>
             <div class="filters" id="cleanup-status" role="group" aria-labelledby="cleanup-status-label"></div>
+          </div>
 
-            <label class="cleanup-k" id="cleanup-match-label" for="cleanup-match"><span>Link has</span></label>
+          <div class="field">
+            <label class="field-label" id="cleanup-match-label" for="cleanup-match">Link has</label>
             <div class="cleanup-v">
               <input type="search" id="cleanup-match" autocomplete="off" placeholder="linkedin, indeed" />
               <div class="filters" id="cleanup-sites" role="group" aria-label="Sites in the queue"></div>
             </div>
+          </div>
 
-            <label class="cleanup-k" id="cleanup-keep-label" for="cleanup-keep"><span>Keep if</span></label>
+          <div class="field">
+            <label class="field-label" id="cleanup-keep-label" for="cleanup-keep">Keep if</label>
             <input type="search" id="cleanup-keep" autocomplete="off" placeholder="remote" />
+          </div>
 
-            <label class="cleanup-k" id="cleanup-added-label" for="cleanup-from"><span>Added</span></label>
-            <!-- Either end may be left empty: "to Nov 20" is everything up to it. The
-                 chips fill the boxes; the line under them says the range in words. -->
+          <!-- Either end may be left empty: "to Nov 20" is everything up to it. The
+               chips fill the boxes; the line under them says the range in words. -->
+          <div class="field">
+            <label class="field-label" id="cleanup-added-label" for="cleanup-from">Added</label>
             <div class="cleanup-v">
               <div class="cleanup-range">
                 <input type="date" id="cleanup-from" aria-label="Added from" />
@@ -179,20 +191,19 @@
               <div class="filters" id="cleanup-ages" role="group" aria-label="Added, in one press"></div>
               <p id="cleanup-range-text" class="cleanup-note" aria-live="polite" hidden></p>
             </div>
+          </div>
 
-            <label class="cleanup-k" id="cleanup-batch-label" for="cleanup-batch"><span>Batch</span></label>
+          <div class="field">
+            <label class="field-label" id="cleanup-batch-label" for="cleanup-batch">Batch</label>
             <select id="cleanup-batch"></select>
           </div>
 
           <!-- Above the list, so a long preview never pushes the button out of reach. -->
-          <div class="row cleanup-bar">
-            <span id="cleanup-summary" class="cleanup-summary" role="status" aria-live="polite"></span>
-            <span class="cleanup-ticks">
-              <button id="cleanup-tick-all" class="btn-ghost">Tick all</button>
-              <button id="cleanup-untick-all" class="btn-ghost">Untick all</button>
-              <button id="cleanup-reset" class="btn-ghost">Clear filters</button>
-            </span>
+          <div class="actions">
             <button id="cleanup-remove" class="btn-danger">Remove</button>
+            <button id="cleanup-tick-all" class="btn-ghost">Tick all</button>
+            <button id="cleanup-untick-all" class="btn-ghost">Untick all</button>
+            <button id="cleanup-reset" class="btn-ghost">Clear filters</button>
             <!-- What one press removed, with the way back — held like #add-result. -->
             <span id="cleanup-result" class="add-result" hidden>
               <span id="cleanup-result-text" role="status" aria-live="polite"></span>
@@ -203,11 +214,14 @@
           <!-- Remove asks first: how many, and that sync takes them out on the other
                browser too. The count follows the list while this is open. -->
           <div id="cleanup-confirm" class="confirm" hidden>
-            <span class="label" id="cleanup-confirm-label"></span>
-            <button id="cleanup-cancel">Cancel</button>
-            <button id="cleanup-really" class="btn-danger">Remove</button>
+            <p class="label" id="cleanup-confirm-label"></p>
+            <div class="actions">
+              <button id="cleanup-really" class="btn-danger">Remove</button>
+              <button id="cleanup-cancel">Cancel</button>
+            </div>
           </div>
 
+          <p id="cleanup-summary" class="list-caption" role="status" aria-live="polite"></p>
           <ul id="cleanup-list" class="urls cleanup-list"></ul>
           <div class="more-row"><button id="cleanup-more" hidden>Show more</button></div>
         </section>
@@ -232,18 +246,18 @@
           <!-- One form, one Save: the names and the numbers sit under headings of
                their own — the names come in two scripts, the numbers split into parts —
                but they are details like the rest. -->
-          <div id="profile-form">
+          <div id="profile-form" class="stack">
             <h3 id="name-heading">Name</h3>
             <p id="name-hint" class="hint"></p>
-            <div id="name-fields" class="grid"></div>
+            <div id="name-fields" class="field-grid"></div>
             <h3 id="contact-heading">Contact and address</h3>
-            <div id="profile-fields" class="grid"></div>
+            <div id="profile-fields" class="field-grid"></div>
             <h3 id="phone-heading">Phone number</h3>
-            <div id="phone-fields" class="grid"></div>
+            <div id="phone-fields" class="field-grid"></div>
           </div>
           <div id="profile-savebar" class="savebar" hidden>
+            <button id="save-profile" class="btn-primary">Save profile</button>
             <span class="label">Unsaved changes</span>
-            <button id="save-profile" class="primary">Save profile</button>
           </div>
           <p id="profile-status" class="status" role="status" aria-live="polite"></p>
           <!-- The way across to the other tab: a navigation row — where it goes, what
@@ -258,26 +272,24 @@
           </button>
         </section>
 
+        <!-- A stored document is one shape, here and under the cover letter: what is
+             held, on a line of its own, then the action row — Choose file (Replace
+             once one is held), Preview, Download, a quiet Remove. One `initDoc` builds
+             both, so the two cannot drift. The file input is the real control, hidden
+             but focusable; its `<label for>` is the button (see `.file-input`). -->
         <section id="cv-section" hidden>
           <h2>CV / Résumé</h2>
           <p class="hint">Stored on-device (chrome.storage.local). Attached to file inputs during fill.</p>
-          <!-- The two controls on one line — pick a file, or remove the one that
-               is there — and what is *currently* held on its own beneath them.
-               Wedged between the picker and Remove, that line squeezed the two
-               controls apart by however long the filename happened to be, and put
-               a `role="status"` live region in the middle of a control row. -->
-          <div class="row file-row">
-            <input type="file" id="cv-input" />
-            <button id="clear-cv" class="btn-danger">Remove</button>
-          </div>
-          <!-- Preview · Download sit beside what is held, outside the live region;
-               `aria-describedby` says which document each acts on. -->
-          <div class="doc-held">
+          <div class="doc">
             <p id="cv-current" class="doc-current" role="status" aria-live="polite"></p>
-            <span class="doc-actions" id="cv-actions" hidden>
+            <div class="actions">
+              <input type="file" id="cv-input" class="file-input" aria-label="Choose a CV file" />
+              <label for="cv-input" class="btn file-pick" id="cv-pick">Choose file</label>
+              <!-- `aria-describedby` says which document each acts on. -->
               <button type="button" id="preview-cv" class="btn-ghost" aria-describedby="cv-current">Preview</button>
               <button type="button" id="download-cv" class="btn-ghost" aria-describedby="cv-current">Download</button>
-            </span>
+              <button type="button" id="clear-cv" class="btn-ghost btn-danger" aria-describedby="cv-current">Remove</button>
+            </div>
           </div>
         </section>
 
@@ -288,33 +300,25 @@
         <section id="cover-section" hidden>
           <h2>Cover letter</h2>
           <p class="hint"></p>
-          <label class="fld" for="cover-text">
-            <span>Text — for a site with a box to type into</span>
+          <label class="field" for="cover-text">
+            <span class="field-label">Text — for a site with a box to type into</span>
             <textarea id="cover-text" rows="5"></textarea>
           </label>
           <div class="savebar" id="cover-savebar" hidden>
+            <button id="save-cover" class="btn-primary">Save cover letter</button>
             <span class="label">Unsaved changes</span>
-            <button id="save-cover" class="primary">Save cover letter</button>
           </div>
-          <!-- Deliberately not a `<label for>`: it would wrap the Remove button
-               too, and a click on Remove would then also open the file picker. -->
-          <div class="fld">
-            <span id="cover-file-label">File — for a site that asks for an upload</span>
-            <!-- Same shape as the CV's row above: the two controls inline, what
-                 is held beneath them. They are one object built by one `initDoc`,
-                 and two different shapes for it read as two different things. -->
-            <div class="row file-row">
-              <input type="file" id="cover-input" aria-labelledby="cover-file-label" />
-              <button id="clear-cover" class="btn-danger">Remove</button>
-            </div>
-            <!-- Preview · Download sit beside what is held, outside the live region;
-                 `aria-describedby` says which document each acts on. -->
-            <div class="doc-held">
-              <p id="cover-current" class="doc-current" role="status" aria-live="polite"></p>
-              <span class="doc-actions" id="cover-actions" hidden>
-                <button type="button" id="preview-cover" class="btn-ghost" aria-describedby="cover-current">Preview</button>
-                <button type="button" id="download-cover" class="btn-ghost" aria-describedby="cover-current">Download</button>
-              </span>
+          <!-- Deliberately not a `<label>` round the row: a press on Remove would
+               also open the file picker. -->
+          <div class="field doc">
+            <span class="field-label" id="cover-file-label">File — for a site that asks for an upload</span>
+            <p id="cover-current" class="doc-current" role="status" aria-live="polite"></p>
+            <div class="actions">
+              <input type="file" id="cover-input" class="file-input" aria-labelledby="cover-file-label" />
+              <label for="cover-input" class="btn file-pick" id="cover-pick">Choose file</label>
+              <button type="button" id="preview-cover" class="btn-ghost" aria-describedby="cover-current">Preview</button>
+              <button type="button" id="download-cover" class="btn-ghost" aria-describedby="cover-current">Download</button>
+              <button type="button" id="clear-cover" class="btn-ghost btn-danger" aria-describedby="cover-current">Remove</button>
             </div>
           </div>
         </section>
@@ -330,7 +334,7 @@
           <p id="custom-empty" class="hint empty-note">No answers yet. Answer a question on a form and it is remembered here — or add one yourself.</p>
           <p id="custom-nomatch" class="hint empty-note" hidden>No answer matches.</p>
           <div class="more-row"><button id="custom-more" hidden>Show more</button></div>
-          <div class="row">
+          <div class="actions">
             <button id="custom-add" class="btn">+ Add an answer</button>
             <span id="custom-status" class="status" role="status" aria-live="polite"></span>
           </div>
@@ -360,10 +364,15 @@
           <p id="also-empty" class="hint empty-note">Nothing yet. Answer a question with one of your details and it is remembered here — or add a wording below.</p>
           <p id="also-nomatch" class="hint empty-note" hidden>No question matches.</p>
           <div class="more-row"><button id="also-more" hidden>Show more</button></div>
-          <div class="row add-wording">
-            <select id="wording-field" aria-label="Which detail the wording is for"></select>
-            <input type="text" id="wording-text" placeholder="Add a wording, e.g. Christian name" aria-label="The wording a site uses" />
-            <button id="wording-add" type="button">Add</button>
+          <!-- One value and the button that completes it — a compound control, the
+               one kind of row where a button sits inline. -->
+          <div class="field">
+            <label class="field-label" for="wording-text">Add a wording</label>
+            <div class="compound add-wording">
+              <select id="wording-field" aria-label="Which detail the wording is for"></select>
+              <input type="text" id="wording-text" placeholder="e.g. Christian name" aria-label="The wording a site uses" />
+              <button id="wording-add" type="button">Add</button>
+            </div>
           </div>
           <p id="wordings-status" class="status" role="status" aria-live="polite"></p>
           <button type="button" class="nav-row" data-tab="profile" data-at="custom-section">
@@ -488,23 +497,9 @@
 
         <section id="panels-section" hidden>
           <h2 id="panels-heading">Review card — size &amp; position</h2>
-          <p class="hint">
-            Drag the card to move it; drag its top-left corner to resize, or its left
-            or top edge to resize one direction only. Edges snap to the screen edge
-            and to the default gutter, and an edge that has run out of room lights up
-            — clay against the screen, amber at the smallest usable size. With the
-            keyboard, focus the card and use the arrow keys (hold Shift for 10px);
-            focus a handle to resize with them instead.
-          </p>
-          <p class="hint">
-            The frame below is your screen to scale — the display minus the space your
-            browser's own tab strip, address bar and bookmarks bar take, measured when
-            this page loaded — so what you set here is what a panel gets on a real
-            posting. Resizing this window does not change it. This applies on desktop
-            only: at 640px wide and under, the card is always a full-width bottom sheet,
-            so on a phone the frame stands in for a desktop screen rather than for this
-            one.
-          </p>
+          <!-- One line, from `SETTINGS_HELP.modalLayout.short`; how the drag, the
+               snapping and the keyboard work is behind the heading's `?`. -->
+          <p class="hint" id="panels-hint"></p>
           <div id="sim" class="sim">
             <!-- A stand-in posting, so the card is judged against a page rather
                  than against an empty box. -->
@@ -533,24 +528,23 @@
               <button id="sim-grip" class="sim-grip" aria-label="Resize the panel"></button>
             </div>
           </div>
-          <p class="status sim-readout" role="status" aria-live="polite">
-            <span id="sim-readout-text"></span>
-            <!-- A hidden chip is not announced and toggling one is not a text
-                 change, so the words live here for screen readers. -->
-            <span id="sim-readout-sr" class="sr-only"></span>
-          </p>
-          <!-- The limits that are currently biting, in flow — one appears, the next
-               follows it. The block reserves a single row's height so that going
-               from none to one does not shift the buttons below it mid-drag. -->
-          <div id="sim-limits" class="sim-limits" aria-hidden="true"></div>
-          <div class="row">
+          <!-- The frame's caption: the numbers, and the limits under them. -->
+          <div class="sim-meta">
+            <p class="status sim-readout" role="status" aria-live="polite">
+              <span id="sim-readout-text"></span>
+              <!-- A hidden chip is not announced and toggling one is not a text
+                   change, so the words live here for screen readers. -->
+              <span id="sim-readout-sr" class="sr-only"></span>
+            </p>
+            <!-- The limits that are currently biting, in flow — one appears, the next
+                 follows it. The block reserves a single row's height so that going
+                 from none to one does not shift the buttons below it mid-drag. -->
+            <div id="sim-limits" class="sim-limits" aria-hidden="true"></div>
+          </div>
+          <div class="actions">
             <button id="sim-preview" class="btn">Preview at full size</button>
             <button id="sim-reset" class="btn">Restore default</button>
           </div>
-          <p class="hint hint-tail">
-            The preview renders in <em>this</em> window, so if it is smaller than the
-            screen above, the card is clamped to fit it.
-          </p>
         </section>
       </div>
 
@@ -571,21 +565,27 @@
                hand-written paragraph that used to sit here was a third copy of the
                same paragraph, and rendering it from the catalog instead simply put
                the caption on screen twice, thirty pixels apart. -->
+          <!-- The two switches side by side, as on the Settings tab; the second only
+               means anything with the first on. -->
           <div class="settings-list">
             <div class="setrow">
               <div class="setrow-text"><h5></h5></div>
               <label class="switch"><input type="checkbox" id="sync-enabled" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
+            </div>
+            <div class="setrow sync-when-on">
+              <div class="setrow-text"><h5></h5></div>
+              <label class="switch"><input type="checkbox" id="sync-auto" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
             </div>
           </div>
           <!-- Everything that drives the Google sync is shown only while the switch
                is on (`.sync-when-on`, toggled in options.ts): with it off none of it
                can run, and a Sync now button that can never be pressed is noise.
                The status line stays outside, so "Sync off" is still said. -->
-          <div id="sync-controls" class="sync-when-on">
+          <div id="sync-controls" class="sync-when-on stack">
             <!-- Which account this browser is pointed at is the thing that actually
                  goes wrong, so it is shown rather than buried behind Connect. -->
             <p id="sync-account" class="status" role="status" aria-live="polite"></p>
-            <div class="row" style="margin-top: 8px;">
+            <div class="actions">
               <button id="sync-connect" class="btn">Connect</button>
               <button id="sync-now" class="btn">Sync now</button>
               <button id="sync-disconnect" class="btn">Disconnect</button>
@@ -597,12 +597,8 @@
                  which a later message would overwrite. -->
             <div id="sync-mismatch" class="sync-mismatch" role="alert" hidden>
               <p id="sync-mismatch-text"></p>
-              <button id="sync-combine-anyway" class="btn">Combine anyway</button>
-            </div>
-            <div class="settings-list sync-auto-row">
-              <div class="setrow">
-                <div class="setrow-text"><h5></h5></div>
-                <label class="switch"><input type="checkbox" id="sync-auto" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
+              <div class="actions">
+                <button id="sync-combine-anyway" class="btn">Combine anyway</button>
               </div>
             </div>
           </div>
@@ -629,7 +625,7 @@
             </div>
           </details>
 
-          <div id="sync-client-block" class="sync-when-on">
+          <div id="sync-client-block" class="sync-when-on stack">
             <!-- Below Connect, not above it: this is a once-per-device errand and
                  the everyday state of this tab is "which account, when did it last
                  run". The account line points down here while it is unset. The
@@ -640,40 +636,38 @@
               Not set up yet? The step-by-step guide walks you through Google Cloud
               from scratch, with a link to every page you need.
             </p>
-            <div class="row guide-open-row">
+            <div class="actions">
               <button id="sync-guide-open" class="btn">Open the setup guide ›</button>
             </div>
-            <div class="settings-list">
-              <div class="setrow stacked">
-                <label class="setrow-text" for="sync-client-id">
-                  <span class="setrow-title">Client ID</span>
-                </label>
+            <!-- Plain fields, as on the Profile tab: a field is never a card. -->
+            <div class="field-grid pair">
+              <label class="field">
+                <span class="field-label">Client ID</span>
                 <input type="text" id="sync-client-id" spellcheck="false"
                        placeholder="…apps.googleusercontent.com" />
-              </div>
-              <div class="setrow stacked">
-                <label class="setrow-text" for="sync-client-secret">
-                  <span class="setrow-title">Client secret</span>
-                </label>
+              </label>
+              <label class="field">
+                <span class="field-label">Client secret</span>
                 <input type="password" id="sync-client-secret" spellcheck="false"
                        placeholder="GOCSPX-…" />
-              </div>
+              </label>
               <!-- The one value that has to travel the other way: Google will not
                    accept the sign-in unless this exact string is on the client, and
                    it is derived from this browser's extension ID, so it cannot be
-                   written down anywhere ahead of time. -->
-              <div class="setrow stacked span">
-                <label class="setrow-text" for="sync-redirect-uri">
-                  <span class="setrow-title">Redirect URI — add this to the client in Google Cloud</span>
-                </label>
-                <input type="text" id="sync-redirect-uri" readonly />
+                   written down anywhere ahead of time. The whole row, with its Copy
+                   beside it: one 55-character string with nothing to wrap on. -->
+              <div class="field wide">
+                <label class="field-label" for="sync-redirect-uri">Redirect URI — add this to the client in Google Cloud</label>
+                <div class="compound">
+                  <input type="text" id="sync-redirect-uri" readonly />
+                  <button id="sync-redirect-copy" class="btn">Copy</button>
+                </div>
               </div>
             </div>
-            <div class="row">
+            <div class="actions">
               <button id="sync-client-save" class="btn">Save client</button>
-              <button id="sync-redirect-copy" class="btn">Copy redirect URI</button>
+              <span id="sync-client-status" class="status" role="status" aria-live="polite"></span>
             </div>
-            <p id="sync-client-status" class="status" role="status" aria-live="polite"></p>
           </div>
 
         </section>
@@ -687,10 +681,10 @@
             yourself — no Google account needed. Importing combines it with what is
             here rather than replacing it, exactly as syncing does.
           </p>
-          <div class="row">
+          <div class="actions">
             <button id="sync-export" class="btn">Export backup</button>
             <button id="sync-import" class="btn">Import backup</button>
-            <input type="file" id="sync-import-input" accept="application/json,.json" hidden />
+            <input type="file" id="sync-import-input" accept="application/json,.json" aria-label="Backup file to import" hidden />
           </div>
           <p id="sync-file-status" class="status" role="status" aria-live="polite"></p>
         </section>

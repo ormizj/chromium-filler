@@ -343,3 +343,74 @@ describe('design system — the select chevron is the page chevron', () => {
     expect(primitivesCss).toMatch(/select[^{,]*\{[^}]*background-position:\s*right var\(--space-5\) center/);
   });
 });
+
+/**
+ * The Options page's layout rules (CLAUDE.md → "Options layout"). Each view used
+ * to solve spacing on its own — gaps of 0 to 24px between the same two things, a
+ * label beside its control here and above it there, two button sizes — and the
+ * page read as eight pages. These keep the rhythm in the tokens and the markup on
+ * the shared primitives; the geometry itself is measured in the E2E ("one left
+ * edge and one rhythm").
+ */
+describe('design system — the Options page keeps one rhythm', () => {
+  const optionsCss = read('options/options.css');
+  const optionsTs = read('options/options.ts');
+  const optionsHtml = readFileSync(`${SRC_DIR}/options/options.html`, 'utf8') as string;
+
+  /** The page's own rules, less the simulator's scale drawing and the comments. */
+  const layoutCss = (() => {
+    const start = optionsCss.indexOf('@raw-spacing-start');
+    const end = optionsCss.indexOf('@raw-spacing-end');
+    expect(start, 'the simulator fence opens').toBeGreaterThan(-1);
+    expect(end, 'and closes').toBeGreaterThan(start);
+    return (optionsCss.slice(0, start) + optionsCss.slice(end)).replace(/\/\*[\s\S]*?\*\//g, '');
+  })();
+
+  it('every margin, padding and gap is 0, auto or a token', () => {
+    const SPACING = /(?:^|[;{\s])((?:margin|padding)(?:-[a-z-]+)?|(?:row-|column-)?gap)\s*:\s*([^;}]+)/g;
+    const raw: string[] = [];
+    for (const [, prop, value] of layoutCss.matchAll(SPACING)) {
+      // What is left once the tokens are taken out may only be arithmetic on them.
+      const rest = value.replace(/var\(--[a-z0-9-]+\)/g, '');
+      if (/\d*\.?\d+(?:px|em|rem|%|vh|vw|ch)\b/.test(rest)) raw.push(`${prop}: ${value.trim()}`);
+    }
+    expect(raw, 'raw lengths in options.css — use a --space-* or --gap-* token').toEqual([]);
+  });
+
+  it('the gap tokens are declared on the spacing scale', () => {
+    for (const name of ['--gap-hint', '--gap-label', '--gap-item', '--gap-field', '--gap-group']) {
+      expect(tokensCss, name).toMatch(new RegExp(`${name}:\\s*var\\(--space-\\d\\)`));
+    }
+  });
+
+  it('has one primary class and no inline styles in the markup', () => {
+    expect(optionsHtml).not.toMatch(/\sstyle=/);
+    expect(optionsHtml).not.toMatch(/class="(?:[^"]*\s)?primary(?:\s[^"]*)?"/);
+    expect(optionsTs).not.toMatch(/className\s*=\s*'primary'/);
+    expect(optionsCss).not.toMatch(/(?:^|[\s,}])(?:button)?\.primary\b/m);
+  });
+
+  it('retires the old layout classes', () => {
+    const doc = new DOMParser().parseFromString(optionsHtml, 'text/html');
+    for (const gone of ['row', 'grid', 'fld', 'hint-tail', 'setrow-value', 'cleanup-grid']) {
+      expect(doc.querySelectorAll(`.${gone}`).length, `.${gone} in options.html`).toBe(0);
+      expect(optionsCss, `.${gone} in options.css`).not.toMatch(new RegExp(`\\.${gone}(?![\\w-])`));
+    }
+  });
+
+  it('every control in options.html has a name a reader can see or hear', () => {
+    const doc = new DOMParser().parseFromString(optionsHtml, 'text/html');
+    const unnamed: string[] = [];
+    for (const el of doc.querySelectorAll<HTMLElement>('input, select, textarea')) {
+      // A switch is named by its setting row's title, rendered from SETTINGS_HELP.
+      if (el.classList.contains('switch-input')) continue;
+      const label = el.closest('label');
+      const named =
+        el.hasAttribute('aria-label') || el.hasAttribute('aria-labelledby')
+        || (!!el.id && !!doc.querySelector(`label[for="${el.id}"]`))
+        || (!!label && !!label.textContent?.trim());
+      if (!named) unnamed.push(el.id || el.outerHTML.slice(0, 60));
+    }
+    expect(unnamed).toEqual([]);
+  });
+});
