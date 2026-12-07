@@ -9,7 +9,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   ACTION_LABELS, FLOW_TEXT, JOB_STATUS_LABELS, STATUS_TEXT,
-  addedText, phoneSplitLines, pillText, queueChipText, queueStateText, type ActionKey,
+  addedText, phoneSplitLines, pillText, pillAria, pillQueueText, queueStateText, queueCountText, queueLeftText,
+  PILL_ARIA, QUEUE_CONTROL_ARIA, type ActionKey,
   removedText, cleanupSummary, batchName, batchPickText, batchAddText, NEW_BATCH_TEXT, BATCH_STATE_TEXT, batchCountsText, batchTally, batchOptionText, postingLine, addedRangeText, CLEANUP_PRESET_LABELS,
 } from './labels';
 import { CLEANUP_PRESETS } from './cleanup';
@@ -52,6 +53,14 @@ describe('labels — the wording catalog', () => {
     expect(pillText({ filled: 3, fresh: 0, rows: 3, paused: true })).toMatch(/^Paused/);
   });
 
+  it('the pill never says On while the switch is off — a queue tab keeps its pill then', () => {
+    expect(pillText({ filled: 0, fresh: 0, rows: 0, off: true })).toBe('Paused');
+    // What was filled stays filled: pausing is not undoing, and the count still holds.
+    expect(pillText({ filled: 3, fresh: 2, rows: 5, off: true })).toBe('3 filled · 2 new');
+    // The moment it was switched off from the card says how to turn it back on.
+    expect(pillText({ filled: 3, fresh: 0, rows: 3, off: true, paused: true })).toMatch(/^Paused · /);
+  });
+
   it('names every action verb', () => {
     for (const k of Object.keys(ACTION_LABELS) as ActionKey[]) {
       expect(ACTION_LABELS[k].trim(), k).not.toBe('');
@@ -77,20 +86,37 @@ describe('labels — the wording catalog', () => {
   });
 });
 
-describe('queueChipText', () => {
-  it('carries the position, and stays short', () => {
-    expect(queueChipText(4, 12)).toBe('Queue · 4/12');
-    expect(queueChipText(0, 0)).toBe('Queue');
+describe('the queue in words', () => {
+  it('the pill carries the position, and stays short', () => {
+    expect(pillQueueText(4, 12)).toBe('Queue 4/12');
+    expect(pillQueueText(0, 0)).toBe('Queue');
   });
 
-  it('names the queue\'s state in words, for the card and the popup', () => {
-    expect(queueStateText({ active: true }, 9, 60)).toBe('Queue running · 9/60');
-    expect(queueStateText({ active: false }, 0, 0)).toBe('Queue');
+  it('names the queue\'s state, for the card and the popup', () => {
+    expect(queueStateText({ active: true })).toBe('Queue running');
+    expect(queueStateText({ active: false })).toBe('Queue');
+    expect(queueStateText({ active: true }, 'Dec 5')).toBe('Queue running · Dec 5');
   });
 
-  it('names the batch it is running', () => {
-    expect(queueChipText(4, 12, 'Dec 5')).toBe('Queue · Dec 5 · 4/12');
-    expect(queueStateText({ active: true }, 9, 60, 'Dec 5')).toBe('Queue running · Dec 5 · 9/60');
+  it('counts the batch and what is left of it', () => {
+    expect(queueCountText(9, 60)).toBe('9/60 done');
+    expect(queueCountText(0, 0)).toBe('');
+    // Not "filled": in this extension "filled" is a field that took a value.
+    expect(queueLeftText(2, 49)).toBe('2 open · 49 waiting');
+  });
+
+  it('the pill names the queue to a screen reader, and the switch being off', () => {
+    expect(pillAria()).toBe(PILL_ARIA);
+    expect(pillAria({ queue: { active: true, done: 9, total: 60, batchName: 'Dec 5' } }))
+      .toBe(`${PILL_ARIA}. Queue running · Dec 5, 9 of 60 done`);
+    expect(pillAria({ off: true })).toMatch(/paused/i);
+    expect(pillAria({ off: true })).not.toMatch(/on and learning/);
+  });
+
+  it('Next says what it does — the posting is done, and the next one opens', () => {
+    expect(ACTION_LABELS.next).toBe('Next →');
+    expect(QUEUE_CONTROL_ARIA.next).toMatch(/done/);
+    expect(QUEUE_CONTROL_ARIA.next).toMatch(/next/);
   });
 });
 

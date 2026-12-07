@@ -214,32 +214,20 @@ describe('queue session', () => {
     expect(document.getElementById('session-dot')!.classList.contains('stopped')).toBe(false);
   });
 
-  it('offers Skip only on a tab the queue opened', async () => {
-    mockSession(session());
-    await mountPopup(matched());
-    expect((document.getElementById('session-skip') as HTMLButtonElement).disabled).toBe(true);
+  it('has no Skip: moving on from a posting is done on the posting, by its pill', async () => {
     mockSession(session());
     await mountPopup(matched({ inQueue: true }));
-    expect((document.getElementById('session-skip') as HTMLButtonElement).disabled).toBe(false);
+    expect(document.getElementById('session-skip')).toBeNull();
+    expect(document.getElementById('session')!.textContent).not.toMatch(/Skip|Next/);
   });
 
-  it('skipping reports this posting to the background so the next one opens', async () => {
-    const sent = mockSession(session());
-    await mountPopup(matched({ inQueue: true }), 'https://boards.example/job/7');
-    (document.getElementById('session-skip') as HTMLButtonElement).click();
-    await flush();
-    expect(sent).toContainEqual(
-      expect.objectContaining({ type: MSG.SESSION_SKIP, url: 'https://boards.example/job/7' }),
-    );
-  });
-
-  it('offers Stop beside Skip while the queue runs — on any tab', async () => {
+  it('offers Stop queue across the block while the queue runs — on any tab', async () => {
     mockSession(session());
     await mountPopup(matched());
     const stop = document.getElementById('session-stop') as HTMLButtonElement;
     expect(stop.textContent).toBe(ACTION_LABELS.stopQueue);
     expect(stop.disabled).toBe(false);
-    expect(stop.parentElement).toBe(document.getElementById('session-skip')!.parentElement);
+    expect([...stop.parentElement!.children]).toEqual([stop]);
   });
 
   it('Stop stops the queue and leaves the popup open, the block gone', async () => {

@@ -1274,11 +1274,11 @@ test('Session: the queue marks its tabs, and closing one finishes it and opens t
     ));
     await waitFor(() => jobTabs().length === BATCH, `${BATCH} job tabs`);
 
-    // A queue tab carries the chip, and the card folded to its pill — it opens
-    // by itself only with "Open the review when a page is filled" on.
+    // A queue tab carries the queue on the card's pill, folded — it opens by itself
+    // only with "Open the review when a page is filled" on.
     const first = jobTabs()[0];
     await first.waitForLoadState();
-    await expect(first.locator('#chromium-filler-queue-chip .cf-qchip')).toContainText('Queue', { timeout: 20_000 });
+    await expect(first.locator('.cf-pill-queue')).toContainText('Queue', { timeout: 20_000 });
     await expect(first.locator('#email')).toHaveValue('ada@example.com');
     await expect(first.locator('.cf-pill')).toBeVisible({ timeout: 20_000 });
     await expect(first.locator('.cf-card')).toHaveCount(0);
@@ -1295,11 +1295,13 @@ test('Session: the queue marks its tabs, and closing one finishes it and opens t
     await Promise.all(jobTabs().map((p) => p.close()));
   }
 
-  // A page the queue did not open has no chip.
+  // A page the queue did not open has a pill with no queue on it, and no Next.
   const plain = await context.newPage();
   await plain.goto(urlFor('quick-uploads'));
   await expect(plain.locator('#email')).toHaveValue('ada@example.com', { timeout: 20_000 });
-  await expect(plain.locator('#chromium-filler-queue-chip')).toHaveCount(0);
+  await expect(plain.locator('.cf-pill')).toBeVisible({ timeout: 20_000 });
+  await expect(plain.locator('.cf-pill-queue')).toHaveCount(0);
+  await expect(plain.locator('[data-k="queue:next"]')).toHaveCount(0);
   await plain.close();
 });
 
@@ -1345,11 +1347,11 @@ test('Session: a new queue counts only itself, and turns a paused extension on u
     // Filled, because starting the queue turned the switch on — and counted out
     // of this queue's two postings, not the four in the database.
     await expect(first.locator('#email')).toHaveValue('ada@example.com', { timeout: 20_000 });
-    await expect(first.locator('#chromium-filler-queue-chip .cf-qchip')).toContainText(/Queue · .+ · 0\/2/, { timeout: 20_000 });
+    await expect(first.locator('.cf-pill-queue')).toHaveText('Queue 0/2', { timeout: 20_000 });
 
-    // Finishing one moves the other tab's chip without a reload.
+    // Finishing one moves the other tab's count without a reload.
     await first.close();
-    await expect(second.locator('#chromium-filler-queue-chip .cf-qchip')).toContainText(/Queue · .+ · 1\/2/, { timeout: 20_000 });
+    await expect(second.locator('.cf-pill-queue')).toHaveText('Queue 1/2', { timeout: 20_000 });
 
     // The last tab closing ends the queue — and the switch goes back off.
     await second.close();
@@ -1363,8 +1365,8 @@ test('Session: a new queue counts only itself, and turns a paused extension on u
   }
 });
 
-test('Session: Stop closes the queue\'s tabs, their postings stay waiting, and Start carries the batch on', async () => {
-  test.setTimeout(120_000);
+test('Session: Next on the pill finishes a posting; Stop in the card closes the queue\'s tabs, their postings stay waiting, and Start carries the batch on', async () => {
+  test.setTimeout(150_000);
   const urls = queueSeedUrls().slice(0, 3);
   await seedJobUrls(batchEntries(urls));
 
@@ -1377,51 +1379,69 @@ test('Session: Stop closes the queue\'s tabs, their postings stay waiting, and S
     }
     throw new Error(`timed out waiting for ${what}`);
   };
-  const chip = (p: Page) => p.locator('#chromium-filler-queue-chip .cf-qchip');
-  const chipControl = (p: Page) => p.locator('#chromium-filler-queue-chip .cf-qchip-ctl');
+  const count = (p: Page) => p.locator('.cf-pill-queue');
   const start = () => onExtensionPage((page) => page.evaluate(
     ([type, batchSize]) => chrome.runtime.sendMessage({ type, batchSize }),
     [MSG.SESSION_START, 1] as [string, number],
   ));
+  const nextPosting = async (closedUrl: string) => {
+    await waitFor(() => jobTabs().length === 1 && jobTabs()[0].url() !== closedUrl, 'the next posting');
+    const tab = jobTabs()[0];
+    await tab.waitForLoadState();
+    return tab;
+  };
 
   try {
     await start();
     await waitFor(() => jobTabs().length === 1, 'the first job tab');
     const first = jobTabs()[0];
     await first.waitForLoadState();
-    await expect(chip(first)).toContainText(/Queue · .+ · 0\/3/, { timeout: 20_000 });
+    await expect(count(first)).toHaveText('Queue 0/3', { timeout: 20_000 });
 
-    // Finishing a posting opens the next, and the count goes on.
+    // Closing a posting finishes it and opens the next, and the count goes on.
     const firstUrl = first.url();
     await first.close();
-    await waitFor(() => jobTabs().length === 1 && jobTabs()[0].url() !== firstUrl, 'the next posting');
-    const second = jobTabs()[0];
-    await second.waitForLoadState();
-    await expect(chip(second)).toContainText(/Queue · .+ · 1\/3/, { timeout: 20_000 });
-    const secondUrl = second.url();
+    const second = await nextPosting(firstUrl);
+    await expect(count(second)).toHaveText('Queue 1/3', { timeout: 20_000 });
 
-    // Stop, from the chip's own half: the tab closes, and its posting is not done.
-    await expect(chipControl(second)).toHaveText('Stop queue');
-    await chipControl(second).click();
+    // Next →, the pill's own half: one press, the posting done, the next one open.
+    // No Stop on the pill — that is in the card.
+    const secondUrl = second.url();
+    const next = second.locator('.cf-pill-pair [data-k="queue:next"]');
+    await expect(next).toHaveText('Next →');
+    await expect(second.locator('.cf-pill-pair [data-k="queue:stop"]')).toHaveCount(0);
+    await next.click();
+    await waitForJobUrl(secondUrl, (e) => e.status === 'done');
+    const third = await nextPosting(secondUrl);
+    await expect(count(third)).toHaveText('Queue 2/3', { timeout: 20_000 });
+    const thirdUrl = third.url();
+
+    // Stop, from the card the pill opens: the tab closes, and its posting is not done.
+    await third.locator('.cf-pill-main').click();
+    const stop = third.locator('.cf-queue-block [data-k="queue:stop"]');
+    await expect(stop).toHaveText('Stop queue');
+    await expect(third.locator('.cf-queue-block [data-k="queue:next"]')).toBeVisible();
+    await stop.click();
     await waitFor(() => jobTabs().length === 0, 'the queue tab to close');
     await new Promise((r) => setTimeout(r, 2_000));
     expect(jobTabs()).toHaveLength(0);
-    // The first, closed by hand, is done; the one Stop closed is still waiting.
+    // Closed by hand and Next'ed are done; the one Stop closed is still waiting.
     const statuses = Object.fromEntries((await readJobUrls()).map((e) => [e.url, e.status]));
     expect(statuses[firstUrl]).toBe('done');
-    expect(statuses[secondUrl]).toBe('new');
+    expect(statuses[secondUrl]).toBe('done');
+    expect(statuses[thirdUrl]).toBe('new');
     const state = await onExtensionPage((page) => page.evaluate(
       (type) => chrome.runtime.sendMessage({ type }), MSG.SESSION_STATE as string,
     )) as { active: boolean; progress: { done: number; total: number } };
-    expect(state).toMatchObject({ active: false, progress: { done: 1, total: 3 } });
+    expect(state).toMatchObject({ active: false, progress: { done: 2, total: 3 } });
 
     // Start again: the same batch, its count where it was, the stopped posting first.
     await start();
     await waitFor(() => jobTabs().length === 1, 'the queue to start again');
     const again = jobTabs()[0];
-    expect(again.url()).toBe(secondUrl);
+    expect(again.url()).toBe(thirdUrl);
     await again.waitForLoadState();
-    await expect(chip(again)).toContainText(/Queue · .+ · 1\/3/, { timeout: 20_000 });
+    await expect(count(again)).toHaveText('Queue 2/3', { timeout: 20_000 });
   } finally {
     await onExtensionPage((page) => page.evaluate(
       (type) => chrome.runtime.sendMessage({ type }), MSG.SESSION_STOP as string,

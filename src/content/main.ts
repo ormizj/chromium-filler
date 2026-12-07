@@ -4,7 +4,8 @@
  * The fill engine (`fillEngine.ts`) does the work: every input on the page goes
  * past it, and keeps going past it as the page changes. This file connects it to
  * everything else — the profile, the lessons and the documents in storage, the
- * review card, the queue chip, the popup's messages — and owns the decisions the
+ * review card (and on a queue tab, the queue it carries), the popup's messages —
+ * and owns the decisions the
  * engine cannot make: what to learn from an answer the user typed, whether the
  * extension is on at all, and whether to show anything.
  *
@@ -36,13 +37,13 @@ import { bindChoices } from '../shared/binding';
 import { BIND_TEXT } from '../shared/labels';
 import { hostOf } from '../shared/url';
 import { MSG, QUEUE_SESSION_KEY, type Message, type QueueTabState, type StatusResponse } from '../shared/messages';
+import type { QueueProgress } from '../shared/queue';
 import { FillEngine, type FocusInfo, type RowState, type UserAnswer } from './fillEngine';
 import type { Candidate } from './fieldDetect';
 import { fieldsAnswering } from './answer';
 import { checkboxPicks, clearHighlights, optionFor, radioFor } from './fill';
 import { BindChip, type BindMenu } from './bindChip';
 import { FillerModal, type ModalData } from './modal/modal';
-import { QueueChip } from './queueChip';
 
 const LOG = '[chromium-filler]';
 
@@ -53,6 +54,9 @@ const DOC_KEYS = ['cv', 'coverLetterFile'];
 
 /** How long after load the page asks a second time whether the queue opened it. */
 const QUEUE_RECHECK_MS = 1_500;
+
+/** A queue tab whose count has not arrived yet: "Queue", with nothing to count. */
+const NO_PROGRESS: QueueProgress = { total: 0, queued: 0, inFlight: 0, done: 0, ratio: 0 };
 
 /** How long the pill names a field the user chose from the field chip. */
 const LEARNED_FLASH_MS = 2_500;
@@ -116,7 +120,6 @@ class Controller {
   private coverFile: File | null = null;
   private engine: FillEngine;
   private modal?: FillerModal;
-  private chip?: QueueChip;
   /** The field chip beside the box the user is in — drawn by the frame that holds it. */
   private bindChip?: BindChip;
   private queue: QueueTabState = { inQueue: false };
@@ -125,7 +128,7 @@ class Controller {
   private doneAt?: number;
   /** Where the user dragged the card *on this page*. Never persisted. */
   private draggedLayout?: ModalLayout;
-  /** The user asked for the card (popup Fill, the chip) — show it whatever it holds. */
+  /** The user asked for the card (the popup's Fill or Show report) — show it whatever it holds. */
   private wanted = false;
   /** `openCardWhenFilled` has opened the card on this page. Once only: a × after it is the user's word. */
   private autoOpened = false;
@@ -193,12 +196,13 @@ class Controller {
     });
 
     this.queue = (await this.ask<QueueTabState>({ type: MSG.QUEUE_TAB })) ?? { inQueue: false };
-    if (this.queue.inQueue) this.showChip();
     // Asked once more a moment later: a fast page can load before the session has
     // finished writing down that it opened this tab.
-    else setTimeout(() => void this.recheckQueue(), QUEUE_RECHECK_MS);
+    if (!this.queue.inQueue) setTimeout(() => void this.recheckQueue(), QUEUE_RECHECK_MS);
 
     if (this.settings.fillAutomatically) this.startEngine();
+    // A queue tab carries the queue on its pill, switched on or not.
+    else if (this.queue.inQueue) this.render();
   }
 
   private startEngine(): void {
@@ -235,7 +239,7 @@ class Controller {
    */
   private async onStorageChanged(keys: string[]): Promise<void> {
     // The queue was stopped — from this tab, another, the popup or Options: the
-    // chip and the card's strip follow, or come off. Nothing else to re-read.
+    // pill's count and the card's queue block follow, or come off. Nothing else to re-read.
     if (keys.includes(QUEUE_SESSION_KEY) && this.queue.inQueue && IS_TOP) {
       await this.refreshQueue();
       if (keys.length === 1) return;
@@ -248,7 +252,7 @@ class Controller {
     await this.loadState();
     if (keys.some((k) => DOC_KEYS.includes(k))) await this.loadDocs();
     // A posting finished in another tab moves this queue's count: ask again, or
-    // the chip and the card's strip keep the numbers this page loaded with.
+    // the pill and the card's queue block keep the numbers this page loaded with.
     if (keys.includes('jobUrls') && this.queue.inQueue && IS_TOP) await this.refreshQueue();
     const on = this.settings.fillAutomatically;
     if (wasOn && !on) { this.pause(); return; }
@@ -262,6 +266,9 @@ class Controller {
    * watching, stop learning, take every mark off the page. What was filled stays
    * filled: pausing is not undoing. The report is kept in the engine, so switching
    * back on brings the same card back.
+   *
+   * A queue tab keeps its pill, folded and saying Paused: the queue is on it, and
+   * Next and Stop must stay within reach whatever the switch says.
    */
   private pause(): void {
     this.running = false;
@@ -276,11 +283,18 @@ class Controller {
       this.pausingHere = false;
       this.modal.minimize();
       this.setFlash({ paused: true }, PAUSED_FLASH_MS, () => {
-        if (!this.settings.fillAutomatically) this.dropCard();
+        if (!this.settings.fillAutomatically) this.standDown();
       });
       return;
     }
-    this.dropCard();
+    this.standDown();
+  }
+
+  /** The card goes — or, on a queue tab, folds to the pill that carries the queue. */
+  private standDown(): void {
+    if (!this.queue.inQueue) { this.dropCard(); return; }
+    this.modal?.minimize();
+    this.render();
   }
 
   private resume(): void {
@@ -291,7 +305,6 @@ class Controller {
   private dropCard(): void {
     this.modal?.destroy();
     this.modal = undefined;
-    this.chip?.setCardOpen(false);
   }
 
   /* ---------------- Learning ---------------- */
@@ -765,7 +778,7 @@ class Controller {
    *   - the user asked, or the card already exists → it stays
    *   - the extension is on and `showActivePill` → the pill, on every page, so the
    *     user can always tell it is filling and learning
-   *   - a queue tab → the pill, as soon as there is a row
+   *   - a queue tab → the pill, always: the queue is on it
    *   - something was filled → the pill
    *   - otherwise → nothing at all
    */
@@ -773,23 +786,20 @@ class Controller {
     if (!IS_TOP) return false;
     if (this.wanted || this.modal) return true;
     if (this.running && this.settings.fillAutomatically && this.settings.showActivePill) return true;
-    const rows = this.allRows();
-    if (this.queue.inQueue) return rows.length > 0;
-    return rows.some((r) => r.filled);
+    if (this.queue.inQueue) return true;
+    return this.allRows().some((r) => r.filled);
   }
 
   private render(): void {
     if (!this.shouldShow()) return;
-    const first = !this.modal;
     if (!this.modal) {
       this.modal = new FillerModal({
         onRerun: () => this.fillTab(),
-        onSkip: () => this.skipPosting(),
+        onNext: () => this.nextPosting(),
         onToggle: (on) => this.toggle(on),
         onClose: () => this.modal?.minimize(),
         onUndo: () => this.undo(),
         onStopQueue: () => this.stopQueue(),
-        onFold: () => this.chip?.setCardOpen(!this.modal?.isMinimized),
         onLayoutChange: (layout) => { this.draggedLayout = layout; },
       });
       if (!this.wanted) this.modal.minimize();
@@ -804,14 +814,13 @@ class Controller {
       profileEmpty: this.profileEmpty(),
       on: this.settings.fillAutomatically,
       flash: this.flash,
-      queue: this.queue.inQueue && this.queue.progress
-        ? { active: !!this.queue.active, batchName: this.queue.batchName, batchSize: 0, progress: this.queue.progress }
+      queue: this.queue.inQueue
+        ? { active: !!this.queue.active, batchName: this.queue.batchName, progress: this.queue.progress ?? NO_PROGRESS }
         : undefined,
       layout: this.draggedLayout ?? this.settings.modalLayout,
     });
     // Decided on every report, not when the card is made: the first sweep of a
     // page often fills nothing, and the form behind "Apply now" arrives later.
-    if (first) this.chip?.setCardOpen(!this.modal.isMinimized);
     if (this.settings.openCardWhenFilled && !this.autoOpened && rows.some((r) => r.filled)) {
       this.autoOpened = true;
       this.modal.restore();
@@ -829,7 +838,6 @@ class Controller {
     const state = await this.ask<QueueTabState>({ type: MSG.QUEUE_TAB });
     if (!state?.inQueue || this.queue.inQueue) return;
     this.queue = state;
-    this.showChip();
     this.render();
   }
 
@@ -838,30 +846,16 @@ class Controller {
     if (!state) return;
     if (!state.inQueue) {
       // Let go of — a Stop unmapped this tab, or the queue tab it came from closed:
-      // no chip, no queue line, nothing more to watch.
+      // no queue on the pill, no queue block, nothing more to watch. A paused page
+      // that kept its pill only for the queue lets it go too.
       if (!this.queue.inQueue) return;
       this.queue = { inQueue: false };
-      this.chip?.destroy();
-      this.chip = undefined;
+      if (!this.running && !this.wanted) { this.dropCard(); return; }
       this.render();
       return;
     }
     this.queue = state;
-    this.chip?.render(state);
     this.render();
-  }
-
-  private showChip(): void {
-    if (!IS_TOP) return;
-    this.chip = new QueueChip({
-      onOpen: () => {
-        this.wanted = true;
-        this.render();
-        this.modal?.restore();
-      },
-      onStop: () => this.stopQueue(),
-    });
-    this.chip.render(this.queue);
   }
 
   /* ---------------- The card's actions ---------------- */
@@ -882,19 +876,19 @@ class Controller {
   }
 
   /**
-   * Mark this posting done; the background closes the tab and opens the next.
-   * Refuses on a posting already done — there is nothing left for it to finish.
+   * Next →: mark this posting done; the background closes the tab and opens the
+   * next. Refuses on a posting already done — there is nothing left for it to finish.
    */
-  private skipPosting(): void {
+  private nextPosting(): void {
     if (this.alreadyDone) return;
     chrome.runtime.sendMessage({ type: MSG.SESSION_SKIP, url: this.queue.url ?? location.href })
       .catch((e) => console.warn(LOG, 'skip failed', e));
   }
 
   /**
-   * Stop the queue — from the chip or the card's strip. Its tabs close, this one
-   * included; the session's write to storage is what takes the chip and the strip
-   * off the tabs it lets go of (an employer's form opened from one).
+   * Stop the queue — from the card's queue block. Its tabs close, this one
+   * included; the session's write to storage is what takes the queue off the pill
+   * of the tabs it lets go of (an employer's form opened from one).
    */
   private stopQueue(): void {
     chrome.runtime.sendMessage({ type: MSG.SESSION_STOP }).catch((e) => console.warn(LOG, 'stop failed', e));

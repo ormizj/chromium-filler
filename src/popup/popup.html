@@ -35,19 +35,20 @@
            looking in entirely the wrong place. -->
       <a id="nudge" class="nudge" href="#" hidden></a>
 
-      <!-- The queue, in one block: its state in words, how far through it is, what
-           is open and waiting, and its two buttons — Skip (this posting) and Stop
-           queue, in equal halves. Words from labels.ts. -->
-      <div id="session" class="session" hidden>
-        <div class="session-head">
+      <!-- The queue, in one block — the card's queue block, drawn the same
+           (`.cf-queue-block`, primitives.css): its state in words, how far through it
+           is, what is open and waiting, and Stop queue, which works from any tab.
+           No Next: moving on from a posting is done on the posting, by its pill.
+           Words from labels.ts. -->
+      <div id="session" class="session cf-queue-block" hidden>
+        <div class="cf-queue-head">
           <span id="session-dot" class="cf-queue-dot" aria-hidden="true"></span>
-          <b id="session-state"></b>
-          <span id="session-count" class="session-count"></span>
+          <b id="session-state" class="cf-queue-state"></b>
+          <span id="session-count" class="cf-queue-count"></span>
         </div>
         <div class="cf-bar"><i id="session-bar"></i></div>
-        <div class="session-detail" id="session-detail"></div>
-        <div class="session-actions">
-          <button id="session-skip" class="btn" type="button">Skip &amp; next</button>
+        <div class="cf-queue-left" id="session-detail"></div>
+        <div class="cf-queue-actions">
           <button id="session-stop" class="btn" type="button">Stop queue</button>
         </div>
       </div>

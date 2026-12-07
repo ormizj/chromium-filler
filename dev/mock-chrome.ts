@@ -324,7 +324,7 @@ function startQueue(batch?: number): void {
 
 /**
  * `&queue=running` (on `page=popup` or `page=options`) — a queue already running:
- * the popup's session card with Skip · Stop. Without it no queue runs until Start
+ * the popup's queue block with Stop queue. Without it no queue runs until Start
  * is pressed.
  */
 function seedQueue(mode: string | null): void {

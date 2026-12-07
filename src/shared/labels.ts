@@ -91,8 +91,7 @@ export const FLOW_TEXT: Record<FlowKey, FlowText> = {
  * the same on every surface — the card's footer, its rows, the popup.
  */
 export type ActionKey =
-  | 'skip'
-  | 'skipNext'
+  | 'next'
   | 'stopQueue'
   | 'startQueue'
   | 'rerun'
@@ -104,10 +103,12 @@ export type ActionKey =
   | 'ignored';
 
 export const ACTION_LABELS: Record<ActionKey, string> = {
-  skip: 'Skip',
-  skipNext: 'Skip → next',
-  // The queue's own control, on the chip, the card's queue line, the popup and
-  // Options. Named in full: a bare "Stop" beside a posting does not say what stops.
+  // A queue tab's way on: this posting is done — the same as closing its tab — and
+  // the next one opens. The pill's second half, and the card's queue block. Not
+  // "Skip": it is pressed just as often after applying.
+  next: 'Next →',
+  // The queue's own control, in the card's queue block, the popup and Options.
+  // Named in full: a bare "Stop" beside a posting does not say what stops.
   stopQueue: 'Stop queue',
   startQueue: 'Start queue',
   rerun: 'Re-run',
@@ -214,31 +215,43 @@ export function postingLine(p: { added: string; done?: string; stale?: boolean; 
 }
 
 /**
- * The queue chip's words. Built, not looked up — it carries the batch and the
- * position: "Queue · Dec 5 · 9/60". Short on purpose: it sits in a corner of
- * somebody else's page.
+ * The queue on a queue tab's pill, beside what was filled: "Queue 9/60". Short on
+ * purpose — the pill sits in a corner of somebody else's page, and the batch's name
+ * is in the card.
  */
-export function queueChipText(done: number, total: number, batch?: string): string {
-  const head = batch ? `Queue · ${batch}` : 'Queue';
-  return total > 0 ? `${head} · ${done}/${total}` : head;
+export function pillQueueText(done: number, total: number): string {
+  return total > 0 ? `Queue ${done}/${total}` : 'Queue';
 }
 
 /**
- * The queue's state in words — the card's queue line and the popup's queue block:
- * "Queue running · Dec 5 · 9/60". Paired with `.cf-queue-dot`.
+ * The queue's state in words — the card's queue block and the popup's: "Queue
+ * running · Dec 5". Paired with `.cf-queue-dot`; the count stands beside it.
  */
-export function queueStateText(state: { active?: boolean }, done: number, total: number, batch?: string): string {
+export function queueStateText(state: { active?: boolean }, batch?: string): string {
   const name = state.active ? 'Queue running' : 'Queue';
-  const head = batch ? `${name} · ${batch}` : name;
-  return total > 0 ? `${head} · ${done}/${total}` : head;
+  return batch ? `${name} · ${batch}` : name;
+}
+
+/** The batch's count, beside its state: "9/60 done". Nothing for an empty batch. */
+export function queueCountText(done: number, total: number): string {
+  return total > 0 ? `${done}/${total} done` : '';
 }
 
 /**
- * What Stop says to a screen reader — the one word on the button does not say what
- * happens to the tabs it opened.
+ * What is left of the batch: "2 open · 49 waiting". Not "filled" — in this
+ * extension "filled" is a field that took a value.
+ */
+export function queueLeftText(inFlight: number, queued: number): string {
+  return `${inFlight} open · ${queued} waiting`;
+}
+
+/**
+ * What the queue's controls say to a screen reader — the words on the buttons do
+ * not say what happens to the tabs.
  */
 export const QUEUE_CONTROL_ARIA = {
   stop: 'Stop the queue — its tabs close, and their postings stay waiting',
+  next: 'Next posting — this one is marked done, and the next one opens',
 } as const;
 
 /**
@@ -328,6 +341,8 @@ export interface PillInput {
   learn?: LearnNote;
   /** Just switched off from the card — said for a moment before the pill goes. */
   paused?: boolean;
+  /** The switch is off. Only a queue tab keeps its pill then: the queue is on it. */
+  off?: boolean;
 }
 
 /**
@@ -339,7 +354,8 @@ export function pillText(p: PillInput): string {
   if (p.paused) return 'Paused · turn back on from the toolbar button';
   if (p.learn) return learnText(p.learn);
   if (p.alreadyDone) return 'Already done';
-  if (!p.rows) return 'On · learning';
+  // What was filled stays filled while it is paused; only "On" would be untrue.
+  if (!p.rows) return p.off ? 'Paused' : 'On · learning';
   return p.fresh ? `${p.filled} filled · ${p.fresh} new` : `${p.filled} filled`;
 }
 
@@ -422,6 +438,20 @@ export function phoneSplitLines(phone: string, local: string): PhoneSplitLine[] 
 
 /** The pill's accessible name: what it is, and what pressing it does. */
 export const PILL_ARIA = 'Chromium Filler is on and learning on this page — open the report';
+
+/**
+ * The pill's accessible name as it stands: paused or on, and — on a queue tab — the
+ * queue it carries ("… Queue running · Dec 5, 9 of 60 done").
+ */
+export function pillAria(p: {
+  off?: boolean;
+  queue?: { active?: boolean; done: number; total: number; batchName?: string };
+} = {}): string {
+  const head = p.off ? 'Chromium Filler is paused on this browser — open the report' : PILL_ARIA;
+  if (!p.queue) return head;
+  const count = p.queue.total > 0 ? `, ${p.queue.done} of ${p.queue.total} done` : '';
+  return `${head}. ${queueStateText(p.queue, p.queue.batchName)}${count}`;
+}
 
 /** The on/off switch on the card and in the popup, as a screen reader hears it. */
 export const SWITCH_ARIA = 'Fill and learn on this browser';

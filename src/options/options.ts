@@ -1136,7 +1136,7 @@ function initHelp(): void {
 
   const concepts: Array<keyof typeof CONCEPT_HELP> = [
     'howItWorks', 'neverSubmits', 'learning', 'fieldMenu', 'customFields', 'phoneParts', 'latinNames', 'dots',
-    'leftAlone', 'sessions', 'batches', 'queueChip', 'done', 'cleanup', 'syncClient',
+    'leftAlone', 'sessions', 'batches', 'queuePill', 'done', 'cleanup', 'syncClient',
   ];
   $('help-concepts').replaceChildren(...concepts.map((key) => helpPanel(CONCEPT_HELP[key])));
 
@@ -1655,7 +1655,7 @@ function describeScreen(vp: ModelledViewport): string {
 
 /** The preview modal is a mannequin: its buttons must not do anything real. */
 const PREVIEW_CALLBACKS: ModalCallbacks = {
-  onRerun: () => {}, onSkip: () => {}, onToggle: () => {}, onClose: () => {},
+  onRerun: () => {}, onNext: () => {}, onToggle: () => {}, onClose: () => {},
 };
 
 function previewData(layout: ModalLayout): ModalData {

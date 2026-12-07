@@ -21,7 +21,7 @@ function setViewport(w: number, h: number): void {
 
 function modalCallbacks(over: Partial<ModalCallbacks> = {}): ModalCallbacks {
   return {
-    onRerun: noop, onSkip: noop, onToggle: noop, onClose: noop,
+    onRerun: noop, onNext: noop, onToggle: noop, onClose: noop,
     ...over,
   };
 }

@@ -158,43 +158,17 @@ button.cf-btn.cf-applied-btn[aria-disabled='true'] {
   word-break: break-word;
 }
 
-/* ---------------- The queue line ---------------- */
+/* ---------------- The queue block ---------------- */
 
 /**
- * Shown only on a queue tab: the queue in one line above the footer — its state
- * dot and words ("Queue running · 9/60") and its one control. Quiet: it reports
- * where you are; the footer below is what to do with this posting.
+ * Shown only on a queue tab: the queue's band above the footer — its inside is the
+ * shared `.cf-queue-block` (primitives.css), the popup's block drawn here. Paper,
+ * like the footer under it, with the sheet's hairline between the bands: it reports
+ * where the batch stands, and holds the two queue controls; the footer is this page.
  */
-.cf-session {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-4) var(--space-6);
-  color: var(--muted);
-  font-size: var(--text-sm);
-  font-weight: 500;
+.cf-card > .cf-queue-block {
+  padding: var(--space-5) var(--space-6);
   border-top: 1px solid var(--border);
-}
-
-.cf-session .cf-progress {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--fg);
-}
-
-/* Stop queue / Resume queue at the line's end: an outlined secondary button, so it
-   reads as a button — never the primary; the card has none. The line's own padding
-   makes room for its tap height. */
-.cf-session .cf-queue-btn {
-  flex: none;
-  margin-block: calc(var(--space-2) * -1);
-  padding-inline: var(--space-5);
-  /* The line's size, not the footer's: it belongs to the line it ends. Still a
-     full tap tall. */
-  font-size: var(--text-sm);
 }
 
 /* ---------------- Later rows, set-aside rows ---------------- */
@@ -268,11 +242,19 @@ button.cf-btn.cf-applied-btn[aria-disabled='true'] {
   /* Centred on a phone (`left: 50%`), the pill shrink-fits into half the screen —
      and two controls side by side then wrap "Saved · First name" onto two lines. */
   white-space: nowrap;
+  /* Three halves on a queue tab — a long learned name, Undo, Next — can be wider
+     than a phone. The pill stays on the screen and its words give way. */
+  max-width: calc(100vw - 2 * var(--space-4));
+}
+/* Next is the last half and rounds the pill's end itself. */
+.cf-pill.cf-pill-pair.cf-has-next {
+  padding-right: 0;
 }
 .cf-pill-main {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  min-width: 0;
   min-height: var(--tap);
   padding: 0 var(--space-3) 0 var(--space-5);
   border: 0;
@@ -283,8 +265,52 @@ button.cf-btn.cf-applied-btn[aria-disabled='true'] {
   cursor: pointer;
 }
 .cf-pill-pair .cf-undo {
+  flex: none;
   border-radius: var(--radius-pill);
   color: var(--accent);
+}
+/* The words give way before the queue's count or a control does. */
+.cf-pill-pair .cf-pill-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* On a queue tab, the queue after what was filled — its dot and its count, a step
+   quieter than the page's own words: "5 filled · 2 new  ● Queue 9/60". Inside the
+   half that opens the card, where the queue's batch and controls are. */
+.cf-pill-queue {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: var(--space-2);
+  color: var(--muted);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Next →: the pill's last half, after a hairline — one press on to the next
+   posting. The page's ink, not the accent: it is a way on, not the page's news.
+   Spelled past `button.cf-btn.btn-ghost`, which would clear the hairline. */
+.cf-pill-pair button.cf-btn.cf-next {
+  flex: none;
+  align-self: stretch;
+  padding: 0 var(--space-5) 0 var(--space-4);
+  border: 0;
+  border-left: 1px solid var(--border);
+  border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+  color: var(--fg);
+  font-size: var(--text-md);
+}
+.cf-pill-pair button.cf-btn.cf-next:hover {
+  border-left-color: var(--border);
+}
+/* Retired on a posting already done: quiet, still pressable — the press opens the
+   card on the reason. */
+.cf-pill-pair button.cf-btn.cf-next[aria-disabled='true'] {
+  background: transparent;
+  color: var(--muted-2);
 }
 
 /* The same flash in the open card, above the footer's controls. */

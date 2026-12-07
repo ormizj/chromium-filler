@@ -4,9 +4,8 @@
  *   popup | options  — pulls the REAL page HTML + stylesheet and runs the REAL
  *                      popup.ts / options.ts against the mocked `chrome.*`.
  *   modal            — renders the REAL shadow-DOM review card over a fake job
- *                      posting, with representative data.
- *   chip             — the REAL queue chip over a fake posting, beside the card's
- *                      folded pill — the two things in the page's corners.
+ *                      posting, with representative data; `&queue=1` makes it a
+ *                      queue tab (the pill's queue and Next →, the card's queue block).
  *   bind             — the REAL field chip beside a box on a fake posting, and its
  *                      menu (`&state=closed|open|new|ignored|empty`).
  *
@@ -22,18 +21,16 @@
 
 import './mock-chrome';
 import type { FieldMatch, Profile } from '../src/shared/types';
-import type { SessionState } from '../src/shared/messages';
 import { DEFAULT_MODAL_LAYOUT } from '../src/shared/modalLayout';
 import {
-  FillerModal, type ModalCallbacks, type ModalData,
+  FillerModal, type ModalCallbacks, type ModalData, type QueueLine,
 } from '../src/content/modal/modal';
-import { QueueChip } from '../src/content/queueChip';
 import { BindChip } from '../src/content/bindChip';
 import { highlight } from '../src/content/fill';
 import { bindChoices } from '../src/shared/binding';
 import { BIND_TEXT } from '../src/shared/labels';
 
-type Page = 'popup' | 'options' | 'modal' | 'chip' | 'bind';
+type Page = 'popup' | 'options' | 'modal' | 'bind';
 /** Which flow the surface is rendering — see `MODAL_STATES`. */
 type State = string;
 
@@ -211,9 +208,8 @@ const LABELS: Record<string, string> = {
   coverLetter: 'Cover letter', resume: 'Résumé / CV', firstName: 'First name', c_exp: 'Years of experience',
 };
 
-const SESSION: SessionState = {
+const SESSION: QueueLine = {
   active: true,
-  batchSize: 5,
   batchName: 'Dec 5',
   progress: { total: 60, queued: 46, inFlight: 5, done: 9, ratio: 9 / 60 },
 };
@@ -346,7 +342,7 @@ const MODAL_STATES: Record<string, Partial<ModalData>> = {
 function modalCallbacks(self: () => FillerModal | undefined): ModalCallbacks {
   return {
     onRerun: () => console.log('[harness] fill again'),
-    onSkip: () => console.log('[harness] skip'),
+    onNext: () => console.log('[harness] next'),
     onToggle: (on) => console.log('[harness] switch', on),
     onClose: () => self()?.minimize(),
     onUndo: () => console.log('[harness] undo'),
@@ -362,49 +358,35 @@ function bootModal(): void {
   modal = new FillerModal(modalCallbacks(() => modal));
   // The pill states are the folded card; the rest open on the report.
   // The learning notes are pill states too, unless `&open=1` asks for the open card's note.
+  // `&fold=1` folds any state — a queue tab's pill on a posting already done.
   const pillStates = ['pill-only', 'watching', 'just-learned', 'paused'];
   const noteStates = ['remembered', 'updated', 'wont-fill'];
-  if (pillStates.includes(state) || (noteStates.includes(state) && params.get('open') !== '1')) modal.minimize();
+  if (params.get('fold') === '1' || pillStates.includes(state)
+    || (noteStates.includes(state) && params.get('open') !== '1')) modal.minimize();
 
   modal.render({
     ...BASE_MODAL,
     ...(MODAL_STATES[state] ?? {}),
-    // `?session=1` (or `&queue=1`) is a queue tab: the strip and Skip → next.
-    queue: params.get('session') === '1' || params.get('queue') === '1' ? harnessSession() : undefined,
+    // `&off=1`: the switch is off — a queue tab keeps its pill, saying Paused.
+    ...(params.get('off') === '1' ? { on: false } : {}),
+    queue: harnessQueue(),
   });
 }
 
 /**
- * The harness's queue, running. `&batch=long` names its batch with a time too
- * ("Dec 5, 02:05 PM") — two batches began that day — the longest a chip gets.
+ * `&queue=1` (or `?session=1`) is a queue tab: the pill carries the queue and Next →,
+ * the open card its queue block with Next → and Stop queue. `&queue=over` is the
+ * last tab of a batch that has run out — no Stop. `&batch=long` names the batch with
+ * a time too ("Dec 5, 02:05 PM") — two batches began that day — its longest name.
  */
-function harnessSession(): SessionState {
-  return params.get('batch') === 'long' ? { ...SESSION, batchName: 'Dec 5, 02:05 PM' } : SESSION;
-}
-
-/**
- * The queue chip in its corner, and the card's pill in the other — the two things
- * the extension leaves on a page. `&open=1` expands the card, which on a phone
- * hides the chip (the sheet covers the bottom of the screen). `&batch=long` gives
- * the batch its longest name.
- */
-function bootChip(): void {
-  fakePosting();
-  const session = harnessSession();
-  const chip = new QueueChip({
-    onOpen: () => console.log('[harness] chip pressed'),
-    onStop: () => console.log('[harness] stop queue'),
-  });
-  chip.render({ inQueue: true, active: session.active, batchName: session.batchName, progress: session.progress });
-  let modal: FillerModal;
-  modal = new FillerModal({
-    ...modalCallbacks(() => modal),
-    onFold: (collapsed) => chip.setCardOpen(!collapsed),
-  });
-  const open = params.get('open') === '1';
-  if (!open) modal.minimize();
-  modal.render({ ...BASE_MODAL, queue: session });
-  chip.setCardOpen(open);
+function harnessQueue(): QueueLine | undefined {
+  const queue = params.get('queue') ?? (params.get('session') === '1' ? '1' : null);
+  if (!queue) return undefined;
+  return {
+    ...SESSION,
+    active: queue !== 'over',
+    ...(params.get('batch') === 'long' ? { batchName: 'Dec 5, 02:05 PM' } : {}),
+  };
 }
 
 /**
@@ -493,7 +475,6 @@ const BOOT: Record<Page, () => void | Promise<void>> = {
   popup: () => bootPage('popup'),
   options: () => bootPage('options'),
   modal: bootModal,
-  chip: bootChip,
   bind: bootBind,
 };
 

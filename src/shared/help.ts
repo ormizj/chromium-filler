@@ -344,7 +344,7 @@ export const DEVICE_ONLY_TEXT: ScopeLine[] = [
 
 export type ConceptKey =
   | 'howItWorks' | 'neverSubmits' | 'learning' | 'fieldMenu' | 'customFields' | 'dots'
-  | 'coverLetter' | 'leftAlone' | 'sessions' | 'batches' | 'queueChip' | 'done' | 'cleanup'
+  | 'coverLetter' | 'leftAlone' | 'sessions' | 'batches' | 'queuePill' | 'done' | 'cleanup'
   | 'alreadyDone' | 'syncClient' | 'phoneParts' | 'latinNames';
 
 /**
@@ -607,20 +607,22 @@ export const CONCEPT_HELP: Record<ConceptKey, HelpEntry> = {
       + 'later batch has been run. Press a batch to see its postings.',
     when: 'Stale postings are the done ones in batches older than the one your latest queue ran.',
   },
-  queueChip: {
-    title: 'The Queue chip',
-    short: 'Marks a tab the queue opened, with its batch and how far through it you are.',
-    body: 'A tab the queue opened carries a small “Queue” chip in its corner, so you can '
-      + 'tell a posting from the queue from a page you opened yourself. A tab opened from '
-      + 'it — the employer\'s own form behind “Apply on company website” — carries it too. '
-      + 'Tap it to open the review card. Its Stop half stops the queue: the tabs it opened '
-      + 'close, and their postings stay waiting.',
+  queuePill: {
+    title: 'The queue on a posting',
+    short: 'A tab the queue opened shows how far through the batch you are, and Next → to move on.',
+    body: 'On a tab the queue opened, the pill in the corner carries the queue beside what '
+      + 'was filled — “5 filled · Queue 9/60” — so you can tell a posting from the queue from '
+      + 'a page you opened yourself. A tab opened from it — the employer\'s own form behind '
+      + '“Apply on company website” — carries it too. Next → marks this posting Done and '
+      + 'opens the next one, the same as closing the tab. Tap the pill to open the review '
+      + 'card: its queue block names the batch and what is open and waiting, and holds Stop '
+      + 'queue — the tabs the queue opened close, and their postings stay waiting.',
   },
   done: {
     title: 'New and Done',
     short: 'A posting is waiting, or you have finished with it.',
     body: 'Every posting is New until you finish it, then Done. Closing a tab the queue '
-      + 'opened marks its posting Done and opens the next one; so does Skip. You can also '
+      + 'opened marks its posting Done and opens the next one; so does Next →. You can also '
       + 'set any posting either way from its row in Options → Queue. Only you set it: the '
       + 'extension cannot see a site\'s Submit button being pressed, so it never claims an '
       + 'application went in.',
@@ -636,10 +638,10 @@ export const CONCEPT_HELP: Record<ConceptKey, HelpEntry> = {
   },
   alreadyDone: {
     title: 'This posting is already done',
-    short: 'You finished it earlier; Skip has nothing left to do.',
+    short: 'You finished it earlier; Next has nothing left to do.',
     body: 'Your job database has this page down as done — you closed its queue tab, '
-      + 'skipped it, or marked it by hand. The form is still filled, in case you are '
-      + 'looking at it again on purpose, but Skip is retired: there is nothing left for it '
+      + 'pressed Next →, or marked it by hand. The form is still filled, in case you are '
+      + 'looking at it again on purpose, but Next is retired: there is nothing left for it '
       + 'to finish. If you are not done with it, set it back to New in Options → Queue.',
   },
   /**

@@ -5,9 +5,14 @@
  * when it did.
  *
  * The card never sends anything. The one thing left after the fill is the user's
- * own press of the site's Submit button, so the footer is "Fill again" — and, on a
- * queue tab, Skip. Its header carries the extension's on/off switch, the same one
- * the popup has.
+ * own press of the site's Submit button, so the footer is "Fill again". Its header
+ * carries the extension's on/off switch, the same one the popup has.
+ *
+ * On a tab the queue opened, the card is the queue's too — one object, not two in
+ * opposite corners. Folded, the pill carries the queue's count beside what was
+ * filled, and Next → as its second half; open, a queue block above the footer says
+ * where the batch stands and holds Next → and Stop queue. Stop is never on the pill:
+ * it closes every queue tab, and is pressed once a session at most.
  *
  * Closing collapses to a pill instead of destroying the card: the report is the
  * only record of what was filled, and while the extension is on the pill is how
@@ -15,10 +20,11 @@
  */
 
 import type { FieldMatch, LearnNote, MatchConfidence } from '../../shared/types';
-import type { SessionState } from '../../shared/messages';
+import type { QueueProgress } from '../../shared/queue';
 import { STATUS_LABELS, matchStatus } from '../../shared/fieldStatus';
 import {
-  ACTION_LABELS, PILL_ARIA, QUEUE_CONTROL_ARIA, STATUS_TEXT, SWITCH_ARIA, learnText, pillText, queueStateText, refusedUploadText,
+  ACTION_LABELS, QUEUE_CONTROL_ARIA, STATUS_TEXT, SWITCH_ARIA, learnText, pillAria, pillQueueText, pillText,
+  queueCountText, queueLeftText, queueStateText, refusedUploadText,
 } from '../../shared/labels';
 import { flowBanner } from '../../shared/flowState';
 import { fingerprint } from '../../shared/questionText';
@@ -31,8 +37,8 @@ import modalCss from './modal.css?inline';
 export interface ModalCallbacks extends SheetCallbacks {
   /** Fill again — every empty, untouched input; never over an answer already there. */
   onRerun(): void;
-  /** Mark this posting done, and move a session on to the next one. */
-  onSkip(): void;
+  /** Next →: mark this posting done, and move the queue on to the next one. */
+  onNext(): void;
   /** The header switch — the same act as the popup's: on or off on this browser. */
   onToggle(on: boolean): void;
   onClose(): void;
@@ -59,8 +65,16 @@ export interface ModalData extends SheetData {
    * offered beside it.
    */
   flash?: { learn?: LearnNote; paused?: boolean; undo?: boolean };
-  /** Queue progress — present only on a tab the queue opened. */
-  queue?: SessionState;
+  /** The queue — present only on a tab the queue opened (or one opened from it). */
+  queue?: QueueLine;
+}
+
+/** What the card says about the queue: whether it runs, its batch, and how far through it is. */
+export interface QueueLine {
+  active: boolean;
+  /** The batch's short name ("Dec 5"). */
+  batchName?: string;
+  progress: QueueProgress;
 }
 
 /**
@@ -96,7 +110,7 @@ export class FillerModal extends Sheet<ModalData> {
     card.setAttribute('aria-label', `${data.siteName} — fill report`);
     card.append(this.header(data, card));
     card.append(this.fieldsBody(data));
-    if (data.queue) card.append(this.sessionStrip(data.queue));
+    if (data.queue) card.append(this.queueBlock(data, data.queue));
     card.append(this.footer(data));
     return card;
   }
@@ -161,11 +175,8 @@ export class FillerModal extends Sheet<ModalData> {
   }
 
   /**
-   * Fill again and — on a queue tab — Skip. Skip is visible only on a queue tab,
-   * where it is the decision the strip above it is read for ("posting 8 of 13 —
-   * skip it?");
-   * anywhere else there is no queue to skip through, and the job database has no
-   * business learning about a shop's checkout page.
+   * Fill again — this page's one action, on a queue tab too: moving on from the
+   * posting is the queue's, in the block above.
    */
   private footer(data: ModalData): HTMLElement {
     const footer = el('div', 'cf-footer');
@@ -177,19 +188,6 @@ export class FillerModal extends Sheet<ModalData> {
     const fill = btn(ACTION_LABELS.fillAgain, () => this.cb.onRerun());
     fill.classList.add('cf-fill-again');
     actions.append(fill);
-
-    if (data.queue) {
-      const skip = btn(ACTION_LABELS.skipNext, () => this.cb.onSkip());
-      // Skip on a posting already done has nothing left to finish. Retired, never
-      // removed, so the press can still say why.
-      if (data.alreadyDone) {
-        skip.setAttribute('aria-disabled', 'true');
-        skip.setAttribute('aria-label', 'Skip — this posting is already done, press to find out why');
-        skip.onclick = () => { this.helpOpen = !this.helpOpen; this.repaint(); };
-      }
-      actions.append(skip);
-    }
-
     footer.append(actions);
     return footer;
   }
@@ -284,17 +282,21 @@ export class FillerModal extends Sheet<ModalData> {
    * The folded card — and, while the extension is on, the mark on every page that
    * says so. With nothing in the report it carries a live mark instead of a status
    * dot ("On · learning"); what was just learned is named on it for a moment.
+   *
+   * On a queue tab it is the queue's mark too: the count beside what was filled
+   * ("5 filled · 2 new  ● Queue 9/60"), and Next → as its last half. Halves, never
+   * a button in a button: the main half opens the card, Undo (while a learning is
+   * named) and Next sit beside it, and the pair wears the pill's look as one object.
    */
   private pill(data: ModalData): HTMLElement {
-    const pill = el('button', 'cf-pill');
     const counts = statCounts(data.matches);
     const rows = data.matches.filter((m) => !m.ignored).length;
+    const off = !data.on;
     const live = !rows && !data.alreadyDone;
     const mark = live || data.flash
-      ? el('span', `cf-live${data.flash?.paused ? ' off' : ''}`)
+      ? el('span', `cf-live${data.flash?.paused || (off && !data.flash?.learn) ? ' off' : ''}`)
       : el('span', `cf-dot ${data.alreadyDone ? 'ok' : worstStatus(data.matches)}`);
     mark.setAttribute('aria-hidden', 'true');
-    pill.setAttribute('aria-label', PILL_ARIA);
     const label = el('span', 'cf-pill-text');
     label.setAttribute('aria-live', 'polite');
     label.textContent = pillText({
@@ -304,33 +306,81 @@ export class FillerModal extends Sheet<ModalData> {
       alreadyDone: data.alreadyDone,
       learn: data.flash?.learn,
       paused: data.flash?.paused,
+      off,
     });
-    pill.append(mark, label);
-    pill.onclick = () => this.restore();
-    if (!data.flash?.undo) return pill;
-    // Undo sits beside the pill, never inside it: a button in a button is not a
-    // control anyone can reach. The pair wears the pill's look as one object.
-    pill.className = 'cf-pill-main';
-    const pair = el('div', 'cf-pill cf-pill-pair');
-    pair.append(pill, this.undoButton());
+    const q = data.queue;
+    const main = el('button', 'cf-pill');
+    main.setAttribute('aria-label', pillAria({
+      off,
+      queue: q && { active: q.active, done: q.progress.done, total: q.progress.total, batchName: q.batchName },
+    }));
+    main.append(mark, label);
+    // A moment's news has the pill to itself: the count comes back with the counts.
+    if (q && !data.flash) main.append(pillQueue(q));
+    main.onclick = () => this.restore();
+
+    const halves: HTMLElement[] = [];
+    if (data.flash?.undo) halves.push(this.undoButton());
+    if (q) halves.push(this.nextButton(data, 'pill'));
+    if (!halves.length) return main;
+    main.className = 'cf-pill-main';
+    const pair = el('div', `cf-pill cf-pill-pair${q ? ' cf-has-next' : ''}`);
+    pair.append(main, ...halves);
     return pair;
   }
 
   /**
-   * The queue, in one line: its state in words, its batch and its count ("Queue
-   * running · Dec 5 · 9/60"), and its one control — Stop queue while it runs. Skip
-   * stays in the footer: that is this posting, this is the queue. Shown on a queue
-   * tab only.
+   * The queue, above the footer: its state beside its dot and the batch's count
+   * ("Queue running · Dec 5   9/60 done"), the bar, what is left ("2 open · 49
+   * waiting"), then Next → and — while it runs — Stop queue, in halves. The popup's
+   * queue block, drawn the same (`.cf-queue-block` in primitives.css). Shown on a
+   * queue tab only.
    */
-  private sessionStrip(session: SessionState): HTMLElement {
-    const strip = el('div', 'cf-session');
-    const dot = el('span', `cf-queue-dot${session.active ? '' : ' idle'}`);
+  private queueBlock(data: ModalData, q: QueueLine): HTMLElement {
+    const block = el('div', 'cf-queue-block');
+    const head = el('div', 'cf-queue-head');
+    const dot = el('span', `cf-queue-dot${q.active ? '' : ' idle'}`);
     dot.setAttribute('aria-hidden', 'true');
-    const text = el('span', 'cf-progress');
-    text.textContent = queueStateText(session, session.progress.done, session.progress.total, session.batchName);
-    strip.append(dot, text);
-    if (session.active) strip.append(queueButton(() => this.cb.onStopQueue?.()));
-    return strip;
+    const state = el('b', 'cf-queue-state');
+    state.textContent = queueStateText(q, q.batchName);
+    const count = el('span', 'cf-queue-count');
+    count.textContent = queueCountText(q.progress.done, q.progress.total);
+    head.append(dot, state, count);
+
+    const bar = el('div', `cf-bar${q.progress.total > 0 && q.progress.ratio >= 1 ? ' full' : ''}`);
+    const fill = el('i');
+    fill.style.width = `${Math.round(q.progress.ratio * 100)}%`;
+    bar.append(fill);
+
+    const left = el('div', 'cf-queue-left');
+    left.textContent = queueLeftText(q.progress.inFlight, q.progress.queued);
+
+    const actions = el('div', 'cf-queue-actions');
+    actions.append(this.nextButton(data, 'block'));
+    if (q.active) actions.append(stopButton(() => this.cb.onStopQueue?.()));
+    block.append(head, bar, left, actions);
+    return block;
+  }
+
+  /**
+   * Next →, on the pill or in the queue block. On a posting already done there is
+   * nothing left for it to finish: retired, never removed, so the press can still
+   * say why — in the card, where the banner's reason is; from the pill, by opening it.
+   */
+  private nextButton(data: ModalData, where: 'pill' | 'block'): HTMLButtonElement {
+    const next = btn(ACTION_LABELS.next, () => this.cb.onNext());
+    next.type = 'button';
+    next.dataset.k = 'queue:next';
+    next.setAttribute('aria-label', QUEUE_CONTROL_ARIA.next);
+    if (where === 'pill') next.classList.add('btn-ghost', 'cf-next');
+    if (data.alreadyDone) {
+      next.setAttribute('aria-disabled', 'true');
+      next.setAttribute('aria-label', 'Next — this posting is already done, press to find out why');
+      next.onclick = where === 'pill'
+        ? () => { this.helpOpen = true; this.restore(); }
+        : () => { this.helpOpen = !this.helpOpen; this.repaint(); };
+    }
+    return next;
   }
 
   /* ---------------- Rows ---------------- */
@@ -453,14 +503,22 @@ function el(tag: string, className = ''): HTMLElement {
   return node;
 }
 
-/** The queue line's Stop queue: an outlined secondary button. */
-function queueButton(onClick: () => void): HTMLButtonElement {
+/** The queue block's Stop queue: an outlined secondary button, never the primary. */
+function stopButton(onClick: () => void): HTMLButtonElement {
   const b = btn(ACTION_LABELS.stopQueue, onClick);
   b.type = 'button';
-  b.classList.add('cf-queue-btn');
   b.dataset.k = 'queue:stop';
   b.setAttribute('aria-label', QUEUE_CONTROL_ARIA.stop);
   return b;
+}
+
+/** The pill's queue part: its dot and its count, "● Queue 9/60". */
+function pillQueue(q: QueueLine): HTMLElement {
+  const part = el('span', 'cf-pill-queue');
+  const dot = el('span', `cf-queue-dot${q.active ? '' : ' idle'}`);
+  dot.setAttribute('aria-hidden', 'true');
+  part.append(dot, pillQueueText(q.progress.done, q.progress.total));
+  return part;
 }
 
 function btn(text: string, onClick: () => void): HTMLButtonElement {

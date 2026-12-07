@@ -69,7 +69,7 @@
         <div class="states">
           <a href="./frame.html?page=popup&amp;state=fresh">first run (nudge, nothing set up)</a>
           <a href="./frame.html?page=popup&amp;sync=synced">sync line in the footer</a>
-          <a href="./frame.html?page=popup&amp;queue=running">a queue running: its batch, Skip · Stop</a>
+          <a href="./frame.html?page=popup&amp;queue=running">a queue running: its batch, Stop queue</a>
         </div>
         <iframe src="./frame.html?page=popup" title="Popup harness"></iframe>
       </div>
@@ -136,9 +136,7 @@
           <a href="./frame.html?page=modal&amp;state=nothing">nothing recognised yet</a>
           <a href="./frame.html?page=modal&amp;state=empty">nothing to fill with (empty profile)</a>
           <a href="./frame.html?page=modal&amp;state=bare">no inputs yet</a>
-          <a href="./frame.html?page=modal&amp;state=already-done&amp;queue=1">already done (queue tab)</a>
-          <a href="./frame.html?page=modal&amp;queue=1">queue tab: Skip and the strip</a>
-          <a href="./frame.html?page=modal&amp;queue=1&amp;batch=long">queue tab, a batch named with its time</a>
+          <a href="./frame.html?page=modal&amp;state=already-done">already done</a>
           <a href="./frame.html?page=modal&amp;state=long">a long form</a>
           <a href="./frame.html?page=modal&amp;state=pill-only">folded to its pill</a>
           <!-- Open this one in a wide tab: it is a desktop-only rendering. -->
@@ -147,15 +145,22 @@
         <iframe src="./frame.html?page=modal" title="Review card harness, phone width"></iframe>
       </div>
       <div class="panel phone">
-        <h2>Queue chip · phone</h2>
-        <!-- The chip in its corner and the card's pill in the other — the two marks
-             the extension leaves on a page the queue opened. -->
+        <h2>Queue tab · phone</h2>
+        <!-- The one capsule on a page the queue opened: folded, the pill carries the
+             queue's count and Next →; open, the card's queue block holds Next → and
+             Stop queue. -->
         <div class="states">
-          <a href="./frame.html?page=chip">chip + folded card</a>
-          <a href="./frame.html?page=chip&amp;open=1">chip with the card open (hidden on a phone)</a>
-          <a href="./frame.html?page=chip&amp;batch=long">a batch named with its time (the longest chip)</a>
+          <a href="./frame.html?page=modal&amp;queue=1&amp;state=pill-only">the pill: counts, the queue, Next →</a>
+          <a href="./frame.html?page=modal&amp;queue=1&amp;state=watching">the pill before anything is filled</a>
+          <a href="./frame.html?page=modal&amp;queue=1&amp;state=remembered">the pill naming a learning: Undo, then Next →</a>
+          <a href="./frame.html?page=modal&amp;queue=1&amp;state=watching&amp;off=1">the pill with the switch off: Paused</a>
+          <a href="./frame.html?page=modal&amp;queue=1&amp;state=already-done&amp;fold=1">the pill on a posting already done: Next retired</a>
+          <a href="./frame.html?page=modal&amp;queue=1">the open card: the queue block, Next → and Stop queue</a>
+          <a href="./frame.html?page=modal&amp;queue=over">the open card, the batch run out: no Stop</a>
+          <a href="./frame.html?page=modal&amp;queue=1&amp;state=already-done">the open card on a posting already done</a>
+          <a href="./frame.html?page=modal&amp;queue=1&amp;batch=long">a batch named with its time (the longest)</a>
         </div>
-        <iframe src="./frame.html?page=chip" title="Queue chip harness, phone width"></iframe>
+        <iframe src="./frame.html?page=modal&amp;queue=1&amp;state=pill-only" title="Queue tab harness, phone width"></iframe>
       </div>
       <div class="panel phone">
         <h2>Field chip · phone</h2>

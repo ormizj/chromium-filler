@@ -5,7 +5,7 @@
 
 import { MSG, type SessionState, type StatusResponse, type SyncState } from '../shared/messages';
 import { syncBadge } from '../shared/syncBadge';
-import { ACTION_LABELS, QUEUE_CONTROL_ARIA } from '../shared/labels';
+import { ACTION_LABELS, QUEUE_CONTROL_ARIA, queueCountText, queueLeftText, queueStateText } from '../shared/labels';
 import { BUILD_ID, BUILD_LABEL } from '../shared/buildId';
 import { getProfile, getSettings, setFillingOn } from '../shared/storage';
 import { getCv } from '../shared/cvStore';
@@ -22,17 +22,10 @@ const sessionState = document.getElementById('session-state')!;
 const sessionCount = document.getElementById('session-count')!;
 const sessionDetail = document.getElementById('session-detail')!;
 const sessionBar = document.getElementById('session-bar')!;
-const sessionSkip = document.getElementById('session-skip') as HTMLButtonElement;
 const sessionStop = document.getElementById('session-stop') as HTMLButtonElement;
 const nudge = document.getElementById('nudge') as HTMLAnchorElement;
 
-// The same control the review modal's footer draws during a session, so it takes
-// the same words from labels.ts. Written into popup.html it had already drifted
-// — "Skip & next" here against "Skip → next" there, for one action.
-sessionSkip.textContent = ACTION_LABELS.skipNext;
-
 let tabId: number | undefined;
-let tabUrl: string | undefined;
 let status: StatusResponse | undefined;
 let session: SessionState | undefined;
 /** Filling and learning are on for this browser. */
@@ -112,14 +105,11 @@ function renderSession(): void {
   // The state in words beside its dot, the batch's own count on the same line
   // (`batchProgress`: a batch stopped at 9/60 and started again reads 9/60), the
   // bar, and what is left: the batch's name, the tabs on it now and the postings
-  // still to come.
-  sessionState.textContent = session?.batchName ? `Queue running · ${session.batchName}` : 'Queue running';
-  sessionCount.textContent = `${p.done}/${p.total} done`;
+  // still to come. The card's queue block says it in the same words.
+  sessionState.textContent = queueStateText({ active }, session?.batchName);
+  sessionCount.textContent = queueCountText(p.done, p.total);
   sessionBar.style.width = `${Math.round(p.ratio * 100)}%`;
-  sessionDetail.textContent = `${p.inFlight} open · ${p.queued} waiting`;
-  // Only offer Skip on a page that is one of the session's postings — the
-  // background answers that from the tab, and the content script passes it on.
-  sessionSkip.disabled = !status?.inQueue;
+  sessionDetail.textContent = queueLeftText(p.inFlight, p.queued);
   // The queue's own control, on any tab.
   sessionStop.textContent = ACTION_LABELS.stopQueue;
   sessionStop.setAttribute('aria-label', QUEUE_CONTROL_ARIA.stop);
@@ -174,13 +164,6 @@ resetBtn.addEventListener('click', async () => {
   status = await send<StatusResponse>(MSG.STATUS);
   resetBtn.disabled = false;
   render();
-});
-
-sessionSkip.addEventListener('click', async () => {
-  if (!tabUrl || !status?.inQueue) return;
-  sessionSkip.disabled = true;
-  await sendBg(MSG.SESSION_SKIP, { url: tabUrl });
-  window.close();
 });
 
 // Stop the queue: its tabs close, their postings stay waiting. The popup stays open
@@ -273,6 +256,5 @@ document.getElementById('sync-line')!.addEventListener('click', (e) => {
 
   const tab = await activeTab();
   tabId = tab?.id;
-  tabUrl = tab?.url;
   await refresh();
 })();

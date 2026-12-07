@@ -22,14 +22,14 @@ npm run package -- 0.1.2 # bump every version-carrying file (no downgrades), the
 
 `.mcp.json` registers the Playwright MCP server with `--caps=vision`, for driving
 a real browser and inspecting rendered UI from a screenshot rather than from the
-DOM. It is the tool of choice for the responsive surfaces — the review card, the
-queue chip and the Options profile at phone width — because most of what can go
+DOM. It is the tool of choice for the responsive surfaces — the review card, its
+pill on a queue tab and the Options profile at phone width — because most of what can go
 wrong there (a crushed row, an unreachable control) is invisible to a DOM
 assertion. New MCP servers load on Claude Code restart.
 
 For UI work also start `npm run dev` and open `http://localhost:5173/dev/`, which
 renders every surface against a mocked `chrome.*`, including a **390px phone
-frame**. `dev/frame.html?page=…` takes `popup`, `options`, `modal` and `chip`.
+frame**. `dev/frame.html?page=…` takes `popup`, `options`, `modal` and `bind`.
 The mock's seed is versioned (`full-v13` in `dev/mock-chrome.ts`): bump it
 whenever its shape changes, or a browser that ran the harness before keeps the old
 store.
@@ -40,17 +40,17 @@ store.
   `nothing`, `empty`, `bare`, `pill-only`, and the pill's own states `watching`
   ("On · learning"), the learning notes with Undo — `remembered`, `updated`,
   `wont-fill` (`&open=1` for the open card's note) — `just-learned` (a field-chip
-  choice, no Undo) and `paused`. `&queue=1` (or `&session=1`)
-  makes it a queue tab, `&batch=long` its batch named with a time (the longest
-  queue line). Most
-  of these are reachable on a real page only by typing into it, which a screenshot
-  cannot do.
-- **`page=chip`** is the queue chip beside the card's folded pill — the two marks
-  the extension leaves on a queue tab. `&open=1` expands the card (on a phone the
-  chip then hides); `&batch=long` is the longest chip ("Queue · Dec 5, 02:05 PM · 9/60").
+  choice, no Undo) and `paused`. Most of these are reachable on a real page only
+  by typing into it, which a screenshot cannot do.
+  **`&queue=1`** (or `&session=1`) makes any state a queue tab: folded, the pill
+  carries "● Queue 9/60" and Next → (`state=pill-only`, `watching`, `remembered`
+  — Undo, then Next); open, the card's queue block with Next → and Stop queue.
+  `&queue=over` is a batch run out (no Stop), `&off=1` the switch off (the pill
+  says Paused and stays), `&fold=1` folds any state (`state=already-done&fold=1`:
+  Next retired on the pill), `&batch=long` the batch named with a time (the longest).
 - **`page=popup&queue=running`** (and `page=options&queue=running`) — a queue
   already running on the seed's newest waiting batch: the popup's queue block with
-  Skip · Stop, Options' panel with Stop queue (the mock's `seedQueue`).
+  Stop queue, Options' panel with Stop queue (the mock's `seedQueue`).
 - **`page=bind`** is the field chip beside a box on a fake posting, and its menu:
   `&state=closed` (a recognised box), `open` (its menu: the search, what fills the
   box, the recent picks and "n more details"), `new` ("Set field", dashed), `ignored`
@@ -136,7 +136,8 @@ answers remembered outright.
    (`settings.showActivePill`, on by default, read only in `shouldShow`), saying
    "On · learning" until there is something to count, so the user can always see
    that it is reading the page. With the setting off it appears only where
-   something was filled (on a queue tab, as soon as there is a row). With
+   something was filled — and on a queue tab **always**, switched on or off,
+   because the queue is on it (see The queue knows its tabs). With
    `settings.openCardWhenFilled` (off by default) it opens expanded the first time
    something is filled — decided on every report, once only, so a × afterwards is
    the user's word.
@@ -618,9 +619,10 @@ the ink name chips, which cannot be pressed.
 `FillerModal` extends `Sheet`. It is the report and nothing else — the Job view
 (the posting, re-read from the page), the fullscreen toggle and the ⋯ menu are gone
 (October 2026). Header: site name · `Done` chip · the report's worst-status dot ·
-the on/off switch · ×. Footer: `Fill again` (sweep again, in every frame, never
-over an answer) and on a queue tab `Skip → next`; above it, on a queue tab, the
-queue line with its Stop queue. **There is no coral primary** — the one thing left
+the on/off switch · ×. Footer: `Fill again` alone (sweep again, in every frame,
+never over an answer) — on a queue tab too; above it, on a queue tab, the **queue
+block** with Next → and Stop queue (see The queue knows its tabs). **There is no
+coral primary** — the one thing left
 to do is the user's own submit on the site. **Reset is deliberately not on the
 card**: it blanks every field just filled and throws the report away; it lives on
 the popup as a quiet "Reset this page" link.
@@ -628,7 +630,7 @@ the popup as a quiet "Reset this page" link.
 ### The flow banner
 `src/shared/flowState.ts` (pure) picks one of five states, worded in
 `labels.FLOW_TEXT`: `alreadyDone` (the job database has this URL as `done` —
-shown first, Skip retired), `empty` (the profile has nothing to fill with —
+shown first, Next retired), `empty` (the profile has nothing to fill with —
 worded about the profile, never the page), `nothing` (a page whose questions are
 all new — answer them and each is remembered), `watching` (nothing on the page at
 all — the card opened from the always-on pill), `ready` ("Filled — submit on the site when you
@@ -637,7 +639,7 @@ are ready"). The quiet states ride in the footer.
 ### The queue knows its tabs
 `background/session.ts` keeps `queueTabs` (tab → posting, the slots) and
 `queueChildTabs` (a tab opened from a queue tab → its root tab: the employer's
-form behind "Apply on company website"; it gets the chip but takes no slot) in
+form behind "Apply on company website"; it gets the queue on its pill but takes no slot) in
 `chrome.storage.session`. A tab is recorded **the moment it is created**, not after
 the batch — the page asks as soon as it loads — and the content script asks once
 more 1.5s later in case it still won. `queueTab(sender.tab.id)` answers only for
@@ -646,8 +648,9 @@ the sender's own tab.
 **Closing a queue tab finishes it**, always — it is not a setting: the user
 submits by hand, so closing the tab is the one "done" the extension hears.
 `finishOnClose` moves a `new` posting to `done` and nothing else, then the next
-posting opens. **Skip always closes its tab** too, `SKIP_CLOSE_DELAY_MS` after
-the press (so the skip is seen to land), and frees the slot at once. Skip on a
+posting opens. **Next → always closes its tab** too (`SESSION_SKIP` — the message
+keeps its old name), `SKIP_CLOSE_DELAY_MS` after the press (so the press is seen to
+land), and frees the slot at once. Next on a
 posting removed while its tab was open (Clean up) closes the tab and leaves the
 posting removed — logging `done` after a tombstone would bring it back. Tabs that closed while the worker slept are finished the
 same way in `liveTabs()`. A child tab finishes nothing.
@@ -656,43 +659,64 @@ same way in `liveTabs()`. A child tab finishes nothing.
 used to leave them open, and closing them afterwards marked every one done — Stop
 is "not now", never "done"). `stopSession` sets `active: false` at once (a top-up
 mid-stagger re-reads it before every open), then in the chain `closeQueueTabs`
-**unmaps first** — Skip's pattern, so the close the browser reports is not taken for
+**unmaps first** — Next's pattern, so the close the browser reports is not taken for
 a finish — and removes the tabs. Child tabs (an employer's form) stay open, let go
 of: unmapped into `queueLingerTabs`, so the page hears `inQueue: false` and
-`refreshQueue` takes its chip off; the switch waits for them (below). One press, no
+`refreshQueue` takes the queue off its pill; the switch waits for them (below). One press, no
 confirm; the posting a Stop closed is offered again by the next Start (it resets
 `opened`). There is no Resume: Start on the same batch carries it on, its count
 where it was, because progress is the batch's own.
 
-`content/queueChip.ts` draws "Queue · Dec 5 · n/total" bottom-left (the pill rail is
-bottom-right; on a phone it rises one row above the centred pill and hides while
-the bottom sheet is open). It is a **pair**, like the pill and its Undo: the left
-half opens the card, the right half is **Stop** while the queue runs (nothing once
-it is over). A queue tab asks `QUEUE_TAB` again whenever `jobUrls` or the session
-record (`QUEUE_SESSION_KEY`) changes, so the chip and the card's strip count a
-posting finished in another tab, and come off a tab a Stop let go of, without a
-reload.
+**On a queue tab the queue is part of the card — one object, not two marks in
+opposite corners** (December 2026: a bottom-left queue chip used to carry the
+count and Stop, and opened the same card as the pill; the card had a queue line
+with Stop of its own and Skip in its footer — the count three times, Stop three
+times, two ways into one card). Each action now has one home on the page:
+
+- **Folded, the pill** carries the queue after this page's counts — "5 filled ·
+  2 new  ● Queue 9/60" (`pillQueueText`, the `.cf-pill-queue` span, inside the
+  half that opens the card) — and **Next →** as its last half (`.cf-next`,
+  `data-k="queue:next"`): one press, the posting done, its tab closed, the next one
+  open — the same as closing the tab. While a learning is named the halves are main ·
+  Undo · Next, the count left out for the moment; Next stays last. The pill's words
+  give way (ellipsis) before it leaves a 390px screen. **Stop is never on the pill**:
+  it closes every queue tab and is pressed once a session at most.
+- **Open, the card's queue block** above the footer (`.cf-queue-block`): state and
+  batch beside the dot, the count, the bar, "2 open · 49 waiting", then **Next →**
+  and **Stop queue** in halves (Stop only while the queue runs). Next is in both
+  states because the pill folds away while the card is open — the pattern of the
+  learning Undo, on the pill and in the open card's footer.
+- The pill shows on **every** queue tab — before anything is filled, and with the
+  switch off ("Paused", `pillText`'s `off`; `pause()` folds the card there instead
+  of dropping it, `standDown`), because the queue must stay in reach.
+- On a posting already done Next is **retired** (`aria-disabled`): pressed on the
+  pill it opens the card with the "Already done" help open; in the block it toggles
+  that help. `nextPosting` refuses.
+
+A queue tab asks `QUEUE_TAB` again whenever `jobUrls` or the session record
+(`QUEUE_SESSION_KEY`) changes, so the pill and the queue block count a posting
+finished in another tab, and come off a tab a Stop let go of, without a reload.
 
 **The queue looks the same on every surface** — its state in words beside one dot
 (`.cf-queue-dot` in primitives.css: filled while running, `.idle` a hollow grey
-ring), its batch, its count, and **one** control named in full — "Stop queue",
-never a bare "Stop": the chip's right half; the card's **queue line** above the
-footer ("Queue running · Dec 5 · 9/60" + an outlined secondary button at the line's
-text size; not in the footer — the line is the queue, the footer is this posting);
-the popup's **queue block** (shown only while a queue runs: state and batch + count
-on one line, bar, "2 open · 46 waiting", then Skip and Stop queue in halves); and
-Options' session panel (Start queue / Stop queue). Words:
-`ACTION_LABELS.stopQueue`/`startQueue`, `QUEUE_CONTROL_ARIA.stop` (says the tabs
-close), `queueStateText`, `queueChipText(done, total, batchName)`, `batchName`.
+ring), its batch, its count, and its controls named in full — "Stop queue", never a
+bare "Stop": the pill's count and Next on a queue tab; the card's queue block; the
+popup's **queue block** (the same `.cf-queue-block`, shown only while a queue runs,
+on any tab: state and batch + count, bar, "2 open · 46 waiting", then Stop queue
+across it — no Next: moving on from a posting is done on the posting); and Options'
+session panel (Start queue / Stop queue). Words: `ACTION_LABELS.next`/`stopQueue`/
+`startQueue`, `QUEUE_CONTROL_ARIA.next`/`stop` (say what happens to the posting and
+the tabs), `pillQueueText`, `queueStateText(state, batchName)`, `queueCountText`,
+`queueLeftText`, `pillAria`, `batchName`.
 
 ### Surfaces
 - **Popup** — the on/off switch in the header (the same act as the card's; off
   reads "Paused on this browser"), Fill (100%, or "Show report" when the card is
   folded — it fills one page even while paused), then Queue · Options in equal
   halves, never hidden; "Reset this page" under the
-  detail line once something was filled; the queue block (while the queue runs)
-  with Skip — enabled only on a queue tab — and Stop queue in equal halves; the
-  popup stays open on a Stop. Queue deep-links to the URL importer. The footer carries the
+  detail line once something was filled; the queue block (while the queue runs, on
+  any tab) with Stop queue across it — no Skip or Next, which live on the posting's
+  pill; the popup stays open on a Stop. Queue deep-links to the URL importer. The footer carries the
   sync line (below) once an account is connected.
 - **Options** — six tabs: Queue · Profile · Questions · Settings · Sync · Help,
   following the `tab-`/`panel-` id convention (deep-linking comes free:
@@ -829,7 +853,7 @@ they wrapped inside a 360px popup and left the row ragged.
 `src/shared/labels.ts` is the wording counterpart to help.ts: `STATUS_TEXT` (tile
 / word / aria for each `MatchConfidence` — `none` is **"new"**, never
 "unmatched": an unrecognised question is not a failure), `FLOW_TEXT`
-(the five banner states), `ACTION_LABELS`, `pillText` and `queueChipText`, typed `Record<>` so
+(the five banner states), `ACTION_LABELS`, `pillText` and `pillQueueText`, typed `Record<>` so
 a new status or action fails `npm run typecheck` until it is worded. Every surface
 renders its status words and button verbs from here.
 
@@ -884,7 +908,7 @@ review card becomes a full-width bottom sheet under 640px.
 two-layer `--shadow-2`, a third text level `--muted-2`, and a dark palette whose
 insets are *darker* than the paper (not lighter). The options Settings tab uses
 folder tabs, `.switch` toggles and a **two-column** grid of setting rows; the popup's
-queue block and the card's queue line carry the queue's state in words beside
+queue block and the card's queue block carry the queue's state in words beside
 `.cf-queue-dot` (see The queue knows its tabs).
 
 `design/reference/states-gallery.html` is the source of truth for the **flows** the
@@ -1159,7 +1183,7 @@ session record keeps **`opened`, every URL this session has opened**, and
 `nextToOpen` skips them (`seen`). Without it a tab whose finish lost a race would
 reopen at the next top-up. A fresh
 `startSession` resets it (a resize keeps it). The session's own job-list writes
-(`finishPostings`, Skip) are serialized through `writeJobs`, because two tabs
+(`finishPostings`, Next) are serialized through `writeJobs`, because two tabs
 closing together each read-modify-write the whole list. Likewise `topUp` adds each
 tab it opens to the map **as it is now**, never to a copy taken before the stagger:
 a tab closed meanwhile was written back as a dead slot. (The `test/setup.ts`
@@ -1184,7 +1208,7 @@ extracts/normalizes/dedupes URLs from a pasted text blob.
 
 **A posting is `new` or `done`, nothing else.** The extension never submits, so
 it cannot tell applied from skipped from looked-and-moved-on; `done` is the user's
-own word — closing a queue tab (`finishOnClose`), Skip,
+own word — closing a queue tab (`finishOnClose`), Next →,
 or the row's control in Options → Queue. **No timer or heuristic may assign it.**
 Earlier builds' six statuses are mapped on read by `normalizeEntry`
 (`LEGACY_STATUS`: `opened` → `new`; `redirected`/`applied`/`skipped`/`markedDone` →
@@ -1447,9 +1471,9 @@ deep-links there rather than carrying a copy, and `CONCEPT_HELP.syncClient` says
 - **The report holds still.** Rows are ordered once and later arrivals are
   appended; statuses change in place, rows never move.
 - **Two statuses: `new` and `done`.** Do not add more without asking; `done` is
-  only ever the user's word. Stale is a *view* of done (`jobView`), never stored. On a posting already done the card retires Skip
+  only ever the user's word. Stale is a *view* of done (`jobView`), never stored. On a posting already done the card and its pill retire Next
   (`aria-disabled`, never the `disabled` property, so the press can still explain
-  itself) and `skipPosting` refuses.
+  itself) and `nextPosting` refuses.
 - **Closing a queue tab only ever moves `new` → `done`** (`finishOnClose`). A
   child tab finishes nothing. **Stop finishes nothing**: it unmaps the queue's tabs
   before closing them, and their postings stay `new`.
@@ -1498,8 +1522,8 @@ deep-links there rather than carrying a copy, and `CONCEPT_HELP.syncClient` says
 - **Every mark the extension draws on the host page carries an `OWN_SELECTOR`
   attribute and contains no form control the engine could fill** — the field menu's
   one `type="search"` box, in a shadow root and no form, is the only control of any
-  kind. `fieldTags.ts`'s chips, the queue
-  chip and the field chip are in the page's DOM; without `TAG_ATTR`/`QUEUE_CHIP_HOST_ID`/`BIND_HOST_ID` in
+  kind. `fieldTags.ts`'s chips, the card and the field chip are in the page's DOM;
+  without `TAG_ATTR`/`MODAL_HOST_ID`/`BIND_HOST_ID` in
   `extensionUi.ts` they would be — if one ever wrapped an `<input>` — a candidate
   for the engine to fill. `pointer-events: none` is the
   belt, not the braces.

@@ -14,7 +14,7 @@ const noop = () => {};
 
 function callbacks(over: Partial<ModalCallbacks> = {}): ModalCallbacks {
   return {
-    onRerun: noop, onSkip: noop, onToggle: noop, onClose: noop,
+    onRerun: noop, onNext: noop, onToggle: noop, onClose: noop,
     ...over,
   };
 }
@@ -47,7 +47,7 @@ const data = (matches: FieldMatch[], over: Partial<ModalData> = {}): ModalData =
 });
 
 const QUEUE = {
-  active: true, batchSize: 2,
+  active: true,
   progress: { total: 12, queued: 7, inFlight: 2, done: 3, ratio: 0.25 },
 };
 
@@ -299,28 +299,16 @@ describe('FillerModal — the footer', () => {
   const footerLabels = (shadow: ShadowRoot) =>
     [...shadow.querySelectorAll('.cf-footer-actions > button.cf-btn')].map((b) => b.textContent);
 
-  it('is Fill again alone, off the queue — no Teach, no overflow menu', () => {
+  it('is Fill again alone — no Teach, no overflow menu', () => {
     const shadow = render(data([match()]));
     expect(footerLabels(shadow)).toEqual([ACTION_LABELS.fillAgain]);
-    expect(footerBtn(shadow, ACTION_LABELS.skipNext)).toBeUndefined();
     expect(shadow.querySelector('.cf-more')).toBeNull();
   });
 
-  it('adds Skip → next on a queue tab', () => {
-    const onSkip = vi.fn();
-    const shadow = render(data([match()], { queue: QUEUE }), callbacks({ onSkip }));
-    expect(footerLabels(shadow)).toEqual([ACTION_LABELS.fillAgain, ACTION_LABELS.skipNext]);
-    footerBtn(shadow, ACTION_LABELS.skipNext).click();
-    expect(onSkip).toHaveBeenCalled();
-  });
-
-  it('retires Skip on a posting already done, without removing it', () => {
-    const onSkip = vi.fn();
-    const shadow = render(data([match()], { queue: QUEUE, alreadyDone: true }), callbacks({ onSkip }));
-    const skip = footerBtn(shadow, ACTION_LABELS.skipNext);
-    expect(skip.getAttribute('aria-disabled')).toBe('true');
-    skip.click();
-    expect(onSkip).not.toHaveBeenCalled();
+  it('is Fill again alone on a queue tab too: Next belongs to the queue block', () => {
+    const shadow = render(data([match()], { queue: QUEUE }));
+    expect(footerLabels(shadow)).toEqual([ACTION_LABELS.fillAgain]);
+    expect(shadow.querySelector('.cf-footer [data-k^="queue:"]')).toBeNull();
   });
 
   it('Fill again sweeps again', () => {
@@ -336,39 +324,139 @@ describe('FillerModal — the footer', () => {
   });
 });
 
-describe('FillerModal — the queue', () => {
-  it('shows the queue strip only on a queue tab', () => {
-    expect(render(data([match()])).querySelector('.cf-session')).toBeNull();
+describe('FillerModal — the queue block', () => {
+  const block = (root: ShadowRoot) => root.querySelector('.cf-queue-block');
+  const control = (root: ShadowRoot, k: string) => root.querySelector<HTMLButtonElement>(`.cf-queue-block [data-k="queue:${k}"]`);
+
+  it('is there only on a queue tab', () => {
+    expect(block(render(data([match()])))).toBeNull();
     modal?.destroy();
     document.getElementById('chromium-filler-modal-host')?.remove();
-    const shadow = render(data([match()], { queue: QUEUE }));
-    expect(shadow.querySelector('.cf-session .cf-progress')!.textContent).toBe('Queue running · 3/12');
+    expect(block(render(data([match()], { queue: QUEUE })))).not.toBeNull();
   });
 
-  it('offers Stop in the strip while the queue runs, and calls it', () => {
+  it('says where the queue is: its state, its batch, its count, the bar and what is left', () => {
+    const root = render(data([match()], { queue: { ...QUEUE, batchName: 'Dec 5' } }));
+    expect(root.querySelector('.cf-queue-block .cf-queue-dot')!.classList.contains('idle')).toBe(false);
+    expect(root.querySelector('.cf-queue-state')!.textContent).toBe('Queue running · Dec 5');
+    expect(root.querySelector('.cf-queue-count')!.textContent).toBe('3/12 done');
+    expect(root.querySelector<HTMLElement>('.cf-queue-block .cf-bar > i')!.style.width).toBe('25%');
+    expect(root.querySelector('.cf-queue-left')!.textContent).toBe('2 open · 7 waiting');
+  });
+
+  it('offers Next and Stop queue, side by side, neither of them primary', () => {
+    const onNext = vi.fn();
     const onStopQueue = vi.fn();
-    const shadow = render(data([match()], { queue: QUEUE }), callbacks({ onStopQueue }));
-    const stop = shadow.querySelector<HTMLButtonElement>('.cf-session [data-k="queue:stop"]')!;
+    const root = render(data([match()], { queue: QUEUE }), callbacks({ onNext, onStopQueue }));
+    const next = control(root, 'next')!;
+    const stop = control(root, 'stop')!;
+    expect(next.textContent).toBe(ACTION_LABELS.next);
     expect(stop.textContent).toBe(ACTION_LABELS.stopQueue);
-    expect(stop.type).toBe('button');
-    expect(stop.classList.contains('primary')).toBe(false);
+    expect(next.parentElement).toBe(stop.parentElement);
+    for (const b of [next, stop]) {
+      expect(b.type).toBe('button');
+      expect(b.classList.contains('primary')).toBe(false);
+    }
+    next.click();
+    expect(onNext).toHaveBeenCalledOnce();
     stop.click();
-    expect(onStopQueue).toHaveBeenCalled();
+    expect(onStopQueue).toHaveBeenCalledOnce();
   });
 
-  it('names the batch it runs', () => {
-    const shadow = render(data([match()], { queue: { ...QUEUE, batchName: 'Dec 5' } }));
-    expect(shadow.querySelector('.cf-session .cf-progress')!.textContent).toBe('Queue running · Dec 5 · 3/12');
+  it('offers no Stop once the queue is over — Next still moves this posting on', () => {
+    const root = render(data([match()], { queue: { ...QUEUE, active: false } }));
+    expect(root.querySelector('.cf-queue-state')!.textContent).toBe('Queue');
+    expect(root.querySelector('.cf-queue-block .cf-queue-dot')!.classList.contains('idle')).toBe(true);
+    expect(control(root, 'stop')).toBeNull();
+    expect(control(root, 'next')).not.toBeNull();
   });
 
-  it('offers no control once the queue is over', () => {
-    const shadow = render(data([match()], { queue: { ...QUEUE, active: false } }));
-    expect(shadow.querySelector('[data-k^="queue:"]')).toBeNull();
+  it('retires Next on a posting already done, without removing it — the press explains', () => {
+    const onNext = vi.fn();
+    const root = render(data([match()], { queue: QUEUE, alreadyDone: true }), callbacks({ onNext }));
+    const next = control(root, 'next')!;
+    expect(next.getAttribute('aria-disabled')).toBe('true');
+    expect(root.querySelector('.cf-flow .cf-help')).toBeNull();
+    next.click();
+    expect(onNext).not.toHaveBeenCalled();
+    expect(shadow().querySelector('.cf-flow .cf-help')).not.toBeNull();
   });
 
   it('the card still has no primary with the queue controls in it', () => {
     const shadow = render(data([match()], { queue: QUEUE }));
     expect(shadow.querySelector('button.primary, .btn-primary')).toBeNull();
+  });
+});
+
+describe('FillerModal — the pill on a queue tab', () => {
+  const folded = (d: ModalData, cb = callbacks()): ShadowRoot => {
+    modal = new FillerModal(cb);
+    modal.render(d);
+    modal.minimize();
+    return shadow();
+  };
+
+  it('carries the queue beside this page\'s counts, inside the half that opens the card', () => {
+    const root = folded(data([match(), unknown('Q')], { queue: { ...QUEUE, batchName: 'Dec 5' } }));
+    const main = root.querySelector<HTMLButtonElement>('button.cf-pill-main')!;
+    expect(main.querySelector('.cf-pill-text')!.textContent).toBe('1 filled · 1 new');
+    expect(main.querySelector('.cf-pill-queue')!.textContent).toBe('Queue 3/12');
+    expect(main.querySelector('.cf-pill-queue .cf-queue-dot')).not.toBeNull();
+    expect(main.getAttribute('aria-label')).toBe(`${PILL_ARIA}. Queue running · Dec 5, 3 of 12 done`);
+    main.click();
+    expect(modal!.isMinimized).toBe(false);
+    expect(root.querySelector('.cf-card')).not.toBeNull();
+  });
+
+  it('has Next as its second half — one press — and no Stop', () => {
+    const onNext = vi.fn();
+    const root = folded(data([match()], { queue: QUEUE }), callbacks({ onNext }));
+    const next = root.querySelector<HTMLButtonElement>('.cf-pill-pair > button.cf-next')!;
+    expect(next.textContent).toBe(ACTION_LABELS.next);
+    expect(next.dataset.k).toBe('queue:next');
+    expect(next.closest('button.cf-pill-main')).toBeNull();
+    next.click();
+    expect(onNext).toHaveBeenCalledOnce();
+    expect(modal!.isMinimized).toBe(true);
+    expect(root.querySelector('[data-k="queue:stop"]')).toBeNull();
+  });
+
+  it('keeps Next last when a learning brings its Undo — and drops the count for the moment', () => {
+    const root = folded(data([match()], {
+      queue: QUEUE, flash: { learn: { verb: 'remembered', label: 'Notice period' }, undo: true },
+    }));
+    const halves = [...root.querySelector('.cf-pill-pair')!.children]
+      .map((c) => ['cf-pill-main', 'cf-undo', 'cf-next'].find((k) => c.classList.contains(k)));
+    expect(halves).toEqual(['cf-pill-main', 'cf-undo', 'cf-next']);
+    expect(root.querySelector('.cf-pill-text')!.textContent).toBe('Remembered · Notice period');
+    expect(root.querySelector('.cf-pill-queue')).toBeNull();
+  });
+
+  it('is unchanged off the queue: no count, no Next', () => {
+    const root = folded(data([match()]));
+    expect(root.querySelector('.cf-pill-queue')).toBeNull();
+    expect(root.querySelector('.cf-next')).toBeNull();
+    expect(root.querySelector('button.cf-pill')).not.toBeNull();
+  });
+
+  it('retires Next on a posting already done: the press opens the card on the reason', () => {
+    const onNext = vi.fn();
+    const root = folded(data([match()], { queue: QUEUE, alreadyDone: true }), callbacks({ onNext }));
+    const next = root.querySelector<HTMLButtonElement>('.cf-next')!;
+    expect(next.getAttribute('aria-disabled')).toBe('true');
+    next.click();
+    expect(onNext).not.toHaveBeenCalled();
+    expect(modal!.isMinimized).toBe(false);
+    expect(shadow().querySelector('.cf-flow.ok .cf-help')).not.toBeNull();
+  });
+
+  it('stays with the switch off, saying so: the queue must still be reachable', () => {
+    const root = folded(data([], { queue: QUEUE, on: false }));
+    expect(root.querySelector('.cf-pill-text')!.textContent).toBe('Paused');
+    expect(root.querySelector('.cf-live.off')).not.toBeNull();
+    expect(root.querySelector('.cf-pill-main')!.getAttribute('aria-label')).toMatch(/paused/);
+    expect(root.querySelector('.cf-pill-queue')!.textContent).toBe('Queue 3/12');
+    expect(root.querySelector('.cf-next')).not.toBeNull();
   });
 });
 

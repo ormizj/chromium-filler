@@ -1263,8 +1263,8 @@ select:not([multiple]) {
 }
 
 /* ---------------- The queue's state mark ----------------
- * The one dot the queue wears on every surface — the page chip, the card's queue
- * line, the popup's queue block, Options. Running: filled accent. Idle (Options,
+ * The one dot the queue wears on every surface — the pill on a queue tab, the
+ * card's queue block, the popup's queue block, Options. Running: filled accent. Idle (Options,
  * the batch Start would run): a hollow grey ring. The words beside it ("Queue
  * running" / "Queue") say the same, so the state is never the colour alone. */
 .cf-queue-dot {
@@ -1279,6 +1279,60 @@ select:not([multiple]) {
 .cf-queue-dot.idle {
   background: transparent;
   box-shadow: inset 0 0 0 2px var(--muted-2);
+}
+
+/* ---------------- The queue block ----------------
+ * The queue in one block, drawn the same in the popup (on any tab, while a queue
+ * runs) and in the review card (on a queue tab): its state in words beside its dot
+ * and the batch's count on the same line ("Queue running · Dec 5   9/60 done"),
+ * the bar, what is left ("2 open · 49 waiting"), then its controls in equal halves.
+ * Each surface places the block — the popup recesses it, the card gives it a band
+ * above the footer; the inside is this. */
+.cf-queue-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.cf-queue-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  font-size: var(--text-base);
+}
+
+.cf-queue-state {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.cf-queue-count {
+  flex: none;
+  margin-left: auto;
+  font-size: var(--text-sm);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.cf-queue-left {
+  margin-top: calc(var(--space-2) * -1);
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.cf-queue-actions {
+  display: flex;
+  gap: var(--space-3);
+}
+.cf-queue-actions > .btn,
+.cf-queue-actions > button.cf-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: nowrap;
 }
 
 /* ---------------- A batch's state mark ----------------
