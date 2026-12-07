@@ -228,7 +228,7 @@ export function fillTextField(el: HTMLElement, value: string, hint: FillHint = {
     // box back), and blur their box mid-answer, committing it half-typed. Nor the box
     // they are in (a choice from the field chip): written where they are, they stay.
     const visit = !userIsElsewhere(el) && deepActiveElement(el.ownerDocument) !== el;
-    if (visit) el.focus();
+    if (visit) el.focus({ preventScroll: true });
     setNativeValue(el, v);
     dispatch(el, 'input', 'change');
     if (visit) el.blur();

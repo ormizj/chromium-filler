@@ -1258,6 +1258,7 @@ async function initSettings(): Promise<void> {
   const latinNames = $<HTMLInputElement>('prefer-latin-names');
   const skipFiles = $<HTMLInputElement>('skip-files-on-form');
   const waitUploads = $<HTMLInputElement>('wait-before-uploads');
+  const holdScroll = $<HTMLInputElement>('hold-scroll');
   const webComponents = $<HTMLInputElement>('read-web-components');
   const dropdowns = $<HTMLInputElement>('fill-dropdowns');
   const showPill = $<HTMLInputElement>('show-pill');
@@ -1277,6 +1278,7 @@ async function initSettings(): Promise<void> {
   latinNames.checked = settings.preferLatinNames;
   skipFiles.checked = settings.skipFilesOnForm;
   waitUploads.checked = settings.waitBeforeUploads;
+  holdScroll.checked = settings.holdScrollWhileFilling;
   webComponents.checked = settings.readWebComponents;
   dropdowns.checked = settings.fillDropdowns;
   showPill.checked = settings.showActivePill;
@@ -1299,6 +1301,7 @@ async function initSettings(): Promise<void> {
       preferLatinNames: latinNames.checked,
       skipFilesOnForm: skipFiles.checked,
       waitBeforeUploads: waitUploads.checked,
+      holdScrollWhileFilling: holdScroll.checked,
       readWebComponents: webComponents.checked,
       fillDropdowns: dropdowns.checked,
       showActivePill: showPill.checked,
@@ -1314,7 +1317,7 @@ async function initSettings(): Promise<void> {
 
   for (const control of [
     fillAuto, learnTyping, fieldMenu, splitPhones, latinNames, skipFiles, showPill, openCard, keepInBrowser, queueTurnsOn, markStale,
-    carriesOn, webComponents, dropdowns, learnTicks, learnLong, waitUploads,
+    carriesOn, webComponents, dropdowns, learnTicks, learnLong, waitUploads, holdScroll,
   ]) {
     control.addEventListener('change', persist);
   }
@@ -1333,6 +1336,7 @@ async function initSettings(): Promise<void> {
   attachRowHelp(latinNames, SETTINGS_HELP.preferLatinNames);
   attachRowHelp(skipFiles, SETTINGS_HELP.skipFilesOnForm);
   attachRowHelp(waitUploads, SETTINGS_HELP.waitBeforeUploads);
+  attachRowHelp(holdScroll, SETTINGS_HELP.holdScrollWhileFilling);
   attachRowHelp(webComponents, SETTINGS_HELP.readWebComponents);
   attachRowHelp(dropdowns, SETTINGS_HELP.fillDropdowns);
   attachRowHelp(showPill, SETTINGS_HELP.showActivePill);

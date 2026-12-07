@@ -162,7 +162,7 @@ export async function fillDropdown(
   const typeahead = el instanceof HTMLInputElement;
   const terms = typeahead ? searchTerms(value, hint) : [''];
   let sawList = false;
-  el.focus();
+  el.focus({ preventScroll: true });
   try {
     for (const term of terms) {
       const before = new Set(Array.from(el.ownerDocument.querySelectorAll(OPTION_SELECTOR)));

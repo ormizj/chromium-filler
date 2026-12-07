@@ -385,6 +385,47 @@ test('LateUpload: with the wait off, the site is too early — the failure the w
 });
 
 /*
+ * The page jumped to its bottom as it loaded: each fill visited its box (focus, write,
+ * blur), and the focus scrolled it into view — the last box filled was the lowest.
+ * Our visits never scroll now, and a site that scrolls on focus itself is put back.
+ */
+test('LongForm: filling a long form leaves the page at its top', async () => {
+  const page = await context.newPage();
+  try {
+    await page.goto(urlFor('long-form'));
+    await expect(page.locator('#last_name')).toHaveValue('Lovelace');
+    await expect(page.locator('#first_name')).toHaveValue('Ada');
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  } finally {
+    await page.close();
+  }
+});
+
+test('LongForm: a site that scrolls each box into view is put back', async () => {
+  const page = await context.newPage();
+  try {
+    await page.goto(urlFor('long-form-scrolls'));
+    await expect(page.locator('#last_name')).toHaveValue('Lovelace');
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  } finally {
+    await page.close();
+  }
+});
+
+test('LongForm: with the hold off, that site ends at its last box — the jump the hold is for', async () => {
+  await patchSettings({ holdScrollWhileFilling: false });
+  const page = await context.newPage();
+  try {
+    await page.goto(urlFor('long-form-scrolls'));
+    await expect(page.locator('#last_name')).toHaveValue('Lovelace');
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(1000);
+  } finally {
+    await patchSettings({ holdScrollWhileFilling: true });
+    await page.close();
+  }
+});
+
+/*
  * The other widget: it takes the file, lists it, and empties the same box. The attach
  * is on record from the moment the file was handed over, so nothing that looks at the
  * page again — a profile change in Options, a lesson learned, Fill again — sends it twice.

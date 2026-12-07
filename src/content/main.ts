@@ -171,6 +171,8 @@ class Controller {
       skipFilesOnForm: () => this.settings.skipFilesOnForm,
       // The one reader of `waitBeforeUploads`.
       waitBeforeUploads: () => this.settings.waitBeforeUploads,
+      // The one reader of `holdScrollWhileFilling`.
+      holdScroll: () => this.settings.holdScrollWhileFilling,
       // The one reader of `readWebComponents`.
       webComponents: () => this.settings.readWebComponents,
       // Groups of tick boxes are questions only while they are learned.

@@ -118,6 +118,20 @@ export const SCENARIOS = [
     expect: 'the CV goes in once the site has set its upload up: "Uploaded cv.pdf", no "Cannot read properties of undefined"',
   },
   {
+    id: 'long-form',
+    flow: 'fill',
+    title: 'LongForm — a form that runs far past the fold',
+    url: site(HOSTS.board, 'long-form'),
+    expect: 'every box is filled, the last at the very bottom, and the page stays at its top',
+  },
+  {
+    id: 'long-form-scrolls',
+    flow: 'fill',
+    title: 'LongForm — the site scrolls each box into view as it is focused',
+    url: site(HOSTS.board, 'long-form', '?scroll=1'),
+    expect: 'the page stays at its top all the same (holdScrollWhileFilling); off, it ends at the last box',
+  },
+  {
     id: 'phone-code',
     flow: 'fill',
     title: 'DialCode — the phone number as a dial-code list and the rest',

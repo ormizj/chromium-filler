@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>LongForm — Support Engineer</title>
+    <style>
+      html { scroll-behavior: smooth; }
+      body { font: 15px/1.6 system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; }
+      label { display: block; margin: 12px 0 4px; font-weight: 600; }
+      input { width: 100%; padding: 8px; box-sizing: border-box; font: inherit; }
+      .gap { height: 1600px; border-left: 2px dashed #ccc; margin: 16px 0; }
+    </style>
+  </head>
+  <body>
+    <!--
+      A form that runs far past the fold, with a box at the very bottom. Filled top to
+      bottom, the page used to end at its last box right after it loaded: our own visit
+      (focus, write, blur) scrolled each box into view.
+
+      ?scroll=1 adds what some sites do themselves: a focus handler that scrolls the box
+      into view (`scrollIntoView`), which only `holdScrollWhileFilling` puts back.
+    -->
+    <h1>Support Engineer</h1>
+    <p>Read the posting from the top; the application is below.</p>
+    <form id="apply">
+      <label for="first_name">First name</label>
+      <input id="first_name" name="first_name" />
+      <div class="gap"></div>
+      <label for="email">Email</label>
+      <input id="email" type="email" name="email" />
+      <div class="gap"></div>
+      <label for="last_name">Last name</label>
+      <input id="last_name" name="last_name" />
+      <button type="submit">Submit application</button>
+    </form>
+    <script>
+      if (new URLSearchParams(location.search).get('scroll') === '1') {
+        for (const el of document.querySelectorAll('#apply input')) {
+          el.addEventListener('focus', () => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+        }
+      }
+    </script>
+  </body>
+</html>

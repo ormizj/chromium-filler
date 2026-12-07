@@ -108,6 +108,38 @@ describe('FillEngine — a sweep', () => {
   });
 });
 
+describe('FillEngine — the page stays where the user left it', () => {
+  /** A site whose focus handler scrolls its box into view — the window "moves" to 2400. */
+  function scrollingSite(): void {
+    document.body.innerHTML = '<label for="fn">First name</label><input id="fn">';
+    $('fn').addEventListener('focus', () => {
+      Object.defineProperty(window, 'scrollY', { value: 2400, configurable: true });
+    });
+  }
+
+  afterEach(() => {
+    Object.defineProperty(window, 'scrollY', { value: 0, configurable: true });
+  });
+
+  it('puts the scroll back after a fill a site scrolled for', () => {
+    scrollingSite();
+    const scrollTo = vi.fn();
+    window.scrollTo = scrollTo as unknown as typeof window.scrollTo;
+    engine().sweep();
+    expect($('fn').value).toBe('Ada');
+    expect(scrollTo).toHaveBeenCalledWith({ left: 0, top: 0, behavior: 'instant' });
+  });
+
+  it('leaves the scroll to the site with holdScrollWhileFilling off', () => {
+    scrollingSite();
+    const scrollTo = vi.fn();
+    window.scrollTo = scrollTo as unknown as typeof window.scrollTo;
+    engine({ holdScroll: () => false }).sweep();
+    expect($('fn').value).toBe('Ada');
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+});
+
 describe('FillEngine — inputs that appear later', () => {
   it('fills a form that appears after the first sweep, and appends it without moving the report', () => {
     document.body.innerHTML = '<label for="h">How did you hear about us?</label><input id="h">';

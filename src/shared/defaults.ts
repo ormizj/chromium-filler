@@ -24,6 +24,9 @@ export const DEFAULT_SETTINGS: Settings = {
   skipFilesOnForm: true,
   // On: a second and a half is nothing beside a CV the site failed to take.
   waitBeforeUploads: true,
+  // On: a page that jumps to its last box as it loads is one the user has to scroll
+  // back up before they can read it.
+  holdScrollWhileFilling: true,
   readWebComponents: true,
   fillDropdowns: true,
   // On: the extension reads every page while it is on, so it should say so.

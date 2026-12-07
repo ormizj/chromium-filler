@@ -47,6 +47,7 @@ import {
 import { settler, watchPageChange } from './pageChange';
 import { deepActiveElement, shadowRoots } from './deepDom';
 import { controlsOption, fillDropdown, isOptionElement, type DropdownOutcome } from './dropdown';
+import { holdScroll } from './scrollHold';
 import { isRendered } from '../shared/visible';
 import { pageShowsFile } from './uploads';
 import { acceptList, accepts } from '../shared/docType';
@@ -170,6 +171,11 @@ export interface EngineDeps {
   tickGroups?(): boolean;
   /** Work the dropdowns a site drew — list buttons, typeaheads, datalists. Absent: on. */
   dropdowns?(): boolean;
+  /**
+   * Put the window's scroll back after each write, when the site scrolled for it and
+   * the user did not scroll meanwhile. Absent: on.
+   */
+  holdScroll?(): boolean;
   /** How long a drawn list may take to open. Injectable for tests. */
   dropdownWaitMs?: number;
   /**
@@ -387,6 +393,16 @@ export class FillEngine {
 
   private isUser(e: Event): boolean {
     return (this.deps.isUserEvent ?? ((ev: Event) => ev.isTrusted))(e);
+  }
+
+  /**
+   * Hold the window's scroll through one of our writes (`holdScrollWhileFilling`): a
+   * site scrolling its box into view on focus, or its dropdown into view on open,
+   * would otherwise leave the page at the last box filled. Returns the release.
+   */
+  private holdScroll(): () => void {
+    if (this.deps.holdScroll?.() === false) return () => {};
+    return holdScroll(window, (e) => this.isUser(e));
   }
 
   /**
@@ -903,6 +919,7 @@ export class FillEngine {
     const value = fieldValue(profile, field);
     if (!value) return;
     this.writing = true;
+    const release = this.holdScroll();
     let outcome: DropdownOutcome;
     try {
       outcome = await fillDropdown(cand.el, value, { field, country: fieldValue(profile, 'country') }, {
@@ -910,6 +927,7 @@ export class FillEngine {
       });
     } finally {
       this.writing = false;
+      release();
     }
     // The user got there first: theirs stands, and so does the row they made.
     if (!still()) return;
@@ -924,11 +942,13 @@ export class FillEngine {
   private write(field: FieldId, cand: Candidate): boolean {
     this.writing = true;
     this.ownWrite = true;
+    const release = this.holdScroll();
     try {
       return this.writeValue(field, cand);
     } finally {
       this.writing = false;
       this.ownWrite = false;
+      release();
     }
   }
 

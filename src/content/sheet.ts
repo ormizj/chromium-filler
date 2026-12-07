@@ -275,7 +275,7 @@ export abstract class Sheet<D extends SheetData> {
     if (!key) return;
     const el = this.shadow.querySelector<HTMLElement>(`[data-k="${key}"]`);
     if (!el) return;
-    el.focus();
+    el.focus({ preventScroll: true });
 
     // Uncommitted text, restored for the focused control **only**. These inputs
     // commit on `change`, i.e. on blur, so a refresh landing mid-edit would

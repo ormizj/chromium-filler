@@ -150,6 +150,16 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
       + 'straight away.',
     when: 'Turn it off if your files should go in the moment the page shows the box.',
   },
+  holdScrollWhileFilling: {
+    title: 'Keep the page still while filling',
+    short: 'The page stays where you are while boxes further down are filled.',
+    body: 'Some sites scroll a box into view the moment something is typed into it, or '
+      + 'scroll a list into view as it opens. Filled from top to bottom, such a page used to '
+      + 'end at its last box, right after it loaded. With this on, the page is put back where '
+      + 'it was after each box is filled — unless you scrolled, pressed or typed in the '
+      + 'meantime, which always wins.',
+    when: 'Turn it off if a site needs to scroll as it is filled, and the page should follow it.',
+  },
   readWebComponents: {
     title: 'Read forms built from web components',
     short: 'Boxes inside a site’s own components are filled and learned from too.',

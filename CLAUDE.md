@@ -309,6 +309,16 @@ user just moved to, and blur it mid-answer — nor while the focus is in *that* 
 field-chip pick writes into the box the user is in; they stay in it). The field menu's
 search counts as a box (`deepActiveElement`), so nothing fills behind it with a visit.
 
+**Nor the scroll.** Every focus we give a box on the page — the visit, a dropdown's
+open, the card's focus restore — passes `preventScroll: true`: a plain `focus()`
+scrolled each filled box into view, so a long form loaded and jumped to its last
+(lowest) box. A site may still scroll in its own focus handler or as its dropdown
+opens, so the engine's `write` and `runDropdown` run under `holdScroll`
+(`content/scrollHold.ts`; `settings.holdScrollWhileFilling`, on, read only by the
+Controller): the window's scroll is put back afterwards (`behavior: 'instant'`),
+unless the user wheeled, swiped, pressed or typed meanwhile. The E2E `long-form.html`
+holds both (`?scroll=1` is the site that scrolls).
+
 **Never write over an answer.** The engine fills only inputs where `hasValue` is
 false (a select whose selected option is a prompt counts as empty — `isPromptOption`: the first option, disabled, punctuation only, or starting with a prompt word once its dashes are gone, "-- Select --", "בחר"), and marks an
 input the user has typed in (a *trusted* `input`/`change` — our own fills dispatch

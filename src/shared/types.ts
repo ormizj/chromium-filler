@@ -422,6 +422,13 @@ export interface Settings {
    */
   waitBeforeUploads: boolean;
   /**
+   * Keep the page where the user left it while the extension fills it: after each
+   * write, put the window's scroll back if the site scrolled to the box (a focus
+   * handler, a dropdown opening) and the user did not scroll meanwhile. Read in one
+   * place: the Controller's `holdScroll`.
+   */
+  holdScrollWhileFilling: boolean;
+  /**
    * Read the forms inside web components — the shadow roots some application forms
    * are built from (SmartRecruiters, UI5, Shoelace), invisible to an ordinary look at
    * the page. Read in one place: the Controller's `webComponents`.

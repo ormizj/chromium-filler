@@ -26,6 +26,14 @@ describe('fillTextField', () => {
     expect(blurred).not.toHaveBeenCalled();
   });
 
+  it('visits the box without scrolling the page to it', () => {
+    document.body.innerHTML = '<input id="ours">';
+    const ours = document.getElementById('ours') as HTMLInputElement;
+    const focus = vi.spyOn(ours, 'focus');
+    expect(fillTextField(ours, 'x')).toBe(true);
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  });
+
   it('writes into the box the user is in without taking them out of it', () => {
     document.body.innerHTML = '<input id="mine">';
     const mine = document.getElementById('mine') as HTMLInputElement;

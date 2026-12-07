@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { fillDropdown, searchTerms } from './dropdown';
 import { hasValue } from './fill';
 
@@ -54,6 +54,13 @@ function typeahead(options: string[], { list = true } = {}): HTMLInputElement {
 beforeEach(() => { document.body.innerHTML = ''; });
 
 describe('fillDropdown — a list button', () => {
+  it('opens it without scrolling the page to it', async () => {
+    const b = listButton(['Israel', 'Italy']);
+    const focus = vi.spyOn(b, 'focus');
+    await fillDropdown(b, 'Israel', { field: 'country' }, opts);
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  });
+
   it('opens it, presses the one option the value means, and sees it shown', async () => {
     const b = listButton(['Ireland', 'Israel', 'Italy']);
     expect(hasValue(b)).toBe(false);
