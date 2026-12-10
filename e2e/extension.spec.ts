@@ -2541,6 +2541,55 @@ test('Options: Add to keeps adding to the batch a press began, and Clean up\'s B
   await onExtensionPage((p) => p.evaluate(async () => { await chrome.storage.local.remove('queueAddTarget'); }));
 });
 
+test('Options: Add goes where Add to shows — a rebuilt list keeps its value, and a burst of writes ends on the last', async () => {
+  const x = Date.now() - 86_400_000;
+  await seedJobUrls(batchEntries(['https://x.example/a', 'https://x.example/b'], x));
+  await onExtensionPage((p) => p.evaluate(async (id) => { await chrome.storage.local.set({ queueAddTarget: id }); }, x));
+  await onExtensionPage(async (page) => {
+    await page.click('#tab-queue');
+    const addTo = page.locator('#add-target');
+    await expect(addTo).toHaveValue(String(x));
+
+    // A link joins batch X while the user is in the list: its label's count changes,
+    // so every option is rebuilt — and a rebuilt select shows its first, New batch.
+    await addTo.focus();
+    await page.evaluate(async (id) => {
+      const { jobUrls } = await chrome.storage.local.get('jobUrls');
+      const at = Date.now();
+      await chrome.storage.local.set({
+        jobUrls: [...(jobUrls as unknown[]), {
+          id: 'https://x.example/c', url: 'https://x.example/c', status: 'new', addedAt: at, updatedAt: at,
+          history: [{ status: 'new', at, batch: id }],
+        }],
+      });
+    }, x);
+    await expect(addTo.locator('option:checked')).toContainText('3 links');
+    await expect(addTo).toHaveValue(String(x));
+
+    // The screen says New batch while storage still says X: Add goes where it shows.
+    await page.evaluate(() => { (document.getElementById('add-target') as HTMLSelectElement).value = 'new'; });
+    await page.fill('#urls-paste', 'https://y.example/a');
+    await page.click('#add-urls');
+    await expect(page.locator('#add-result-text')).toHaveText('Added 1 link to the queue. In a new batch.');
+    const stored = await page.evaluate(async () => (await chrome.storage.local.get('queueAddTarget')).queueAddTarget);
+    expect(typeof stored).toBe('number');
+    expect(stored).not.toBe(x);
+    await expect(addTo).toHaveValue(String(stored));
+
+    // Twenty writes in a burst, each a redraw: the list ends on the last one written.
+    await page.evaluate(async (id) => {
+      for (let i = 0; i < 20; i++) {
+        if (i % 2) await chrome.storage.local.remove('queueAddTarget');
+        else await chrome.storage.local.set({ queueAddTarget: id });
+      }
+      await chrome.storage.local.set({ queueAddTarget: id });
+    }, x);
+    await expect(addTo).toHaveValue(String(x));
+  });
+  await seedJobUrls([]);
+  await onExtensionPage((p) => p.evaluate(async () => { await chrome.storage.local.remove('queueAddTarget'); }));
+});
+
 test('Options: Clean up\'s status and dates narrow the preview, with counts that match', async () => {
   const line = Date.now() - 3_600_000;
   const day = 86_400_000;

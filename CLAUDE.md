@@ -748,7 +748,9 @@ the tabs), `pillQueueText`, `queueStateText(state, batchName)`, `queueCountText`
   postings waiting, the one Start offers preselected — Tabs at once and Start
   queue; running, its batch, the tabs open and Stop queue) → **Add to the queue**
   (`#import-section`: **Add to** (`#add-target`: New batch, then every batch with
-  postings waiting — see Batches), paste, **one press** of `#add-urls`, and `#add-result` beside the button says
+  postings waiting — see Batches; Add goes into the batch Add to *shows*, and storage
+  follows it — a rebuilt list keeps its value, and `renderQueue` draws one at a time,
+  so a stale read never paints last), paste, **one press** of `#add-urls`, and `#add-result` beside the button says
   "Added 10 links to the queue. In a new batch." with an **Undo**, which tombstones
   exactly those and puts Add to back if that add moved it —
   there is no dialog. The line goes after `ADD_RESULT_MS` (10s), on the next add, or

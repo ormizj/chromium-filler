@@ -1688,6 +1688,8 @@ let lastAdded: string[] = [];
  * new batch and Add to moved onto it. Undo puts it back. `false`: it moved nothing.
  */
 let lastAddedTarget: { prev: number | undefined } | false = false;
+/** Add to's latest write from its own `change`; an add waits for it to land. */
+let addTargetWrite: Promise<void> = Promise.resolve();
 
 /**
  * How long the "Added N links" line and its Undo stay. Longer than the status
@@ -1739,9 +1741,17 @@ async function addFromPaste(): Promise<void> {
     setStatus($('extract-status'), 'No links found in that text', 'err');
     return;
   }
-  // Into the Add to batch: a new one (its id is now), or the one picked there.
-  const [current, { addTarget }] = await Promise.all([getJobUrls(), getQueueChoices()]);
-  const target: AddTarget = resolveAddTarget(addTarget, current);
+  // Into the batch Add to shows: a new one (its id is now), or the one picked there.
+  // The screen, not storage — what the user sees is what they are pressing Add on —
+  // after the select's own write has landed, so the two cannot interleave.
+  await addTargetWrite;
+  const shownTarget = $<HTMLSelectElement>('add-target').value;
+  const picked = shownTarget === 'new' ? undefined : Number(shownTarget);
+  const [current, { addTarget: stored }] = await Promise.all([getJobUrls(), getQueueChoices()]);
+  // Resolved as storage is: a batch that finished meanwhile is a new batch.
+  const target: AddTarget = resolveAddTarget(picked, current);
+  // Storage follows the screen, so the next press and the other browser agree.
+  if (typeof target === 'number' && target !== stored) await setAddTarget(target);
   const now = Date.now();
   const batch = batchForAdd(target, now);
   let added: string[] = [];
@@ -1755,7 +1765,7 @@ async function addFromPaste(): Promise<void> {
   // A new batch began: the next adds join it, until a queue starts (`startSession`).
   lastAddedTarget = false;
   if (target === 'new' && added.length > 0) {
-    lastAddedTarget = { prev: typeof addTarget === 'number' ? addTarget : undefined };
+    lastAddedTarget = { prev: picked };
     await setAddTarget(batch);
   }
   const into = target === 'new' ? NEW_BATCH_TEXT : batchName(batch, ids);
@@ -2046,14 +2056,21 @@ function fillSelectOnce(select: HTMLSelectElement, items: SelectItem[]): void {
  * Add to: New batch, then every batch with a posting waiting, newest first — what
  * the next press of Add joins (`resolveAddTarget`: a batch that has finished or
  * emptied reads as New batch). Names are told apart against every batch.
+ *
+ * The value is put back after every rebuild: a label carries its link count, so the
+ * options are rebuilt on any add, and a rebuilt select shows its first option. In
+ * the select, the user's choice stands; elsewhere, the stored one.
  */
 function renderAddTarget(list: JobUrlEntry[], stored: number | undefined): void {
   const select = $<HTMLSelectElement>('add-target');
+  const shown = select.value;
   fillSelectOnce(select, [
     ['new', NEW_BATCH_TEXT],
     ...addableBatches(list).map((b): [string, string] => [String(b.id), batchAddText(b, nameOfBatch(b.id))]),
   ]);
-  if (document.activeElement !== select) select.value = String(resolveAddTarget(stored, list));
+  const want = document.activeElement === select ? shown : String(resolveAddTarget(stored, list));
+  select.value = want;
+  if (select.value !== want) select.value = 'new';
 }
 
 function visibleEntries(list: JobUrlEntry[]): JobUrlEntry[] {
@@ -2070,7 +2087,38 @@ function visibleEntries(list: JobUrlEntry[]): JobUrlEntry[] {
   }).sort((a, b) => lastAddedAt(b) - lastAddedAt(a));
 }
 
-async function renderQueue(): Promise<void> {
+/** The Queue view's draw in flight, and whether a call came in during it. */
+let queueDraw: Promise<void> | undefined;
+let queueAgain = false;
+
+/**
+ * Redraw the Queue view — one draw at a time. Every storage change calls this, and
+ * a draw reads storage, then waits on the background, then paints: run side by side,
+ * one that read before a write could paint after one that read after it, putting a
+ * stale Add to back on screen. A call during a draw runs one more draw after it, so
+ * what is painted last was read after the last change, and every caller's promise
+ * settles after a draw that began after its call.
+ */
+function renderQueue(): Promise<void> {
+  queueAgain = true;
+  queueDraw ??= (async () => {
+    try {
+      while (queueAgain) {
+        queueAgain = false;
+        try {
+          await drawQueue();
+        } catch (err) {
+          console.error('Queue view: draw failed', err);
+        }
+      }
+    } finally {
+      queueDraw = undefined;
+    }
+  })();
+  return queueDraw;
+}
+
+async function drawQueue(): Promise<void> {
   const [list, settings, choices] = await Promise.all([getJobUrls(), getSettings(), getQueueChoices()]);
   staleLine = staleBefore(settings, choices.runBatch ?? 0);
   cleanupSyncOn = settings.syncEnabled;
@@ -2778,10 +2826,12 @@ async function initUrls(): Promise<void> {
 
   $('add-urls').addEventListener('click', () => void addFromPaste());
   // Add to: a batch picked here sticks — every add joins it — until a queue starts.
-  $('add-target').addEventListener('change', async (e) => {
+  // The write is kept, for Add to wait on.
+  $('add-target').addEventListener('change', (e) => {
     const value = (e.target as HTMLSelectElement).value;
-    await setAddTarget(value === 'new' ? undefined : Number(value));
     lastAddedTarget = false;
+    addTargetWrite = setAddTarget(value === 'new' ? undefined : Number(value))
+      .catch((err) => console.error('Add to: save failed', err));
   });
   // After the whole field, as Start's are: inside it the panel sat between the word
   // and the list.
