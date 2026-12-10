@@ -1045,8 +1045,8 @@ select:not([multiple]) {
   cursor: pointer;
   /* A `min-height` from a surface's own bare `button` rule beats a `height`, and
      options.css has one (`button { min-height: var(--tap) }`) — which made every
-     `?` on that page a 28×44 pill, visible the moment the disc paints on hover or
-     while its panel is open. Neutralising both is what keeps the target square on
+     `?` on that page a 28×44 pill, visible the moment the disc paints (while its
+     panel is open). Neutralising both is what keeps the target square on
      every surface; `input[type=checkbox]` and the layout simulator's handles carry
      the same line for the same reason. */
   min-width: 0;

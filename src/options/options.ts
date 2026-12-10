@@ -2731,7 +2731,7 @@ async function initSession(): Promise<void> {
 
   // Not `attachRowHelp`: these controls are not in a `.setrow`, they are fields in
   // the session card. The panels open under the two fields, inside the card —
-  // not inside a `<label>`, where a panel would be part of the control's target.
+  // not inside a `.field`, between a label and the control it names.
   const placeUnderFields = (panel: HTMLElement) => $('session-fields').after(panel);
   attachHelp($('batch-label'), SETTINGS_HELP.sessionBatchSize, placeUnderFields);
   attachHelp($('session-batch-label'), CONCEPT_HELP.batches, placeUnderFields);
@@ -2783,10 +2783,10 @@ async function initUrls(): Promise<void> {
     await setAddTarget(value === 'new' ? undefined : Number(value));
     lastAddedTarget = false;
   });
-  // After the whole row, as Start's are: inside the label it sat between the word
-  // and the list, and was part of the list's click target.
+  // After the whole field, as Start's are: inside it the panel sat between the word
+  // and the list.
   attachHelp($('add-target-label'), CONCEPT_HELP.batches,
-    (panel) => $('add-target').closest('label')!.after(panel));
+    (panel) => $('add-target').closest('.field')!.after(panel));
   $('add-undo-inline').addEventListener('click', () => void undoAdd());
   // The clock stops while the user is on the line — hovering it, or tabbed to
   // its Undo — and starts again in full once they leave.

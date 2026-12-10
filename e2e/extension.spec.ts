@@ -1755,6 +1755,14 @@ test('Options: the `?` is a circle on a mouse, not a 28×44 pill', async () => {
       for (let i = 0; i < await help.count(); i++) {
         const box = (await help.nth(i).boundingBox())!;
         expect(box.height, `${section}: help button ${i} is square`).toBeCloseTo(box.width, 0);
+        // A `?` is a glyph: its hover is the glyph's colour, never a disc. The
+        // page's bare `button` hover (`--surface-2`) used to paint one under it.
+        // Read once the 120ms transition has run: at its start the fill is still
+        // transparent, which a retrying `toHaveCSS` would take for a pass.
+        await help.nth(i).hover();
+        await page.waitForTimeout(200);
+        expect(await help.nth(i).evaluate((b) => getComputedStyle(b).backgroundColor),
+          `${section}: help button ${i} has no hover fill`).toBe('rgba(0, 0, 0, 0)');
       }
     }
   } finally {
@@ -1787,6 +1795,13 @@ test('Options: every `?` sits on the line of the words it explains, the same dis
             for (const btn of document.querySelectorAll<HTMLElement>('.cf-help-btn')) {
               const b = btn.getBoundingClientRect();
               if (!b.width || !btn.checkVisibility()) continue;
+              // A label with no `for` belongs to its first control — the `?` when the
+              // words come first — and Chromium hovers a label's control whenever the
+              // label is hovered: the whole field lit the `?` and pressed it.
+              if (btn.closest('label')?.control === btn) {
+                out.push({ where: `${where}: a \`?\` is its label's control (${btn.getAttribute('aria-label')})`, dy: 99, gap: 99 });
+                continue;
+              }
               // The word the `?` is bound to (`trailHelp`), as the browser laid it out.
               const tail = btn.parentElement!;
               if (!tail.classList.contains('cf-help-tail')) {

@@ -76,19 +76,20 @@
               <b id="session-lead">Not running</b>
               <small id="session-sub"></small>
             </div>
-            <!-- The label's words are a span so the `?` hangs off them; a press on a
-                 button inside a label is the button's alone. -->
+            <!-- A div, with the words a `label[for]`: a label that wraps its control
+                 and names none belongs to its first control — the `?` hung off the
+                 words — so the whole field hovered and pressed the `?`. -->
             <div class="field-row" id="session-fields">
               <!-- Which batch Start runs: the one it offers is preselected
                    (`nextRunBatch`). Hidden while a queue runs, and with nothing waiting. -->
-              <label class="field" id="session-batch-row">
-                <span class="field-label" id="session-batch-label">Batch</span>
+              <div class="field" id="session-batch-row">
+                <label class="field-label" id="session-batch-label" for="session-batch">Batch</label>
                 <select id="session-batch"></select>
-              </label>
-              <label class="field narrow">
-                <span class="field-label" id="batch-label">Tabs at once</span>
+              </div>
+              <div class="field narrow">
+                <label class="field-label" id="batch-label" for="batch-size">Tabs at once</label>
                 <input type="number" id="batch-size" min="1" max="20" step="1" />
-              </label>
+              </div>
             </div>
             <div class="actions">
               <button id="session-toggle" class="btn-primary">Start queue</button>
@@ -105,10 +106,10 @@
           <textarea id="urls-paste" rows="5" placeholder="Paste anything containing links…" aria-label="Links to add to the queue"></textarea>
           <!-- Which batch the next links join: New batch after a queue start, then the
                batch that add began; another picked here sticks until the next start. -->
-          <label class="field">
-            <span class="field-label" id="add-target-label">Add to</span>
+          <div class="field">
+            <label class="field-label" id="add-target-label" for="add-target">Add to</label>
             <select id="add-target"></select>
-          </label>
+          </div>
           <div class="actions">
             <button id="add-urls">Add to queue</button>
             <span id="extract-status" class="status" role="status" aria-live="polite"></span>

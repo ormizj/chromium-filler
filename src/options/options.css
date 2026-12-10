@@ -596,8 +596,10 @@ button {
  * the three variants (primary, ghost, danger — primitives.css hovers them), the
  * folder tabs, the pressable chips, and the simulator's accent handles. Missing
  * the variants here gave a danger button a grey hover and a ghost a boxed one.
+ * And the `?` (`.cf-help-btn`): a glyph, whose hover is the glyph's colour —
+ * left out of this list, it grew a grey disc under the pointer.
  */
-button:not(.btn-primary, .btn-ghost, .btn-danger, .tab, .filter, .seg-btn, .also-head, .nav-row, .chip, .chipedit-x, .sim-handle, .sim-grip):hover,
+button:not(.btn-primary, .btn-ghost, .btn-danger, .tab, .filter, .seg-btn, .also-head, .nav-row, .chip, .chipedit-x, .sim-handle, .sim-grip, .cf-help-btn):hover,
 .btn:not(.btn-primary, .btn-ghost, .btn-danger):hover {
   /* Half a step off the paper, not a full one: a hover that lands exactly on the
      recessed body's own tone makes the button look like a hole in it. */
@@ -618,7 +620,7 @@ button:disabled {
 }
 /* Same exclusions as the hover rule above: a tab, a filter and a chip are not
    this shape of button and must not be repainted as one. */
-button:not(.btn-ghost, .tab, .filter, .seg-btn, .also-head, .chip, .sim-handle, .sim-grip):disabled {
+button:not(.btn-ghost, .tab, .filter, .seg-btn, .also-head, .chip, .sim-handle, .sim-grip, .cf-help-btn):disabled {
   background: var(--surface);
   border-color: var(--border);
   color: var(--muted-2);
