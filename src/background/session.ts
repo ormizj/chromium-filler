@@ -61,6 +61,16 @@ const CHILDREN_KEY = 'queueChildTabs';
  * not put back off (`restoreFillingIfOver`) until the last of them closes.
  */
 const LINGER_KEY = 'queueLingerTabs';
+/**
+ * The browser tab group the queue is in: the one Start was pressed from, or the one
+ * the user put the queue's tabs into since (`onTabGrouped`). Every tab the queue opens
+ * joins it. Kept with the tab maps because a group id, like a tab id, means nothing
+ * after a restart. All of it — `tabs.group`, `tab.groupId`, `tabs.query({ groupId })`
+ * — works without the `tabGroups` permission.
+ */
+const GROUP_KEY = 'queueGroup';
+/** Chrome's `TAB_GROUP_ID_NONE`, which lives in an API we have no permission for. */
+const NO_GROUP = -1;
 
 interface SessionRecord {
   active: boolean;
@@ -124,6 +134,15 @@ async function getLinger(): Promise<string[]> {
 
 async function setLinger(ids: string[]): Promise<void> {
   await chrome.storage.session.set({ [LINGER_KEY]: ids });
+}
+
+async function getGroup(): Promise<number> {
+  const raw = await chrome.storage.session.get(GROUP_KEY);
+  return (raw[GROUP_KEY] as number | undefined) ?? NO_GROUP;
+}
+
+async function setGroup(groupId: number): Promise<void> {
+  await chrome.storage.session.set({ [GROUP_KEY]: groupId });
 }
 
 /** The lingering child tabs still open; the closed ones are forgotten. */
@@ -204,16 +223,50 @@ function serialize(fn: () => Promise<void>): Promise<void> {
  * a URL that turning the setting off ought to bring back. An `intent://` entry
  * that carries a web address is opened at that address.
  */
-async function openJobTab(url: string, keepInBrowser: boolean): Promise<chrome.tabs.Tab | undefined> {
+async function openJobTab(url: string, keepInBrowser: boolean, windowId?: number): Promise<chrome.tabs.Tab | undefined> {
   const target = navigableUrl(url, undefined, keepInBrowser);
   if (!target) {
     console.warn(LOG, 'not opening a posting that hands off to an app —', url);
     return undefined;
   }
-  return chrome.tabs.create({ url: target, active: false }).catch((e) => {
+  return chrome.tabs.create({ url: target, active: false, ...(windowId == null ? {} : { windowId }) }).catch((e) => {
     console.warn(LOG, 'could not open', url, e);
     return undefined;
   });
+}
+
+/**
+ * The group the next queue tab joins, and the window it is in. The one place
+ * `queueKeepsGroup` is read. Asked of the browser each time, because a group goes
+ * with its last tab: nothing in it means there is nothing to join.
+ */
+async function queueGroup(settings: Pick<Settings, 'queueKeepsGroup'>): Promise<{ groupId: number; windowId: number } | undefined> {
+  if (!settings.queueKeepsGroup) return undefined;
+  const groupId = await getGroup();
+  if (groupId === NO_GROUP) return undefined;
+  const [tab] = await chrome.tabs.query({ groupId }).catch(() => []);
+  return tab && { groupId, windowId: tab.windowId };
+}
+
+/**
+ * A tab was put into a group, or taken out of one (-1). When it is the queue's, the
+ * queue goes with it — unless another of its tabs is still in the group it knows: one
+ * stray tab does not move the queue, the last one out does.
+ *
+ * A tab being closed may be reported as leaving its group too. It is gone by the time
+ * we ask, and must not take the group with it: the next posting is about to join it.
+ */
+export async function onTabGrouped(tabId: number, groupId: number): Promise<void> {
+  const tabs = await getTabs();
+  if (!(String(tabId) in tabs)) return;
+  if (!(await chrome.tabs.get(tabId).catch(() => undefined))) return;
+  const known = await getGroup();
+  if (known === groupId) return;
+  if (known !== NO_GROUP) {
+    const members = await chrome.tabs.query({ groupId: known }).catch(() => []);
+    if (members.some((t) => t.id !== tabId && String(t.id) in tabs)) return;
+  }
+  await setGroup(groupId);
 }
 
 /**
@@ -299,12 +352,13 @@ async function topUp(): Promise<void> {
   // the next top-up tries it again. Nothing is written to the database here: a
   // posting with a tab on it is still `new` until the user finishes it.
   const opened: string[] = [];
-  const { keepInBrowser } = await getSettings();
+  const settings = await getSettings();
   for (const url of urls) {
     // A Stop pressed during the stagger opens nothing more — and leaves nothing
     // mapped that it has already closed.
     if (!(await getRecord()).active) break;
-    const tab = await openJobTab(url, keepInBrowser);
+    const group = await queueGroup(settings);
+    const tab = await openJobTab(url, settings.keepInBrowser, group?.windowId);
     if (tab?.id != null) {
       opened.push(url);
       // Recorded per tab, the moment it exists — not once the whole batch has
@@ -314,6 +368,12 @@ async function topUp(): Promise<void> {
       // stagger: a tab closed meanwhile (`onTabClosed`) would be written back, a
       // dead slot that a stopped queue never tops up again to notice.
       await setTabs({ ...(await getTabs()), [String(tab.id)]: url });
+      // After the map, and never fatal: refused (the user is dragging a tab, the
+      // group just closed), the posting is still open, only outside the group.
+      if (group) {
+        await chrome.tabs.group({ groupId: group.groupId, tabIds: tab.id })
+          .catch((e) => console.warn(LOG, 'could not join the queue’s tab group', e));
+      }
     }
     await delay(STAGGER_MS);
   }
@@ -326,8 +386,11 @@ async function topUp(): Promise<void> {
 /**
  * Begin a session on one batch — `batch`, else the one Start offers
  * (`nextRunBatch`) — and fill the first window. While one runs, only resize it.
+ *
+ * `groupId` is the tab group of the tab Start was pressed in. Pressed outside any, the
+ * queue keeps the group it was last in, so Stop and Start carry on in the same place.
  */
-export async function startSession(batchSize?: number, batch?: number): Promise<SessionState> {
+export async function startSession(batchSize?: number, batch?: number, groupId = NO_GROUP): Promise<SessionState> {
   const settings = await getSettings();
   const size = Math.max(1, batchSize ?? settings.sessionBatchSize);
   const record = await getRecord();
@@ -343,6 +406,7 @@ export async function startSession(batchSize?: number, batch?: number): Promise<
     // tabs owes the switch a restore, and this session inherits that debt.
     const turnOn = fillingForQueue(settings);
     if (turnOn) await setFillingOn(true);
+    if (groupId !== NO_GROUP) await setGroup(groupId);
     // The batch it runs draws the Stale line (`jobView`), and the next links added
     // begin a new batch. Both synced, so the other browser agrees.
     await setRunBatch(run);

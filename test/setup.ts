@@ -50,6 +50,9 @@ export interface FakeTab {
   url?: string;
   active?: boolean;
   openerTabId?: number;
+  /** -1 (`TAB_GROUP_ID_NONE`) when in no group, as Chrome reports it. */
+  groupId?: number;
+  windowId?: number;
 }
 
 /** Tabs the mock believes are open, keyed by id — the test's window on the browser. */
@@ -67,7 +70,7 @@ export function closeTab(tabId: number): void {
  * them back after a test has overridden one (e.g. to make an open fail). */
 const TAB_IMPL = {
   create: async (props: Record<string, unknown>) => {
-    const tab: FakeTab = { id: nextTabId++, ...props };
+    const tab: FakeTab = { id: nextTabId++, groupId: -1, windowId: 1, ...props };
     openTabs.set(tab.id, tab);
     return tab;
   },
@@ -81,7 +84,20 @@ const TAB_IMPL = {
     if (!openTabs.has(tabId)) throw new Error(`No tab with id: ${tabId}`);
     closeTab(tabId);
   },
-  query: async () => [],
+  // Only the filter the queue asks with; any other query finds nothing.
+  query: async (q?: { groupId?: number }) => (
+    q?.groupId == null ? [] : [...openTabs.values()].filter((t) => t.groupId === q.groupId)
+  ),
+  // A group is its tabs: one nothing is in does not exist, and joining it rejects.
+  group: async ({ groupId, tabIds }: { groupId: number; tabIds: number | number[] }) => {
+    if (![...openTabs.values()].some((t) => t.groupId === groupId)) throw new Error(`No group with id: ${groupId}`);
+    for (const id of [tabIds].flat()) {
+      const tab = openTabs.get(id);
+      if (!tab) throw new Error(`No tab with id: ${id}`);
+      tab.groupId = groupId;
+    }
+    return groupId;
+  },
 };
 
 const chromeMock = {
@@ -103,6 +119,7 @@ const chromeMock = {
     remove: vi.fn(TAB_IMPL.remove),
     sendMessage: vi.fn(),
     query: vi.fn(TAB_IMPL.query),
+    group: vi.fn(TAB_IMPL.group),
     onRemoved: {
       addListener: vi.fn((fn: (tabId: number) => void) => { removedListeners.add(fn); }),
       removeListener: vi.fn((fn: (tabId: number) => void) => { removedListeners.delete(fn); }),
@@ -123,6 +140,7 @@ export async function resetChromeMock(): Promise<void> {
   chromeMock.tabs.get.mockImplementation(TAB_IMPL.get);
   chromeMock.tabs.remove.mockImplementation(TAB_IMPL.remove);
   chromeMock.tabs.query.mockImplementation(TAB_IMPL.query);
+  chromeMock.tabs.group.mockImplementation(TAB_IMPL.group);
   await chromeMock.storage.local.clear();
   await chromeMock.storage.session.clear();
   openTabs.clear();

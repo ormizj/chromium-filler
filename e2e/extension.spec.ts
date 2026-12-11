@@ -1365,6 +1365,73 @@ test('Session: a new queue counts only itself, and turns a paused extension on u
   }
 });
 
+test('Session: a posting the queue opens joins the tab group the queue is in', async () => {
+  test.setTimeout(150_000);
+  const urls = queueSeedUrls().slice(0, 5);
+  await seedJobUrls(batchEntries(urls));
+
+  const jobTabs = (): Page[] => context.pages().filter((p) => p.url().includes('quick-board.html?job=plain&n='));
+  const options = await context.newPage();
+  await options.goto(`chrome-extension://${extId}/src/options/options.html`);
+  await options.waitForFunction(() => document.body.dataset.ready === '1');
+  const optionsTab = () => options.evaluate(async () => (await chrome.tabs.getCurrent())!);
+  /** The group of each tab the queue has open, asked of the browser itself. */
+  const queueGroups = () => options.evaluate(async () => {
+    const { queueTabs = {} } = await chrome.storage.session.get('queueTabs') as { queueTabs?: Record<string, string> };
+    // A tab just closed may still be in the map for a moment.
+    const tabs = await Promise.all(Object.keys(queueTabs).map((id) => chrome.tabs.get(Number(id)).catch(() => undefined)));
+    return tabs.flatMap((t) => (t ? [t.groupId] : []));
+  });
+  const start = (batchSize: number) => options.evaluate(
+    ([type, size]) => chrome.runtime.sendMessage({ type, batchSize: size }),
+    [MSG.SESSION_START, batchSize] as [string, number],
+  );
+  const replaced = async (closed: string) => {
+    await expect.poll(() => jobTabs().length > 0 && !jobTabs().some((p) => p.url() === closed), { timeout: 30_000 }).toBe(true);
+  };
+
+  try {
+    // Started from a tab in a group: the posting opens in it.
+    const group = await options.evaluate(async () => (
+      chrome.tabs.group({ tabIds: (await chrome.tabs.getCurrent())!.id! })
+    ));
+    await start(1);
+    await expect.poll(queueGroups, { timeout: 30_000 }).toEqual([group]);
+
+    // Closed by hand with no other queue tab left: the group is not forgotten with it.
+    let url = jobTabs()[0].url();
+    await jobTabs()[0].close();
+    await replaced(url);
+    await expect.poll(queueGroups, { timeout: 30_000 }).toEqual([group]);
+
+    // The queue's tabs moved into a group of their own: the next ones follow.
+    await start(2);
+    const own = await options.evaluate(async () => {
+      const { queueTabs = {} } = await chrome.storage.session.get('queueTabs') as { queueTabs?: Record<string, string> };
+      return chrome.tabs.group({ tabIds: Object.keys(queueTabs).map(Number) as [number, ...number[]] });
+    });
+    expect(own).not.toBe(group);
+    await expect.poll(queueGroups, { timeout: 30_000 }).toEqual([own, own]);
+    url = jobTabs()[0].url();
+    await jobTabs()[0].close();
+    await replaced(url);
+    await expect.poll(queueGroups, { timeout: 30_000 }).toEqual([own, own]);
+
+    // Next → too.
+    const tab = jobTabs()[0];
+    url = tab.url();
+    await tab.bringToFront();
+    await tab.locator('.cf-pill-pair [data-k="queue:next"]').click({ timeout: 20_000 });
+    await replaced(url);
+    await expect.poll(queueGroups, { timeout: 30_000 }).toEqual([own, own]);
+    expect((await optionsTab()).groupId).toBe(group);
+  } finally {
+    await options.evaluate((type) => chrome.runtime.sendMessage({ type }), MSG.SESSION_STOP as string);
+    await Promise.all(jobTabs().map((p) => p.close()));
+    await options.close();
+  }
+});
+
 test('Session: Next on the pill finishes a posting; Stop in the card closes the queue\'s tabs, their postings stay waiting, and Start carries the batch on', async () => {
   test.setTimeout(150_000);
   const urls = queueSeedUrls().slice(0, 3);

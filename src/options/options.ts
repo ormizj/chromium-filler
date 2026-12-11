@@ -1284,6 +1284,7 @@ async function initSettings(): Promise<void> {
   const openCard = $<HTMLInputElement>('open-card-filled');
   const keepInBrowser = $<HTMLInputElement>('keep-in-browser');
   const queueTurnsOn = $<HTMLInputElement>('queue-turns-on');
+  const keepsGroup = $<HTMLInputElement>('queue-keeps-group');
   const markStale = $<HTMLInputElement>('mark-stale');
   const carriesOn = $<HTMLInputElement>('queue-carries-on');
 
@@ -1304,6 +1305,7 @@ async function initSettings(): Promise<void> {
   openCard.checked = settings.openCardWhenFilled;
   keepInBrowser.checked = settings.keepInBrowser;
   queueTurnsOn.checked = settings.queueTurnsOn;
+  keepsGroup.checked = settings.queueKeepsGroup;
   markStale.checked = settings.markStalePostings;
   carriesOn.checked = settings.queueCarriesOn;
 
@@ -1327,6 +1329,7 @@ async function initSettings(): Promise<void> {
       openCardWhenFilled: openCard.checked,
       keepInBrowser: keepInBrowser.checked,
       queueTurnsOn: queueTurnsOn.checked,
+      queueKeepsGroup: keepsGroup.checked,
       markStalePostings: markStale.checked,
       queueCarriesOn: carriesOn.checked,
     });
@@ -1336,7 +1339,7 @@ async function initSettings(): Promise<void> {
 
   for (const control of [
     fillAuto, learnTyping, fieldMenu, splitPhones, latinNames, skipFiles, showPill, openCard, keepInBrowser, queueTurnsOn, markStale,
-    carriesOn, webComponents, dropdowns, learnTicks, learnLong, waitUploads, holdScroll,
+    keepsGroup, carriesOn, webComponents, dropdowns, learnTicks, learnLong, waitUploads, holdScroll,
   ]) {
     control.addEventListener('change', persist);
   }
@@ -1362,6 +1365,7 @@ async function initSettings(): Promise<void> {
   attachRowHelp(openCard, SETTINGS_HELP.openCardWhenFilled);
   attachRowHelp(keepInBrowser, SETTINGS_HELP.keepInBrowser);
   attachRowHelp(queueTurnsOn, SETTINGS_HELP.queueTurnsOn);
+  attachRowHelp(keepsGroup, SETTINGS_HELP.queueKeepsGroup);
   attachRowHelp(markStale, SETTINGS_HELP.markStalePostings);
   attachRowHelp(carriesOn, SETTINGS_HELP.queueCarriesOn);
   attachHelp($('queue-settings-heading'), CONCEPT_HELP.sessions);

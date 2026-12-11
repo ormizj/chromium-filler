@@ -1180,6 +1180,17 @@ employer form a Stop left open (`queueLingerTabs`) has closed too — the user m
 mid-application there, and `pause()` would strip its card and outlines. A resize
 keeps the flag; a switch that was already on is never touched.
 
+**The queue keeps to its tab group** (`settings.queueKeepsGroup`, on by default, read
+only in `queueGroup`): `tabs.create` from the worker opens outside any group, so
+`topUp` puts each tab into the one the queue is in — `queueGroup` in
+`chrome.storage.session`, set by a Start pressed in a grouped tab (`sender.tab.groupId`)
+and by `onTabGrouped` (`tabs.onUpdated`) when the user groups the queue's tabs. One
+tab dragged out moves nothing while another is still in the group; the last one out
+takes the queue along. A closing tab may be reported as leaving its group, so a tab
+that no longer exists is ignored. Joining is never fatal — a refusal leaves the posting
+open, ungrouped. A group goes with its last tab, and remaking one with its name and
+colour needs the `tabGroups` permission, which we do not ask for.
+
 A posting with a tab on it is still `new` — there is no `opened` status — so the
 session record keeps **`opened`, every URL this session has opened**, and
 `nextToOpen` skips them (`seen`). Without it a tab whose finish lost a race would

@@ -10,7 +10,7 @@ import { MSG, type Message } from '../shared/messages';
 import { DEFAULT_STATE } from '../shared/defaults';
 import { dropRetiredKeys } from '../shared/storage';
 import {
-  adoptChildTab, onTabClosed, openUrls, queueTab, sessionState, skipUrl, startSession, stopSession,
+  adoptChildTab, onTabClosed, onTabGrouped, openUrls, queueTab, sessionState, skipUrl, startSession, stopSession,
 } from './session';
 import {
   connectAccount, disconnectAccount, setSyncClient, syncIfReady, syncNow, syncOnStartup, syncState,
@@ -76,7 +76,8 @@ chrome.runtime.onMessage.addListener((msg: Message, sender, sendResponse) => {
     return true;
   }
   if (msg.type === MSG.SESSION_START) {
-    startSession(msg.batchSize, msg.batch).then(sendResponse).catch((e) => sendResponse({ error: String(e) }));
+    // The tab Start was pressed in says which tab group the queue opens in.
+    startSession(msg.batchSize, msg.batch, sender.tab?.groupId).then(sendResponse).catch((e) => sendResponse({ error: String(e) }));
     return true;
   }
   if (msg.type === MSG.SESSION_STOP) {
@@ -148,6 +149,15 @@ chrome.runtime.onMessage.addListener((msg: Message, sender, sendResponse) => {
  */
 chrome.tabs.onRemoved.addListener((tabId) => {
   void onTabClosed(tabId).catch((e) => console.warn(LOG, 'session top-up failed', e));
+});
+
+/**
+ * The queue's tabs moved into a tab group, or out of one: the next posting opens where
+ * they are. This fires for every change to every tab, so anything else returns at once.
+ */
+chrome.tabs.onUpdated.addListener((tabId, change) => {
+  if (change.groupId == null) return;
+  void onTabGrouped(tabId, change.groupId).catch((e) => console.warn(LOG, 'could not follow the tab group', e));
 });
 
 /**

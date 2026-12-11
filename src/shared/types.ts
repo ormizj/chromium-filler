@@ -484,6 +484,12 @@ export interface Settings {
    */
   queueTurnsOn: boolean;
   /**
+   * A posting the queue opens joins the browser tab group the queue is in: the one
+   * Start was pressed from, or the one its tabs were put into since. Read in one
+   * place: `queueGroup` in `background/session.ts`.
+   */
+  queueKeepsGroup: boolean;
+  /**
    * Show done postings in a batch older than the one the latest queue ran as
    * **Stale**, with a filter of their own (Options → Queue → Postings) and Remove
    * stale. A view only: nothing is stored differently. Read only by `staleBefore`.

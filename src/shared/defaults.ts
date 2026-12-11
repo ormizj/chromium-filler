@@ -42,6 +42,8 @@ export const DEFAULT_SETTINGS: Settings = {
   queueCarriesOn: false,
   // On: a queue started with the switch off would open tabs that fill nothing.
   queueTurnsOn: true,
+  // On: a queue put in a group is one the user wants in one place.
+  queueKeepsGroup: true,
   // On: a list of every posting ever finished buries this batch's.
   markStalePostings: true,
   modalLayout: DEFAULT_MODAL_LAYOUT,

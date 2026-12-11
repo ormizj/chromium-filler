@@ -7,7 +7,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
-  adoptChildTab, onTabClosed, openUrls, queueTab, sessionState, skipUrl, startSession, stopSession,
+  adoptChildTab, onTabClosed, onTabGrouped, openUrls, queueTab, sessionState, skipUrl, startSession, stopSession,
   urlForTab,
 } from './session';
 import { addUrls, deleteUrls } from '../shared/jobUrls';
@@ -669,5 +669,135 @@ describe('the on/off switch follows the queue', () => {
     await seed(1);
     await settled(startSession(1));
     expect(await switchOn()).toBe(false);
+  });
+});
+
+describe('the queue keeps to its tab group', () => {
+  /** A tab that is not the queue's — Options, or whatever else the user keeps there. */
+  async function otherTab(groupId: number, windowId = 1): Promise<number> {
+    return (await chrome.tabs.create({ url: 'https://other.test/', groupId, windowId } as chrome.tabs.CreateProperties)).id!;
+  }
+  /** Move a tab as the user would: Chrome changes it, then reports it. */
+  async function move(tabId: number, groupId: number): Promise<void> {
+    openTabs.get(tabId)!.groupId = groupId;
+    await onTabGrouped(tabId, groupId);
+  }
+  const queueGroups = async () => (await sessionTabs()).map(([id]) => openTabs.get(id)!.groupId);
+
+  it('started from a tab in a group, opens every posting in that group and its window', async () => {
+    await seed(4);
+    await otherTab(7, 3);
+    await settled(startSession(2, undefined, 7));
+    expect(await queueGroups()).toEqual([7, 7]);
+    expect((await sessionTabs()).map(([id]) => openTabs.get(id)!.windowId)).toEqual([3, 3]);
+  });
+
+  it('started from a tab in no group, opens them in none', async () => {
+    await seed(2);
+    await settled(startSession(2, undefined, -1));
+    expect(await queueGroups()).toEqual([-1, -1]);
+    expect(chrome.tabs.group).not.toHaveBeenCalled();
+  });
+
+  it('follows its tabs into a group made while it runs — on a close, and on Next', async () => {
+    await seed(5);
+    await settled(startSession(2));
+    const [[a], [b]] = await sessionTabs();
+    await move(a, 9);
+    await move(b, 9);
+
+    closeTab(a);
+    await settled(onTabClosed(a));
+    expect(await queueGroups()).toEqual([9, 9]);
+
+    await settled(skipUrl('https://j.test/2', b));
+    expect(await queueGroups()).toEqual([9, 9]);
+    expect((await sessionTabs()).map(([, url]) => url)).toEqual(['https://j.test/3', 'https://j.test/4']);
+  });
+
+  it('Next with one tab at a time joins the group before the old tab leaves it', async () => {
+    await seed(2);
+    await settled(startSession(1));
+    const [[a]] = await sessionTabs();
+    await move(a, 9);
+    await settled(skipUrl('https://j.test/1', a));
+    expect(openTabs.has(a)).toBe(false);
+    expect(await queueGroups()).toEqual([9]);
+  });
+
+  it('a closing tab reported as leaving its group does not forget the group', async () => {
+    await seed(3);
+    await otherTab(9);
+    await settled(startSession(1));
+    const [[a]] = await sessionTabs();
+    await move(a, 9);
+
+    closeTab(a);
+    await onTabGrouped(a, -1);
+    await settled(onTabClosed(a));
+    expect(await queueGroups()).toEqual([9]);
+  });
+
+  it('one tab dragged out leaves the queue where it is; the last one out takes it along', async () => {
+    await seed(5);
+    await otherTab(9);
+    await settled(startSession(2, undefined, 9));
+    const [[a], [b]] = await sessionTabs();
+
+    await move(a, 4);
+    closeTab(a);
+    await settled(onTabClosed(a));
+    expect(await queueGroups()).toEqual([9, 9]);
+
+    const [, [c]] = await sessionTabs();
+    await move(b, -1);
+    await move(c, -1);
+    closeTab(b);
+    await settled(onTabClosed(b));
+    expect(await queueGroups()).toEqual([-1, -1]);
+  });
+
+  it('a tab the queue did not open moves nothing', async () => {
+    await seed(3);
+    await settled(startSession(1));
+    const other = await otherTab(5);
+    await onTabGrouped(other, 5);
+    const [[a]] = await sessionTabs();
+    closeTab(a);
+    await settled(onTabClosed(a));
+    expect(await queueGroups()).toEqual([-1]);
+  });
+
+  it('a group that is gone, or that refuses the tab, costs no posting its slot', async () => {
+    await seed(3);
+    await settled(startSession(1, undefined, 9)); // nothing is in group 9
+    expect((await sessionTabs()).map(([, url]) => url)).toEqual(['https://j.test/1']);
+    expect(await queueGroups()).toEqual([-1]);
+
+    const [[a]] = await sessionTabs();
+    await otherTab(9);
+    await move(a, 9);
+    (chrome.tabs.group as unknown as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('user may be dragging a tab'));
+    closeTab(a);
+    await settled(onTabClosed(a));
+    expect((await sessionTabs()).map(([, url]) => url)).toEqual(['https://j.test/2']);
+    expect(await queueGroups()).toEqual([-1]);
+  });
+
+  it('started again after a Stop, goes back to the group', async () => {
+    await seed(2);
+    await otherTab(9);
+    await settled(startSession(1, undefined, 9));
+    await settled(stopSession());
+    await settled(startSession(1, undefined, -1));
+    expect(await queueGroups()).toEqual([9]);
+  });
+
+  it('with the setting off, opens them in no group', async () => {
+    await seed(2);
+    await saveSettings({ ...(await getSettings()), queueKeepsGroup: false });
+    await otherTab(9);
+    await settled(startSession(1, undefined, 9));
+    expect(await queueGroups()).toEqual([-1]);
   });
 });

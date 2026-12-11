@@ -215,6 +215,16 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
       + 'one included, the switch goes back off. If it was already on, it is left on.',
     when: 'Turn it off if a paused extension should stay paused, queue or not.',
   },
+  queueKeepsGroup: {
+    title: 'Keep the queue in its tab group',
+    short: 'Postings open in the tab group the queue is in.',
+    body: 'Start a queue from a tab that is in a tab group, or put the queue’s tabs into one '
+      + 'while it runs, and every posting it opens after that joins the same group. Moving '
+      + 'one tab out changes nothing; move them all and the queue goes with them. The '
+      + 'browser removes a group when its last tab closes, so if you close the only tab in '
+      + 'it, the next posting opens outside any group.',
+    when: 'Turn it off to have postings open as ordinary tabs.',
+  },
   markStalePostings: {
     title: 'Set older batches apart',
     short: 'Done postings in batches older than your latest queue’s are shown as Stale.',
