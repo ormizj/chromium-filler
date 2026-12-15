@@ -48,6 +48,9 @@ store.
   `&queue=over` is a batch run out (no Stop), `&off=1` the switch off (the pill
   says Paused and stays), `&fold=1` folds any state (`state=already-done&fold=1`:
   Next retired on the pill), `&batch=long` the batch named with a time (the longest).
+  The harness pill can be dragged; **`&pill=left`** starts it moved to the left side
+  halfway down, **`&pill=right-top`** to the right near the top (with `&queue=1`, the
+  widest pill).
 - **`page=popup&queue=running`** (and `page=options&queue=running`) — a queue
   already running on the seed's newest waiting batch: the popup's queue block with
   Stop queue, Options' panel with Stop queue (the mock's `seedQueue`).
@@ -1078,6 +1081,24 @@ field rows put you back at the first one. Three rules, each with a test:
 property on `.cf-card`, which would beat the 640px bottom-sheet rules.
 
 The card's `×` **minimizes** to the pill — closing must never destroy the report.
+
+**The pill is a floating button** (`settings.movablePill`, on; read only by
+`pillPlacement` in `shared/pillPlace.ts`, pure): drag it anywhere and, let go, it
+slides to the nearer **left or right** edge at the height it was dropped
+(`placeFromDrop`), on a desktop and a phone alike. A press that moves less than
+`PILL_DRAG_SLOP` is a press — nothing is captured on the way down, or the click
+would land on the pill instead of on Undo or Next; past it the pill takes the
+pointer and the click after the drop is swallowed (`suppressClickUntil`, a time, not
+a `once` listener: a touch drag may fire no click). The spot is `settings.pillPlace`
+— `{side, y}`, `y` the centre as a fraction of the window's height, so it holds
+through any resize — written through `patchSettings` on every drop
+(`Controller.placePill`), so every tab's pill moves; it is a `LOCAL_SETTINGS` key (a
+phone and a laptop want different spots). `null` is the stylesheet's corner.
+`data-side` anchors it (`.cf-pill[data-side]` in primitives.css outranks the phone's
+centring), and `Sheet.placePill` writes its `top` from `innerHeight` on every paint
+and resize. **While a drag is held, a paint skips the pill** (`pillHeld`) — a paint
+replaces the element holding the pointer — and the drop repaints. The open card is
+not moved by it: `modalLayout` is still the simulator's alone.
 `nudgeLayout` moved from
 `options.ts` into `shared/modalLayout.ts` so the card and the simulator — a scale
 drawing of the same rectangle — cannot disagree about which way a handle goes.
@@ -1258,7 +1279,7 @@ Undo brings postings back stale and a restored row does not read "done today".
 Two browser profiles on different Google accounts, one state: **everything**,
 except the card's `modalLayout` (a rectangle measured
 against *one* screen — replicating it is the stranding `clampLayout` exists to
-undo), the `syncEnabled` and `syncAutomatically` switches, the on/off switch (`fillAutomatically` — a
+undo), the pill's spot (`pillPlace`, the same kind of thing), the `syncEnabled` and `syncAutomatically` switches, the on/off switch (`fillAutomatically` — a
 pause on the browser in front of you), and the OAuth client and
 tokens. Those are `LOCAL_SETTINGS` (`syncUnits.ts`) and `DEVICE_ONLY_TEXT`; every other
 setting syncs, including one added later, unless it is named there.

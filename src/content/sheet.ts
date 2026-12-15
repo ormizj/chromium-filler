@@ -35,6 +35,7 @@ import {
 } from '../shared/modalLayout';
 import { BASE_CSS } from '../ui/shadowCss';
 import { clearLimitAttrs, setLimitAttrs } from '../ui/limits';
+import { isDrag, pillTop, placeFromDrop, type PillPlace } from '../shared/pillPlace';
 
 /** Which surface a card belongs to. Stamped as `data-sheet` — see `paint`. */
 export type SheetKind = 'review' | 'setup';
@@ -49,6 +50,11 @@ export type SheetKind = 'review' | 'setup';
 export interface SheetData {
   /** Desktop size/position. Ignored on narrow screens (bottom sheet). */
   layout?: ModalLayout;
+  /**
+   * Whether the folded pill can be dragged, and where the user left it (`null`: the
+   * stylesheet's corner). From `pillPlacement`; desktop and phone alike.
+   */
+  pill?: { movable: boolean; place: PillPlace | null };
 }
 
 export interface SheetCallbacks {
@@ -67,6 +73,8 @@ export interface SheetCallbacks {
    * the routes the controller cannot see — Escape, and a tap on the pill.
    */
   onFold?(collapsed: boolean): void;
+  /** The pill was dragged and let go here — once per gesture, after it settled. */
+  onPillPlace?(place: PillPlace): void;
 }
 
 /** Below this width the card is a bottom sheet, and free-dragging makes no sense. */
@@ -84,6 +92,15 @@ const TAP_SLOP = 24;
  * `touch-action: none`, may never resolve as a click at all on a phone.
  */
 const NOT_A_DRAG = '.cf-close, .cf-back, .cf-grab, .cf-switch';
+
+/** The pill's gap from the window's edges when it has been moved: `--space-6`. */
+const PILL_MARGIN = 16;
+/** The pill's height when layout cannot say (jsdom): `--tap`. */
+const PILL_H = 44;
+/** How long the pill takes to slide to its side — `.cf-settling` in primitives.css. */
+const PILL_SETTLE_MS = 180;
+/** A click this soon after a drop is the drop's own, never a press. */
+const PILL_CLICK_GRACE_MS = 300;
 
 /** What a rebuild would otherwise throw away. See `Sheet.userPlace`. */
 interface UserPlace {
@@ -117,7 +134,22 @@ export abstract class Sheet<D extends SheetData> {
   /** Rail position for the pill, or `null` while another sheet holds the slot. */
   private slot: number | null = 0;
 
-  private onViewportResize = () => this.applyLayout();
+  /**
+   * A pill drag is held (or settling). A paint replaces the pill element, which
+   * would throw away the one holding the pointer — so while this is set a paint of
+   * the pill is skipped, and the drop repaints with the latest data.
+   */
+  private pillHeld = false;
+  /** A click before this time follows a drag and is swallowed. */
+  private suppressClickUntil = 0;
+  /** Ends a press on the pill that is still going — for `destroy`. */
+  private endPillPress?: () => void;
+
+  private onViewportResize = () => {
+    this.applyLayout();
+    const pill = this.shadow.querySelector<HTMLElement>('.cf-pill');
+    if (pill && !this.pillHeld) this.placePill(pill);
+  };
 
   protected constructor(kind: SheetKind, hostId: string, css: string, geom: SheetCallbacks) {
     this.kind = kind;
@@ -157,6 +189,7 @@ export abstract class Sheet<D extends SheetData> {
    * change, so without this every edit is also a jump back to the top.
    */
   protected paint(): void {
+    if (this.collapsed && this.pillHeld) return; // the drop repaints
     this.captureUserPlace();
     this.shadow.querySelector('.cf-card')?.remove();
     this.shadow.querySelector('.cf-pill')?.remove();
@@ -170,6 +203,8 @@ export abstract class Sheet<D extends SheetData> {
       pill.dataset.sheet = this.kind;
       pill.style.setProperty('--pill-slot', String(this.slot));
       this.shadow.append(pill);
+      this.placePill(pill);
+      if (this.data?.pill?.movable) this.makePillDraggable(pill);
       return;
     }
 
@@ -511,7 +546,140 @@ export abstract class Sheet<D extends SheetData> {
     if (this.data?.layout) this.geom.onLayoutPreview?.(this.data.layout);
   }
 
+  /* ---------------- The movable pill ---------------- */
+
+  /**
+   * Put the pill where the user left it: against its side (`data-side`, in
+   * primitives.css), at its height worked out from this window's. No place is the
+   * stylesheet's corner. Re-run on every resize, so the height follows the window.
+   */
+  private placePill(pill: HTMLElement): void {
+    const place = this.data?.pill?.place;
+    if (!place) {
+      delete pill.dataset.side;
+      pill.style.removeProperty('top');
+      return;
+    }
+    pill.dataset.side = place.side;
+    const h = pill.getBoundingClientRect().height || PILL_H;
+    pill.style.top = `${pillTop(place, h, window.innerHeight, PILL_MARGIN)}px`;
+  }
+
+  /**
+   * The pill as a floating button: drag it anywhere, and on release it slides to
+   * the nearer left or right edge at that height.
+   *
+   * A press that moves less than `PILL_DRAG_SLOP` is a press — the pill opens the
+   * card, Undo and Next do their thing. So nothing is captured on the way down:
+   * captured, the click would land on the pill rather than on the half pressed.
+   * Moves are heard on the window until then, so a quick flick that leaves the pill
+   * before the slop is still a drag. Past the slop the pill takes the pointer, and
+   * the click that follows the release is swallowed.
+   */
+  private makePillDraggable(pill: HTMLElement): void {
+    pill.classList.add('cf-movable');
+    pill.addEventListener('click', (e) => {
+      if (performance.now() >= this.suppressClickUntil) return;
+      e.preventDefault();
+      // Immediate: a lone pill is itself the button pressed, and its own `onclick`
+      // sits on this same element.
+      e.stopImmediatePropagation();
+    }, true);
+
+    pill.addEventListener('pointerdown', (e: PointerEvent) => {
+      if (e.button !== 0 || e.isPrimary === false || this.pillHeld) return;
+      this.endPillPress?.();
+      const r = pill.getBoundingClientRect();
+      const startX = e.clientX;
+      const startY = e.clientY;
+      let dragging = false;
+      let left = r.left;
+      let top = r.top;
+
+      const onMove = (ev: PointerEvent) => {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        if (!dragging) {
+          if (!isDrag(dx, dy)) return;
+          dragging = true;
+          this.pillHeld = true;
+          try { pill.setPointerCapture(ev.pointerId); } catch { /* not where it can be */ }
+          pill.classList.add('cf-dragging');
+          // Free it from its anchors at the box it has now. The width is pinned: a
+          // pill left free near the right edge would otherwise shrink to fit there.
+          pill.style.width = `${r.width}px`;
+          pill.style.right = 'auto';
+          pill.style.bottom = 'auto';
+          pill.style.transform = 'none';
+        }
+        ev.preventDefault();
+        left = Math.min(Math.max(0, r.left + dx), Math.max(0, window.innerWidth - r.width));
+        top = Math.min(Math.max(0, r.top + dy), Math.max(0, window.innerHeight - r.height));
+        pill.style.left = `${left}px`;
+        pill.style.top = `${top}px`;
+      };
+
+      const end = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onCancel);
+        this.endPillPress = undefined;
+      };
+
+      const onUp = () => {
+        end();
+        if (!dragging) return; // a press: its click goes through
+        this.suppressClickUntil = performance.now() + PILL_CLICK_GRACE_MS;
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const place = placeFromDrop(left + r.width / 2, top + r.height / 2, vw, vh);
+        this.settlePill(pill, place, place.side === 'left' ? PILL_MARGIN : vw - r.width - PILL_MARGIN,
+          pillTop(place, r.height || PILL_H, vh, PILL_MARGIN));
+      };
+
+      const onCancel = () => {
+        end();
+        if (!dragging) return;
+        this.releasePill(); // back where it was
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onCancel);
+      this.endPillPress = end;
+    });
+  }
+
+  /** Slide the dropped pill to its side, then keep the place and repaint there. */
+  private settlePill(pill: HTMLElement, place: PillPlace, left: number, top: number): void {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      if (this.data) this.data.pill = { movable: true, place };
+      this.geom.onPillPlace?.(place);
+      this.releasePill();
+    };
+    pill.classList.remove('cf-dragging');
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      finish();
+      return;
+    }
+    pill.classList.add('cf-settling');
+    pill.style.left = `${left}px`;
+    pill.style.top = `${top}px`;
+    pill.addEventListener('transitionend', finish, { once: true });
+    setTimeout(finish, PILL_SETTLE_MS + 60);
+  }
+
+  /** Let go of the pill and draw it afresh — anchored to its side, with any paint it held back. */
+  private releasePill(): void {
+    this.pillHeld = false;
+    this.repaint();
+  }
+
   destroy(): void {
+    this.endPillPress?.();
     window.removeEventListener('resize', this.onViewportResize);
     this.host.remove();
   }

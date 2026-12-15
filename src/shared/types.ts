@@ -3,6 +3,7 @@
  */
 
 import type { ModalLayout } from './modalLayout';
+import type { PillPlace } from './pillPlace';
 
 /** Every user-profile field the filler knows how to place. `resume` is the CV file. */
 export type FieldKey =
@@ -454,6 +455,20 @@ export interface Settings {
    * talking over a page nobody asked it about.
    */
   openCardWhenFilled: boolean;
+  /**
+   * The page pill can be dragged anywhere and, let go, sticks to the nearer left or
+   * right edge at that height — like a floating button in an app. The spot is
+   * `pillPlace`. Off, the pill stays in its corner. Read in one place:
+   * `pillPlacement` in `shared/pillPlace.ts`.
+   */
+  movablePill: boolean;
+  /**
+   * Where the user left the page pill — its side and its height as a fraction of
+   * the window — or `null` for the stylesheet's corner. Written by a drop on any
+   * page. Stays on this browser (`LOCAL_SETTINGS`): a phone and a laptop want
+   * different spots.
+   */
+  pillPlace: PillPlace | null;
   /**
    * Only ever open a queued link as a web page — never let one hand off to a phone
    * app. An `intent://` entry is opened at the `browser_fallback_url` it carries;

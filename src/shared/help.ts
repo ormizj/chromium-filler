@@ -197,6 +197,20 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
       + 'was filled get neither.',
     when: 'Turn it on if you want to check every fill as it happens.',
   },
+  movablePill: {
+    title: 'Move the pill by dragging it',
+    short: 'Drag the pill anywhere and it sticks to the nearer side of the window.',
+    body: 'When the pill covers something on a page, drag it out of the way. Let go and it '
+      + 'slides to the nearer side of the window — left or right — at the height you left it, '
+      + 'and stays there on every page in this browser until you move it again. A press that '
+      + 'does not move still opens the review. With this off, the pill goes back to its corner.',
+    when: 'Turn it off if you drag the pill by accident.',
+  },
+  pillPlace: {
+    title: 'Where the pill sits',
+    body: 'The side of the window the pill was last dragged to, and how far down. Set by '
+      + 'dragging the pill on any page; kept on this browser only.',
+  },
   keepInBrowser: {
     title: 'Keep queued links in the browser',
     short: 'A queued link never opens a phone app.',
@@ -330,6 +344,10 @@ export const LOCAL_SCOPE_TEXT: Record<LocalSetting, ScopeLine> = {
   modalLayout: {
     title: 'Where the card sits, and its size',
     detail: 'Measured against this screen — another screen needs its own.',
+  },
+  pillPlace: {
+    title: 'Where the pill sits',
+    detail: 'A spot on this screen — another screen needs its own.',
   },
   syncEnabled: { title: 'The “Sync this browser” switch', detail: 'Each browser decides for itself whether to sync.' },
   syncAutomatically: {

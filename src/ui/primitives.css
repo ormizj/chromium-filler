@@ -811,6 +811,45 @@ select:not([multiple]) {
   }
 }
 
+/**
+ * The pill the user moved: a floating button against the side it was dropped on
+ * (`data-side`), at the height `content/sheet.ts` writes as an inline `top` from
+ * the window's. The attribute outranks the phone's centring above, so a pill moved
+ * on a phone stays where it was put.
+ */
+.cf-pill[data-side] {
+  bottom: auto;
+  transform: none;
+}
+.cf-pill[data-side='left'] {
+  left: var(--space-6);
+  right: auto;
+}
+.cf-pill[data-side='right'] {
+  right: var(--space-6);
+  left: auto;
+}
+/* A finger on the pill drags it rather than scrolling the page, and a drag selects
+   no text. */
+.cf-pill.cf-movable {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.cf-pill.cf-dragging {
+  cursor: grabbing;
+  transition: none;
+}
+/* The slide to its side after a drop: 180ms, `PILL_SETTLE_MS` in sheet.ts. */
+.cf-pill.cf-settling {
+  transition: left 180ms ease-out, top 180ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cf-pill.cf-settling {
+    transition: none;
+  }
+}
+
 /* ---------------- Resize handles ---------------- */
 
 /**

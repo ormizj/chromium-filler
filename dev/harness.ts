@@ -6,6 +6,8 @@
  *   modal            — renders the REAL shadow-DOM review card over a fake job
  *                      posting, with representative data; `&queue=1` makes it a
  *                      queue tab (the pill's queue and Next →, the card's queue block).
+ *                      The pill can be dragged; `&pill=left|right-top` starts it
+ *                      moved to a side.
  *   bind             — the REAL field chip beside a box on a fake posting, and its
  *                      menu (`&state=closed|open|new|ignored|empty`).
  *
@@ -22,6 +24,7 @@
 import './mock-chrome';
 import type { FieldMatch, Profile } from '../src/shared/types';
 import { DEFAULT_MODAL_LAYOUT } from '../src/shared/modalLayout';
+import type { PillPlace } from '../src/shared/pillPlace';
 import {
   FillerModal, type ModalCallbacks, type ModalData, type QueueLine,
 } from '../src/content/modal/modal';
@@ -349,6 +352,7 @@ function modalCallbacks(self: () => FillerModal | undefined): ModalCallbacks {
     onStopQueue: () => console.log('[harness] stop queue'),
     onFold: (c) => console.log('[harness] modal folded', c),
     onLayoutChange: (l) => console.log('[harness] layout', l),
+    onPillPlace: (p) => console.log('[harness] pill placed', p),
   };
 }
 
@@ -370,7 +374,21 @@ function bootModal(): void {
     // `&off=1`: the switch is off — a queue tab keeps its pill, saying Paused.
     ...(params.get('off') === '1' ? { on: false } : {}),
     queue: harnessQueue(),
+    pill: { movable: true, place: harnessPillPlace() },
   });
+}
+
+/**
+ * `&pill=left` is a pill the user dragged to the left side, halfway down;
+ * `&pill=right-top` one dragged to the right near the top. Without it the pill is
+ * in its corner — and can be dragged here, as on a page.
+ */
+function harnessPillPlace(): PillPlace | null {
+  switch (params.get('pill')) {
+    case 'left': return { side: 'left', y: 0.5 };
+    case 'right-top': return { side: 'right', y: 0.1 };
+    default: return null;
+  }
 }
 
 /**

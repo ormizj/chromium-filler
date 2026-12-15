@@ -33,6 +33,9 @@ export const DEFAULT_SETTINGS: Settings = {
   showActivePill: true,
   // Off: a pill in the corner says the page was filled without covering it.
   openCardWhenFilled: false,
+  // On: a pill that covers a site's own button is one the user has to be able to move.
+  movablePill: true,
+  pillPlace: null,
   // On: filling is impossible inside a phone app, so this is the only setting under
   // which a queued posting can be filled at all.
   keepInBrowser: true,

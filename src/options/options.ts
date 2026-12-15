@@ -1282,6 +1282,7 @@ async function initSettings(): Promise<void> {
   const dropdowns = $<HTMLInputElement>('fill-dropdowns');
   const showPill = $<HTMLInputElement>('show-pill');
   const openCard = $<HTMLInputElement>('open-card-filled');
+  const movablePill = $<HTMLInputElement>('movable-pill');
   const keepInBrowser = $<HTMLInputElement>('keep-in-browser');
   const queueTurnsOn = $<HTMLInputElement>('queue-turns-on');
   const keepsGroup = $<HTMLInputElement>('queue-keeps-group');
@@ -1303,6 +1304,7 @@ async function initSettings(): Promise<void> {
   dropdowns.checked = settings.fillDropdowns;
   showPill.checked = settings.showActivePill;
   openCard.checked = settings.openCardWhenFilled;
+  movablePill.checked = settings.movablePill;
   keepInBrowser.checked = settings.keepInBrowser;
   queueTurnsOn.checked = settings.queueTurnsOn;
   keepsGroup.checked = settings.queueKeepsGroup;
@@ -1327,6 +1329,7 @@ async function initSettings(): Promise<void> {
       fillDropdowns: dropdowns.checked,
       showActivePill: showPill.checked,
       openCardWhenFilled: openCard.checked,
+      movablePill: movablePill.checked,
       keepInBrowser: keepInBrowser.checked,
       queueTurnsOn: queueTurnsOn.checked,
       queueKeepsGroup: keepsGroup.checked,
@@ -1338,7 +1341,7 @@ async function initSettings(): Promise<void> {
   };
 
   for (const control of [
-    fillAuto, learnTyping, fieldMenu, splitPhones, latinNames, skipFiles, showPill, openCard, keepInBrowser, queueTurnsOn, markStale,
+    fillAuto, learnTyping, fieldMenu, splitPhones, latinNames, skipFiles, showPill, openCard, movablePill, keepInBrowser, queueTurnsOn, markStale,
     keepsGroup, carriesOn, webComponents, dropdowns, learnTicks, learnLong, waitUploads, holdScroll,
   ]) {
     control.addEventListener('change', persist);
@@ -1363,6 +1366,7 @@ async function initSettings(): Promise<void> {
   attachRowHelp(dropdowns, SETTINGS_HELP.fillDropdowns);
   attachRowHelp(showPill, SETTINGS_HELP.showActivePill);
   attachRowHelp(openCard, SETTINGS_HELP.openCardWhenFilled);
+  attachRowHelp(movablePill, SETTINGS_HELP.movablePill);
   attachRowHelp(keepInBrowser, SETTINGS_HELP.keepInBrowser);
   attachRowHelp(queueTurnsOn, SETTINGS_HELP.queueTurnsOn);
   attachRowHelp(keepsGroup, SETTINGS_HELP.queueKeepsGroup);

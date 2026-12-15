@@ -210,3 +210,116 @@ describe.each(SURFACES)('$name — folding', (surface) => {
     expect(onFold).toHaveBeenLastCalledWith(false);
   });
 });
+
+/**
+ * The pill as a floating button. jsdom has no `PointerEvent` and no layout, so the
+ * presses are mouse events under pointer names and the pill's box is given.
+ */
+describe('the movable pill', () => {
+  const ROOT = 'chromium-filler-modal-host';
+  const pillEl = () => shadowOf(ROOT).querySelector<HTMLElement>('.cf-pill')!;
+
+  function fire(target: EventTarget, type: string, x: number, y: number): void {
+    const e = new MouseEvent(type, { bubbles: true, composed: true, cancelable: true, clientX: x, clientY: y, button: 0 });
+    Object.defineProperty(e, 'pointerId', { value: 1 });
+    target.dispatchEvent(e);
+  }
+
+  /** The pill folded at 1000×800, its box in the bottom-right corner. */
+  function folded(pill: ModalData['pill'], cb: Partial<ModalCallbacks> = {}) {
+    setViewport(1000, 800);
+    const modal = new FillerModal(modalCallbacks({ onClose: noop, ...cb }));
+    live.push(modal);
+    modal.minimize();
+    const data = modalData({ pill });
+    modal.render(data);
+    boxPill();
+    return { modal, data };
+  }
+
+  function boxPill(): void {
+    vi.spyOn(pillEl(), 'getBoundingClientRect')
+      .mockReturnValue({ left: 860, top: 740, width: 120, height: 44, right: 980, bottom: 784, x: 860, y: 740, toJSON: noop } as DOMRect);
+  }
+
+  /** Press at the pill's middle, move by (dx, dy), let go, and click where it let go. */
+  function drag(dx: number, dy: number): void {
+    const pill = pillEl();
+    fire(pill, 'pointerdown', 920, 762);
+    if (dx || dy) fire(window, 'pointermove', 920 + dx, 762 + dy);
+    fire(window, 'pointerup', 920 + dx, 762 + dy);
+    pill.dispatchEvent(new Event('transitionend'));
+    pill.click();
+  }
+
+  it('opens the card on a press that does not move', () => {
+    const { modal } = folded({ movable: true, place: null });
+    drag(2, 1);
+    expect(modal.isMinimized).toBe(false);
+  });
+
+  it('is a drag past the slop: no card, and it sticks to the nearer side at that height', () => {
+    const onPillPlace = vi.fn();
+    const { modal } = folded({ movable: true, place: null }, { onPillPlace });
+    drag(-700, -400);
+    expect(modal.isMinimized).toBe(true);
+    // Dropped with its left at 160 and its top at 340: centre (220, 362).
+    expect(onPillPlace).toHaveBeenCalledTimes(1);
+    expect(onPillPlace.mock.calls[0][0].side).toBe('left');
+    expect(onPillPlace.mock.calls[0][0].y).toBeCloseTo(362 / 800);
+    expect(pillEl().dataset.side).toBe('left');
+  });
+
+  it('swallows the click on any half of the pill after a drag — Next included', () => {
+    const onNext = vi.fn();
+    setViewport(1000, 800);
+    const modal = new FillerModal(modalCallbacks({ onNext }));
+    live.push(modal);
+    modal.minimize();
+    modal.render(modalData({
+      pill: { movable: true, place: null },
+      queue: { active: true, batchName: 'Dec 5', progress: { done: 1, total: 3, inFlight: 1, queued: 1, ratio: 1 / 3 } },
+    }));
+    boxPill();
+    const next = shadowOf(ROOT).querySelector<HTMLElement>('.cf-next')!;
+    fire(next, 'pointerdown', 920, 762);
+    fire(window, 'pointermove', 500, 300);
+    fire(window, 'pointerup', 500, 300);
+    next.click();
+    expect(onNext).not.toHaveBeenCalled();
+  });
+
+  it('keeps the pill it is dragging through a repaint', () => {
+    const { modal, data } = folded({ movable: true, place: null });
+    const pill = pillEl();
+    fire(pill, 'pointerdown', 920, 762);
+    fire(window, 'pointermove', 600, 500);
+    modal.render(data);
+    expect(pillEl()).toBe(pill);
+    fire(window, 'pointerup', 600, 500);
+  });
+
+  it('cannot be dragged with the setting off', () => {
+    const onPillPlace = vi.fn();
+    const { modal } = folded({ movable: false, place: null }, { onPillPlace });
+    expect(pillEl().classList.contains('cf-movable')).toBe(false);
+    drag(-700, -400);
+    expect(onPillPlace).not.toHaveBeenCalled();
+    expect(modal.isMinimized).toBe(false); // the press opened it, as it always did
+  });
+
+  it('sits against its side at its height, and follows the window', () => {
+    folded({ movable: true, place: { side: 'right', y: 0.5 } });
+    // No layout in jsdom: the pill's height is `--tap`.
+    expect(pillEl().dataset.side).toBe('right');
+    expect(pillEl().style.top).toBe(`${400 - 22}px`);
+    setViewport(1000, 600);
+    expect(pillEl().style.top).toBe(`${300 - 22}px`);
+  });
+
+  it('is in its corner with no place', () => {
+    folded({ movable: true, place: null });
+    expect(pillEl().dataset.side).toBeUndefined();
+    expect(pillEl().style.top).toBe('');
+  });
+});

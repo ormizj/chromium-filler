@@ -23,7 +23,8 @@ import type {
   FieldId, FieldKey, FieldMatch, InputSignature, LearnNote, LearnVerb, Lesson, LessonTarget, ModalLayout, Profile, Settings,
 } from '../shared/types';
 import { DEFAULT_PROFILE, DEFAULT_SETTINGS } from '../shared/defaults';
-import { getState, mutateLessons, mutateProfile, setFillingOn } from '../shared/storage';
+import { getState, mutateLessons, mutateProfile, patchSettings, setFillingOn } from '../shared/storage';
+import { pillPlacement, type PillPlace } from '../shared/pillPlace';
 import { BUILD_ID } from '../shared/buildId';
 import { getDoc, cvFileToFile } from '../shared/cvStore';
 import {
@@ -801,6 +802,7 @@ class Controller {
         onUndo: () => this.undo(),
         onStopQueue: () => this.stopQueue(),
         onLayoutChange: (layout) => { this.draggedLayout = layout; },
+        onPillPlace: (place) => this.placePill(place),
       });
       if (!this.wanted) this.modal.minimize();
     }
@@ -818,6 +820,7 @@ class Controller {
         ? { active: !!this.queue.active, batchName: this.queue.batchName, progress: this.queue.progress ?? NO_PROGRESS }
         : undefined,
       layout: this.draggedLayout ?? this.settings.modalLayout,
+      pill: pillPlacement(this.settings),
     });
     // Decided on every report, not when the card is made: the first sweep of a
     // page often fills nothing, and the form behind "Apply now" arrives later.
@@ -870,6 +873,16 @@ class Controller {
    * down, through the settings change (`onStorageChanged` → `pause`). This page is
    * the one that says so first.
    */
+  /**
+   * The pill was dragged and let go here. Kept on this browser for every page: the
+   * other tabs hear the settings change and move theirs too. Held here at once, so
+   * a render before the write lands does not put the pill back.
+   */
+  private placePill(place: PillPlace): void {
+    this.settings = { ...this.settings, pillPlace: place };
+    patchSettings({ pillPlace: place }).catch((e) => console.warn(LOG, 'could not keep the pill\'s place', e));
+  }
+
   private toggle(on: boolean): void {
     if (!on) this.pausingHere = true;
     setFillingOn(on).catch((e) => console.warn(LOG, 'could not switch', e));

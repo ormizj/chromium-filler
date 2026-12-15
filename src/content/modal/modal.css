@@ -243,8 +243,9 @@ button.cf-btn.cf-applied-btn[aria-disabled='true'] {
      and two controls side by side then wrap "Saved · First name" onto two lines. */
   white-space: nowrap;
   /* Three halves on a queue tab — a long learned name, Undo, Next — can be wider
-     than a phone. The pill stays on the screen and its words give way. */
-  max-width: calc(100vw - 2 * var(--space-4));
+     than a phone. The pill stays on the screen and its words give way — with the
+     gap a moved pill keeps from the side it is against. */
+  max-width: calc(100vw - 2 * var(--space-6));
 }
 /* Next is the last half and rounds the pill's end itself. */
 .cf-pill.cf-pill-pair.cf-has-next {

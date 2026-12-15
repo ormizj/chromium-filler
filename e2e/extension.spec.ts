@@ -1750,6 +1750,50 @@ test('Modal: dragging the card on a posting moves it for that page only', async 
   }
 });
 
+test('Modal: the pill drags to the nearer side, stays there on the next page, and a press still opens the card', async () => {
+  const page = await context.newPage();
+  const storedPlace = () => onExtensionPage((p) => p.evaluate(
+    async () => (await chrome.storage.local.get('settings')).settings?.pillPlace,
+  ));
+  try {
+    for (const width of [1280, 390]) {
+      await patchSettings({ pillPlace: null });
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto(urlFor('quick-plain'));
+      const pill = page.locator('.cf-pill');
+      await expect(pill).toBeVisible({ timeout: 20_000 });
+
+      // Drag it by its middle to the left, a little above halfway down. Several
+      // moves, not one: the drag is driven by `pointermove`.
+      const start = (await pill.boundingBox())!;
+      await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(60, 300, { steps: 12 });
+      await page.mouse.up();
+
+      await expect(page.locator('.cf-card'), `${width}px: a drag never opens the card`).toHaveCount(0);
+      // It slides to the side, the window's edge gap from it (`--space-6`).
+      await expect.poll(async () => (await pill.boundingBox())!.x, { message: `${width}px: flush left` }).toBeCloseTo(16, 0);
+      const dropped = (await pill.boundingBox())!;
+      expect(dropped.y + dropped.height / 2, `${width}px: at the height it was dropped`).toBeCloseTo(300, -1);
+      await expect.poll(storedPlace).toMatchObject({ side: 'left' });
+
+      // The next page puts it in the same place.
+      await page.reload();
+      await expect(pill).toBeVisible({ timeout: 20_000 });
+      await expect.poll(async () => (await pill.boundingBox())!.x).toBeCloseTo(16, 0);
+      expect((await pill.boundingBox())!.y).toBeCloseTo(dropped.y, 0);
+
+      // A press is still a press.
+      await pill.click();
+      await expect(page.locator('.cf-card')).toBeVisible();
+    }
+  } finally {
+    await patchSettings({ pillPlace: null });
+    await page.close();
+  }
+});
+
 test('Modal: the footer is Fill again alone, and no overflow menu', async () => {
   const page = await context.newPage();
   try {
