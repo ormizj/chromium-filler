@@ -15,3 +15,5 @@ playwright-report
 /*.png
 undefined/
 dev-store.txt
+# Scratch output from Claude sessions
+/Claude outputs/
