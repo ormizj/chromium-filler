@@ -34,8 +34,16 @@ export const MSG = {
   UNDO_TAB: 'CF_UNDO_TAB',
   /** background -> every frame: the frame whose learning carries `token` undoes it. */
   UNDO_LEARN: 'CF_UNDO_LEARN',
-  /** options -> background: open a batch of URLs in new tabs. */
+  /**
+   * options -> background: open these URLs in new tabs (Postings → Open all new).
+   * Answered at once with `{ since }`, the run's start, which its Undo names.
+   */
   OPEN_URLS: 'CF_OPEN_URLS',
+  /**
+   * options -> background: the Undo of an Open all new — close the tabs it opened
+   * without finishing them, and set back to New what a closed one finished.
+   */
+  UNDO_OPEN: 'CF_UNDO_OPEN',
   /** popup/content -> background: open the options page. */
   OPEN_OPTIONS: 'CF_OPEN_OPTIONS',
   /**
@@ -174,6 +182,7 @@ export type Message =
   | { type: typeof MSG.UNDO_TAB; token: string }
   | { type: typeof MSG.UNDO_LEARN; token: string }
   | { type: typeof MSG.OPEN_URLS; urls: string[] }
+  | { type: typeof MSG.UNDO_OPEN; urls: string[]; since: number }
   // `hash` deep-links to a tab (`profile`, `queue`, `help`, …); `at` names a
   // section on it and `focus` a control inside that, because a tab on its own is
   // not where anything is. The options page already routes on its own hash, so

@@ -166,7 +166,7 @@ export function batchAddText(b: Pick<BatchSummary, 'total'>, name: string): stri
   return `${name} · ${b.total} link${b.total === 1 ? '' : 's'}`;
 }
 
-/** A batch's state, beside its dot on the batch card (`batchState`). */
+/** A batch's state, in the words of the Batch lists (`batchState`). */
 export const BATCH_STATE_TEXT: Record<BatchState, string> = {
   running: 'Running',
   started: 'In progress',
@@ -175,21 +175,10 @@ export const BATCH_STATE_TEXT: Record<BatchState, string> = {
   stale: 'Stale',
 };
 
-/** A batch card's counts: "3 waiting · 2 open" while open, "5 done" once over. */
-export function batchCountsText(b: Pick<BatchSummary, 'waiting' | 'done'>, open = 0): string {
-  if (b.waiting === 0) return `${b.done} done`;
-  return open > 0 ? `${b.waiting} waiting · ${open} open` : `${b.waiting} waiting`;
-}
-
-/** How far through a batch is: "4/9". */
-export function batchTally(b: Pick<BatchSummary, 'done' | 'total'>): string {
-  return `${b.done}/${b.total}`;
-}
-
-/** The fold under the open batches: "Finished batches". */
+/** The Batch lists (Postings, Clean up): the group after the open batches. */
 export const FINISHED_BATCHES_TEXT = 'Finished batches';
 
-/** A batch in Clean up's Batch list, its state in words: "Dec 1 · 5 links · stale". */
+/** A batch in the Batch lists (Postings, Clean up), its state in words: "Dec 1 · 5 links · stale". */
 export function batchOptionText(b: Pick<BatchSummary, 'total'>, name: string, state: BatchState): string {
   return `${batchAddText(b, name)} · ${BATCH_STATE_TEXT[state].toLowerCase()}`;
 }
@@ -280,11 +269,55 @@ export function removedText(n: number): string {
   return `Removed ${n} posting${n === 1 ? '' : 's'}`;
 }
 
+/** The two bulk actions on the Postings view. */
+export type PostingsAction = 'open' | 'done';
+
+const postings = (n: number): string => `${n} posting${n === 1 ? '' : 's'}`;
+
+/** "Open all new", worded as Clean up's Remove: the count in the words. */
+export function openNewText(n: number): string {
+  return n ? `Open ${n} new posting${n === 1 ? '' : 's'}` : 'Open all new';
+}
+
+/** "Mark all done", with the count. */
+export function markDoneText(n: number): string {
+  return n ? `Mark ${n} done` : 'Mark all done';
+}
+
+/** The Postings confirm: how many, and — opening — what closing a tab will do. */
+export function postingsConfirmText(action: PostingsAction, n: number, finishesOnClose: boolean): string {
+  if (action === 'done') return `Mark ${postings(n)} done?`;
+  const tail = finishesOnClose ? ' Closing a tab marks its posting done.' : '';
+  return `Open ${postings(n)} in new tabs?${tail}`;
+}
+
+/** The confirm's own button. */
+export function postingsConfirmButton(action: PostingsAction): string {
+  return action === 'open' ? 'Open' : 'Mark done';
+}
+
+/** What one press did, beside its Undo. */
+export function postingsResultText(action: PostingsAction, n: number): string {
+  return action === 'open' ? `Opened ${postings(n)}` : `Marked ${postings(n)} done`;
+}
+
+/** What the Undo took back. */
+export function postingsUndoneText(action: PostingsAction, n: number): string {
+  if (action === 'open') return n === 1 ? 'Closed that tab' : `Closed those ${n} tabs`;
+  return n === 1 ? 'Set that posting back to New' : `Set those ${n} postings back to New`;
+}
+
 /** Clean up's count above the preview: what matches, and what is ticked when not all of it. */
 export function cleanupSummary(matched: number, ticked: number): string {
   if (matched === 0) return 'Nothing matches';
   const head = `${matched} posting${matched === 1 ? ' matches' : 's match'}`;
   return ticked === matched ? head : `${head} · ${ticked} ticked`;
+}
+
+/** The Postings list's count above it: every posting, or what the filters pick out. */
+export function postingsSummary(shown: number, filtered: boolean): string {
+  if (!filtered) return `${shown} posting${shown === 1 ? '' : 's'}`;
+  return cleanupSummary(shown, shown);
 }
 
 /** The chips under Clean up's Added dates. */

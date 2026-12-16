@@ -10,7 +10,7 @@ import { MSG, type Message } from '../shared/messages';
 import { DEFAULT_STATE } from '../shared/defaults';
 import { dropRetiredKeys } from '../shared/storage';
 import {
-  adoptChildTab, onTabClosed, onTabGrouped, openUrls, queueTab, sessionState, skipUrl, startSession, stopSession,
+  adoptChildTab, onTabClosed, onTabGrouped, openUrls, queueTab, sessionState, skipUrl, startSession, stopSession, undoOpen,
 } from './session';
 import {
   connectAccount, disconnectAccount, setSyncClient, syncIfReady, syncNow, syncOnStartup, syncState,
@@ -64,8 +64,15 @@ chrome.runtime.onMessage.addListener((msg: Message, sender, sendResponse) => {
     return false;
   }
   if (msg.type === MSG.OPEN_URLS) {
-    openUrls(msg.urls)
-      .then(() => sendResponse({ ok: true }))
+    // Answered at once, so the page's Undo works while the tabs are still opening.
+    const since = Date.now();
+    void openUrls(msg.urls, since).catch((e) => console.warn(LOG, 'could not open postings', e));
+    sendResponse({ ok: true, since });
+    return false;
+  }
+  if (msg.type === MSG.UNDO_OPEN) {
+    undoOpen(msg.urls, msg.since)
+      .then((closed) => sendResponse({ ok: true, closed }))
       .catch((e) => sendResponse({ ok: false, error: String(e) }));
     return true;
   }

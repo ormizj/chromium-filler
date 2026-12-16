@@ -8,7 +8,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   adoptChildTab, onTabClosed, onTabGrouped, openUrls, queueTab, sessionState, skipUrl, startSession, stopSession,
-  urlForTab,
+  undoOpen, urlForTab,
 } from './session';
 import { addUrls, deleteUrls } from '../shared/jobUrls';
 import { getJobUrls, getQueueChoices, getSettings, saveJobUrls, saveSettings, setAddTarget } from '../shared/storage';
@@ -431,6 +431,13 @@ describe('urlForTab', () => {
   });
 });
 
+/** The tabs Open all new believes it opened, as `[tabId, url]`. */
+async function openedTabs(): Promise<Array<[number, string]>> {
+  const raw = await chrome.storage.session.get('openedTabs');
+  const map = (raw.openedTabs as Record<string, string>) ?? {};
+  return Object.entries(map).map(([id, url]) => [Number(id), url]);
+}
+
 describe('openUrls — the "open these now" path outside a session', () => {
   it('opens every URL and records nothing — opening is not finishing', async () => {
     await seed(3);
@@ -451,6 +458,76 @@ describe('openUrls — the "open these now" path outside a session', () => {
     await settled(openUrls(['https://j.test/1', 'https://j.test/2']));
 
     expect([...openTabs.values()].map((t) => t.url)).toEqual(['https://j.test/2']);
+  });
+});
+
+describe('openUrls — closing an opened tab finishes its posting', () => {
+  it('finishes the posting a closed tab was opened for, and takes no slot', async () => {
+    await seed(3);
+    await settled(openUrls(['https://j.test/1', 'https://j.test/2'], 500));
+    const [[tab, url]] = await openedTabs();
+    expect(url).toBe('https://j.test/1');
+    closeTab(tab);
+    await settled(onTabClosed(tab));
+    expect(await statuses()).toEqual({ 'https://j.test/1': 'done', 'https://j.test/2': 'new', 'https://j.test/3': 'new' });
+    // No queue: nothing tops up and no queue tab appears.
+    expect(openTabs.size).toBe(1);
+    expect(await sessionTabs()).toEqual([]);
+    expect((await openedTabs()).map(([, u]) => u)).toEqual(['https://j.test/2']);
+  });
+
+  it('finishes nothing with openedTabsFinish off', async () => {
+    await seed(1);
+    await saveSettings({ ...(await getSettings()), openedTabsFinish: false });
+    await settled(openUrls(['https://j.test/1']));
+    const [[tab]] = await openedTabs();
+    closeTab(tab);
+    await settled(onTabClosed(tab));
+    expect(await statuses()).toEqual({ 'https://j.test/1': 'new' });
+    expect(await openedTabs()).toEqual([]);
+  });
+
+  it('Undo closes the tabs still open without finishing them, and unfinishes the closed ones', async () => {
+    await seed(3);
+    const since = Date.now();
+    await settled(openUrls(['https://j.test/1', 'https://j.test/2', 'https://j.test/3'], since));
+    const [[first]] = await openedTabs();
+    closeTab(first);
+    await settled(onTabClosed(first));
+    expect((await statuses())['https://j.test/1']).toBe('done');
+
+    await settled(undoOpen(['https://j.test/1', 'https://j.test/2', 'https://j.test/3'], since));
+    expect(openTabs.size).toBe(0);
+    expect(await openedTabs()).toEqual([]);
+    expect(new Set(Object.values(await statuses()))).toEqual(new Set(['new']));
+  });
+
+  it('Undo leaves a posting finished before the run alone', async () => {
+    await seed(2);
+    await settled(openUrls(['https://j.test/1'], 100));
+    const [[tab]] = await openedTabs();
+    closeTab(tab);
+    await settled(onTabClosed(tab));
+    // j.test/2 was finished elsewhere, before the run it is named in.
+    const list = await getJobUrls();
+    await saveJobUrls(list.map((e) => (e.url === 'https://j.test/2'
+      ? { ...e, status: 'done' as const, history: [...e.history, { status: 'done' as const, at: 50 }] }
+      : e)));
+    await settled(undoOpen(['https://j.test/1', 'https://j.test/2'], Date.now() + 1_000_000));
+    // `since` after j.test/1's finish too: an Undo never reaches back past its own run.
+    expect(await statuses()).toEqual({ 'https://j.test/1': 'done', 'https://j.test/2': 'done' });
+  });
+
+  it('Undo while the tabs are still opening stops the run', async () => {
+    await seed(5);
+    const since = Date.now();
+    const run = openUrls(URLS, since);
+    await vi.advanceTimersByTimeAsync(300); // two opened, the rest waiting on the stagger
+    await undoOpen(URLS, since);
+    await settled(run);
+    expect(openTabs.size).toBe(0);
+    expect(await openedTabs()).toEqual([]);
+    expect(new Set(Object.values(await statuses()))).toEqual(new Set(['new']));
   });
 });
 

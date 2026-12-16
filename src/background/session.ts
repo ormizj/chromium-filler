@@ -29,7 +29,7 @@ import type { JobUrlEntry, Settings } from '../shared/types';
 import {
   getJobUrls, getQueueChoices, getSettings, mutateJobUrls, setAddTarget, setFillingOn, setRunBatch,
 } from '../shared/storage';
-import { batchOf, finishOnClose, recordStatus, statusForUrl } from '../shared/jobUrls';
+import { batchOf, finishOnClose, recordStatus, statusForUrl, unfinish } from '../shared/jobUrls';
 import { batchProgress, nextToOpen } from '../shared/queue';
 import { batchSummaries, carryOnBatch, nextRunBatch } from '../shared/batches';
 import { batchName } from '../shared/labels';
@@ -69,6 +69,12 @@ const LINGER_KEY = 'queueLingerTabs';
  * — works without the `tabGroups` permission.
  */
 const GROUP_KEY = 'queueGroup';
+/**
+ * Tabs Postings → Open all new opened (tab id → url): no queue, no slots — but
+ * closing one finishes its posting, as closing a queue tab does
+ * (`finishesOpenedTabs`), and that run's Undo closes them without finishing any.
+ */
+const OPENED_KEY = 'openedTabs';
 /** Chrome's `TAB_GROUP_ID_NONE`, which lives in an API we have no permission for. */
 const NO_GROUP = -1;
 
@@ -134,6 +140,29 @@ async function getLinger(): Promise<string[]> {
 
 async function setLinger(ids: string[]): Promise<void> {
   await chrome.storage.session.set({ [LINGER_KEY]: ids });
+}
+
+async function getOpened(): Promise<Record<string, string>> {
+  const raw = await chrome.storage.session.get(OPENED_KEY);
+  return (raw[OPENED_KEY] as Record<string, string>) ?? {};
+}
+
+/**
+ * Change the opened-tab map, one change at a time: a run records its tabs while
+ * the user closes others, and two read-modify-writes side by side lose one.
+ */
+let openedWrites: Promise<unknown> = Promise.resolve();
+
+function mutateOpened<T>(fn: (map: Record<string, string>) => T): Promise<T> {
+  const run = async (): Promise<T> => {
+    const map = await getOpened();
+    const out = fn(map);
+    await chrome.storage.session.set({ [OPENED_KEY]: map });
+    return out;
+  };
+  const next = openedWrites.then(run, run);
+  openedWrites = next.catch(() => undefined);
+  return next;
 }
 
 async function getGroup(): Promise<number> {
@@ -502,6 +531,15 @@ export async function skipUrl(url: string, senderTabId?: number): Promise<Sessio
  */
 export async function onTabClosed(tabId: number): Promise<void> {
   const key = String(tabId);
+  const opened = await mutateOpened((map) => {
+    const url = map[key];
+    delete map[key];
+    return url;
+  });
+  if (opened) {
+    if (finishesOpenedTabs(await getSettings())) await finishPostings([opened]);
+    return;
+  }
   const linger = await getLinger();
   if (linger.includes(key)) {
     await setLinger(linger.filter((id) => id !== key));
@@ -590,16 +628,72 @@ export async function sessionState(): Promise<SessionState> {
 }
 
 /**
- * Open an explicit set of URLs (the "open these now" path, outside a session).
- * Staggered like a session batch so a hand-picked selection of 40 still doesn't
- * open as one burst.
+ * Whether closing a tab Open all new opened finishes its posting. The one place
+ * `openedTabsFinish` is read.
  */
-export async function openUrls(urls: string[]): Promise<void> {
-  const { keepInBrowser } = await getSettings();
-  for (const url of urls) {
-    await openJobTab(url, keepInBrowser);
-    await delay(STAGGER_MS);
+function finishesOpenedTabs(settings: Pick<Settings, 'openedTabsFinish'>): boolean {
+  return settings.openedTabsFinish;
+}
+
+/** The Open all new runs still opening, by their `since`: an Undo stops its own. */
+const openRuns = new Map<number, { cancelled: boolean }>();
+
+/**
+ * Open an explicit set of URLs (Postings → Open all new, outside a session).
+ * Staggered like a session batch so a hand-picked selection of 40 still doesn't
+ * open as one burst. Each tab is recorded (`openedTabs`), so closing it finishes
+ * its posting and the run's Undo (`undoOpen`, by the same `since`) can close it.
+ */
+export async function openUrls(urls: string[], since: number = Date.now()): Promise<void> {
+  const run = { cancelled: false };
+  openRuns.set(since, run);
+  try {
+    const { keepInBrowser } = await getSettings();
+    for (const url of urls) {
+      if (run.cancelled) return;
+      const tab = await openJobTab(url, keepInBrowser);
+      if (tab?.id != null) {
+        const id = tab.id;
+        // An Undo that landed while this tab was being made closes it here.
+        const keep = await mutateOpened((map) => {
+          if (run.cancelled) return false;
+          map[String(id)] = url;
+          return true;
+        });
+        if (!keep) {
+          await chrome.tabs.remove(id).catch(() => {});
+          return;
+        }
+      }
+      await delay(STAGGER_MS);
+    }
+  } finally {
+    openRuns.delete(since);
   }
+}
+
+/**
+ * The Undo of an Open all new: stop the run if it is still opening, close the tabs
+ * it opened that are still open — unmapped *first*, so their close finishes nothing
+ * (Stop's and Next's pattern) — and put back to New what a closed one finished.
+ * Answers how many tabs it closed.
+ */
+export async function undoOpen(urls: string[], since: number): Promise<number> {
+  const run = openRuns.get(since);
+  if (run) run.cancelled = true;
+  const wanted = new Set(urls);
+  const ids = await mutateOpened((map) => {
+    const out: number[] = [];
+    for (const [id, url] of Object.entries(map)) {
+      if (!wanted.has(url)) continue;
+      out.push(Number(id));
+      delete map[id];
+    }
+    return out;
+  });
+  await Promise.all(ids.map((id) => chrome.tabs.remove(id).catch(() => {})));
+  await writeJobs((list) => unfinish(list, urls, since));
+  return ids.length;
 }
 
 function delay(ms: number): Promise<void> {

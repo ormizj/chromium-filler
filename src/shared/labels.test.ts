@@ -11,7 +11,8 @@ import {
   ACTION_LABELS, FLOW_TEXT, JOB_STATUS_LABELS, STATUS_TEXT,
   addedText, phoneSplitLines, pillText, pillAria, pillQueueText, queueStateText, queueCountText, queueLeftText,
   PILL_ARIA, QUEUE_CONTROL_ARIA, type ActionKey,
-  removedText, cleanupSummary, batchName, batchPickText, batchAddText, NEW_BATCH_TEXT, BATCH_STATE_TEXT, batchCountsText, batchTally, batchOptionText, postingLine, addedRangeText, CLEANUP_PRESET_LABELS,
+  removedText, openNewText, markDoneText, postingsConfirmText, postingsConfirmButton, postingsResultText,
+  postingsUndoneText, cleanupSummary, postingsSummary, batchName, batchPickText, batchAddText, NEW_BATCH_TEXT, BATCH_STATE_TEXT, batchOptionText, postingLine, addedRangeText, CLEANUP_PRESET_LABELS,
 } from './labels';
 import { CLEANUP_PRESETS } from './cleanup';
 import { STATUS_LABELS } from './fieldStatus';
@@ -133,6 +134,14 @@ describe('Clean up — what the view says', () => {
     expect(cleanupSummary(42, 40)).toBe('42 postings match · 40 ticked');
   });
 
+  it('counts the Postings list: every posting unfiltered, what matches once filtered', () => {
+    expect(postingsSummary(16, false)).toBe('16 postings');
+    expect(postingsSummary(1, false)).toBe('1 posting');
+    expect(postingsSummary(4, true)).toBe('4 postings match');
+    expect(postingsSummary(1, true)).toBe('1 posting matches');
+    expect(postingsSummary(0, true)).toBe('Nothing matches');
+  });
+
   it('says the Added range in words, whichever ends are set', () => {
     const now = new Date(2026, 11, 3, 15).getTime();
     const day = (d: number) => new Date(2026, 11, d).getTime();
@@ -164,12 +173,8 @@ describe('Clean up — what the view says', () => {
     expect(batchAddText({ total: 1 }, 'Dec 5')).toBe('Dec 5 · 1 link');
   });
 
-  it('words every batch state, and a batch\'s counts', () => {
+  it('words every batch state, and a batch in the Batch lists', () => {
     expect(Object.values(BATCH_STATE_TEXT)).toEqual(['Running', 'In progress', 'Not started', 'Finished', 'Stale']);
-    expect(batchCountsText({ waiting: 3, done: 4 }, 2)).toBe('3 waiting · 2 open');
-    expect(batchCountsText({ waiting: 2, done: 0 })).toBe('2 waiting');
-    expect(batchCountsText({ waiting: 0, done: 5 })).toBe('5 done');
-    expect(batchTally({ done: 4, total: 9 })).toBe('4/9');
     expect(batchOptionText({ total: 5 }, 'Dec 1', 'stale')).toBe('Dec 1 · 5 links · stale');
     expect(batchOptionText({ total: 1 }, 'Dec 1', 'started')).toBe('Dec 1 · 1 link · in progress');
   });
@@ -232,5 +237,32 @@ describe('phoneSplitLines — how the numbers in the profile split', () => {
   it('says nothing for numbers that are not there', () => {
     expect(phoneSplitLines('', '')).toEqual([]);
     expect(phoneSplitLines('', '054-1234567').map((l) => l.label)).toEqual(['With a prefix']);
+  });
+});
+
+describe('Postings — Open all new and Mark all done, in words', () => {
+  it('counts the postings in the buttons, and names the action at none', () => {
+    expect(openNewText(0)).toBe('Open all new');
+    expect(openNewText(1)).toBe('Open 1 new posting');
+    expect(openNewText(12)).toBe('Open 12 new postings');
+    expect(markDoneText(0)).toBe('Mark all done');
+    expect(markDoneText(12)).toBe('Mark 12 done');
+  });
+
+  it('asks with the count, and says what closing a tab does only when it does it', () => {
+    expect(postingsConfirmText('open', 12, true)).toBe('Open 12 postings in new tabs? Closing a tab marks its posting done.');
+    expect(postingsConfirmText('open', 12, false)).toBe('Open 12 postings in new tabs?');
+    expect(postingsConfirmText('done', 1, true)).toBe('Mark 1 posting done?');
+    expect(postingsConfirmButton('open')).toBe('Open');
+    expect(postingsConfirmButton('done')).toBe('Mark done');
+  });
+
+  it('says what one press did, and what its Undo took back', () => {
+    expect(postingsResultText('open', 12)).toBe('Opened 12 postings');
+    expect(postingsResultText('done', 1)).toBe('Marked 1 posting done');
+    expect(postingsUndoneText('open', 12)).toBe('Closed those 12 tabs');
+    expect(postingsUndoneText('open', 1)).toBe('Closed that tab');
+    expect(postingsUndoneText('done', 3)).toBe('Set those 3 postings back to New');
+    expect(postingsUndoneText('done', 1)).toBe('Set that posting back to New');
   });
 });

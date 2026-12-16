@@ -2424,7 +2424,7 @@ test('Options: the postings list shows ten, newest first, and Show more adds ten
   await onExtensionPage(async (page) => {
     await page.click('#tab-queue');
     await showSection(page, 'postings-section');
-    await expect(page.locator('#url-filters button:has-text("All") .cf-count')).toHaveText('25');
+    await expect(page.locator('#url-status button[data-view="any"] .cf-count')).toHaveText('25');
     await expect(page.locator('#urls-list li')).toHaveCount(10);
     // The last one added is at the top.
     await expect(page.locator('#urls-list li a').first()).toHaveText('many.example/jobs/24');
@@ -2462,7 +2462,7 @@ test('Options: Clean up draws a hundred matches, Show more adds a hundred, and R
   });
 });
 
-test('Options: done postings in batches older than the latest queue\'s are Stale, in All, and Remove stale has an Undo', async () => {
+test('Options: done postings in batches older than the latest queue\'s are Stale, in Any, and Clean up\'s Stale takes them with an Undo', async () => {
   const line = Date.now() - 3_600_000;
   const done = (url: string, at: number) => jobEntry(url, {
     status: 'done', addedAt: at - 1000, updatedAt: at,
@@ -2481,9 +2481,9 @@ test('Options: done postings in batches older than the latest queue\'s are Stale
     await onExtensionPage(async (page) => {
       await page.click('#tab-queue');
       await showSection(page, 'postings-section');
-      const chip = (name: string) => page.locator('#url-filters .filter', { hasText: name });
-      // All is every posting, the stale ones included.
-      await expect(chip('All')).toHaveText('All 4');
+      const chip = (name: string) => page.locator('#url-status .filter', { hasText: name });
+      // Any is every posting, the stale ones included.
+      await expect(chip('Any')).toHaveText('Any 4');
       await expect(chip('Stale')).toHaveText('Stale 2');
       // The count is the soft badge, its own element beside the word.
       await expect(chip('Stale').locator('.cf-count')).toHaveText('2');
@@ -2496,12 +2496,19 @@ test('Options: done postings in batches older than the latest queue\'s are Stale
       await chip('Stale').click();
       await expect(page.locator('#urls-list li')).toHaveCount(2);
 
-      await page.click('#remove-stale');
-      await expect(page.locator('#toast-label')).toHaveText('Removed 2 stale postings');
-      await expect(chip('Stale')).toHaveCount(0);
-      await expect(page.locator('#remove-stale')).toBeHidden();
-      await page.click('#toast-action');
+      // Removing them is Clean up's: its Stale status, a confirm, an Undo.
+      await showSection(page, 'cleanup-section');
+      await page.locator('#cleanup-status button[data-view="stale"]').click();
+      await expect(page.locator('#cleanup-list li')).toHaveCount(2);
+      await page.click('#cleanup-remove');
+      await page.click('#cleanup-really');
+      await expect(page.locator('#cleanup-result-text')).toHaveText('Removed 2 postings');
+      await showSection(page, 'postings-section');
+      await expect(chip('Stale')).toHaveText('Stale 0');
+      await showSection(page, 'cleanup-section');
+      await page.click('#cleanup-undo');
       // Back as they were: stale, not re-dated into this batch.
+      await showSection(page, 'postings-section');
       await expect(chip('Stale')).toHaveText('Stale 2');
       await expect(chip('Done')).toHaveText('Done 1');
     });
@@ -2544,19 +2551,19 @@ test('Options: Clean up previews what a keyword takes, keeps an unticked row, an
     await expect(page.locator('#cleanup-confirm-label')).toHaveText(/^Remove 1 posting from the queue\?/);
     await page.click('#cleanup-cancel');
     await expect(page.locator('#cleanup-confirm')).toBeHidden();
-    await expect(page.locator('#url-filters button:has-text("All") .cf-count')).toHaveText('4');
+    await expect(page.locator('#url-status button[data-view="any"] .cf-count')).toHaveText('4');
 
     await page.click('#cleanup-remove');
     await page.click('#cleanup-really');
     await expect(page.locator('#cleanup-result-text')).toHaveText('Removed 1 posting');
-    await expect(page.locator('#url-filters button:has-text("All") .cf-count')).toHaveText('3');
+    await expect(page.locator('#url-status button[data-view="any"] .cf-count')).toHaveText('3');
     expect(await statusOf('https://www.linkedin.com/jobs/view/1')).toBe('deleted');
     expect(await statusOf('https://www.linkedin.com/jobs/view/2')).toBe('done');
     // The kept row is still there, still unticked.
     await expect(page.locator('#cleanup-list li', { hasText: 'view/2' }).locator('input')).not.toBeChecked();
 
     await page.click('#cleanup-undo');
-    await expect(page.locator('#url-filters button:has-text("All") .cf-count')).toHaveText('4');
+    await expect(page.locator('#url-status button[data-view="any"] .cf-count')).toHaveText('4');
     await expect(page.locator('#cleanup-result')).toBeHidden();
   });
   // Back as it was, in its place: the Undo is not a re-add dated now.
@@ -2605,25 +2612,20 @@ test('Options: Add to keeps adding to the batch a press began, and Clean up\'s B
     await page.click('#add-urls');
     await expect(page.locator('#add-result-text')).toHaveText('Added 2 links to the queue. In a new batch.');
 
-    // The Postings view tells the two apart: the new one a card, Not started; the
-    // finished one folded away, with its check dot and its word.
+    // The Postings view's Batch list is Clean up's: the open batch — the new one,
+    // not started — then the finished one, each with its state in words.
     await showSection(page, 'postings-section');
-    const cards = page.locator('#url-batches');
-    await expect(cards.locator('.batch-row.fresh')).toContainText('Not started');
-    await expect(cards.locator('.batch-row.fresh')).toContainText('2 waiting');
-    const fold = cards.locator('.batch-fold');
-    await expect(fold.locator('summary')).toContainText('Finished batches');
-    await expect(fold.locator('.batch-row.finished')).toBeHidden();
-    await fold.locator('summary').click();
-    const finished = fold.locator('.batch-row.finished');
-    await expect(finished).toContainText('Finished');
-    await expect(finished).toContainText('4 done');
-    await expect(finished.locator('.cf-dot.ok')).toBeVisible();
-    // Pressing a card shows its postings; pressing it again, every batch's.
-    await finished.click();
-    await expect(finished).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.locator('#urls-list li')).toHaveCount(4);
-    await finished.click();
+    const postingsBatch = page.locator('#url-batch');
+    const waiting = postingsBatch.locator('optgroup').first().locator('option');
+    await expect(waiting).toHaveCount(1);
+    await expect(waiting).toContainText('2 links · not started');
+    await expect(postingsBatch.locator('optgroup').nth(1).locator('option')).toContainText('finished');
+    await expect(page.locator('#urls-list li')).toHaveCount(6);
+    // Picking one shows its postings; Any batch, every batch's.
+    await postingsBatch.selectOption((await waiting.getAttribute('value'))!);
+    await expect(page.locator('#urls-list li')).toHaveCount(2);
+    await expect(page.locator('#url-summary')).toHaveText('2 postings match');
+    await postingsBatch.selectOption('');
     await expect(page.locator('#urls-list li')).toHaveCount(6);
 
     await showSection(page, 'cleanup-section');
@@ -2819,15 +2821,31 @@ test('Options: the queue filters and searches, and Remove can be undone', async 
 
     // Filter chips carry their own counts, so the filter is legible before it
     // is pressed.
-    await page.click('#url-filters button:has-text("Done")');
+    await expect(page.locator('#url-summary')).toHaveText('2 postings');
+    await page.click('#url-status button[data-view="done"]');
     await expect(page.locator('#urls-list li')).toHaveCount(1);
     await expect(page.locator('#urls-list')).toContainText('beta.example');
+    await expect(page.locator('#url-summary')).toHaveText('1 posting matches');
 
-    await page.click('#url-filters button:has-text("All")');
-    await page.fill('#url-search', 'alpha');
+    await page.click('#url-status button[data-view="any"]');
+    // Link has: Clean up's word filter, on the list.
+    await page.fill('#url-match', 'alpha');
     await expect(page.locator('#urls-list li')).toHaveCount(1);
     await expect(page.locator('#urls-list')).toContainText('alpha.example');
-    await page.fill('#url-search', '');
+    await page.click('#url-reset');
+    await expect(page.locator('#url-match')).toHaveValue('');
+    await expect(page.locator('#urls-list li')).toHaveCount(2);
+
+    // Added: Clean up's date filter, its chips filling the boxes.
+    await page.click('#url-ages [data-preset="overMonth"]');
+    await expect(page.locator('#url-summary')).toHaveText('Nothing matches');
+    await page.click('#url-ages [data-preset="overMonth"]');
+    await page.click('#url-ages [data-preset="today"]');
+    await expect(page.locator('#url-range-text')).toHaveText('Added today');
+    await expect(page.locator('#urls-list li')).toHaveCount(2);
+    await page.click('#url-reset');
+    await expect(page.locator('#url-from')).toHaveValue('');
+    await expect(page.locator('#url-summary')).toHaveText('2 postings');
 
     await page.click('#urls-list li:has-text("alpha.example") button:has-text("Remove")');
     await expect(page.locator('#urls-list li')).toHaveCount(1);
@@ -2838,34 +2856,138 @@ test('Options: the queue filters and searches, and Remove can be undone', async 
   });
 });
 
-test('Options: Clear all confirms, then tombstones rather than emptying the list', async () => {
+test('Options: Open all new opens the waiting postings shown — every batch or the one picked, narrowed by the filters, counted', async () => {
+  const [a1, a2, a3, b1, b2] = queueSeedUrls();
+  const older = Date.now() - 7_200_000;
+  const newer = Date.now() - 3_600_000;
+  const posting = (url: string, at: number, done = false) => jobEntry(url, {
+    status: done ? 'done' : 'new', addedAt: at, updatedAt: at + 10,
+    history: done ? [{ status: 'new', at }, { status: 'done', at: at + 10 }] : [{ status: 'new', at }],
+  });
   await seedJobUrls([
-    jobEntry('https://gone.example/jobs/1'),
-    jobEntry('https://gone.example/jobs/2'),
+    posting(a1, older), posting(a2, older), posting(a3, older),
+    posting(b1, newer), posting(b2, newer, true),
   ]);
+  const opened = (): Page[] => context.pages().filter((p) => p.url().includes('quick-board.html?job=plain&n='));
+
+  try {
+    await onExtensionPage(async (page) => {
+      await page.click('#tab-queue');
+      await showSection(page, 'postings-section');
+      const button = page.locator('#open-new');
+      // No batch picked: every batch's waiting postings, counted in the words.
+      await expect(button).toHaveText('Open 4 new postings');
+      await expect(button).toBeEnabled();
+
+      // The older batch picked, then narrowed by Link has: one posting.
+      await page.selectOption('#url-batch', String(older));
+      await expect(button).toHaveText('Open 3 new postings');
+      await page.fill('#url-match', 'n=2');
+      await expect(button).toHaveText('Open 1 new posting');
+      // Leave out if (Clean up's Keep if): a word after the site takes a posting out.
+      await page.fill('#url-match', '');
+      await page.fill('#url-keep', 'n=1');
+      await expect(button).toHaveText('Open 2 new postings');
+      await page.fill('#url-keep', 'n=1, n=3');
+      await expect(button).toHaveText('Open 1 new posting');
+
+      // The Done chip shows nothing waiting: nothing to open.
+      await page.locator('#url-status .filter', { hasText: 'Done' }).click();
+      await expect(button).toBeDisabled();
+      await expect(button).toHaveText('Open all new');
+      await page.locator('#url-status .filter', { hasText: 'Any' }).click();
+      await expect(button).toBeEnabled();
+
+      // Every waiting posting again: four, under the ten that would ask first.
+      await page.click('#url-reset');
+      await expect(button).toHaveText('Open 4 new postings');
+      await button.click();
+      await expect(page.locator('#postings-confirm')).toBeHidden();
+      await expect(page.locator('#postings-result-text')).toHaveText('Opened 4 postings');
+      // Held while the pointer is on it, so the Undo is still there below.
+      await page.hover('#postings-result');
+      await expect.poll(() => opened().map((p) => p.url()).sort()).toEqual([a1, a2, a3, b1].sort());
+
+      // Opening is not finishing; closing an opened tab is, as with a queue tab.
+      const status = (url: string) => page.evaluate(async (u) =>
+        (((await chrome.storage.local.get('jobUrls')).jobUrls ?? []) as JobUrlEntry[]).find((e) => e.url === u)?.status, url);
+      expect(await status(a2)).toBe('new');
+      await opened().find((p) => p.url() === a1)!.close();
+      await expect.poll(() => status(a1)).toBe('done');
+      await expect.poll(() => status(a2)).toBe('new');
+
+      // Undo: the other three close, finishing nothing, and a1 is waiting again —
+      // in its own batch, never re-dated as a fresh add.
+      await page.click('#postings-undo');
+      await expect(page.locator('#queue-status')).toHaveText('Closed those 3 tabs');
+      await expect.poll(() => opened().length).toBe(0);
+      await expect.poll(() => status(a1)).toBe('new');
+      const entries = await page.evaluate(async () => ((await chrome.storage.local.get('jobUrls')).jobUrls ?? []) as JobUrlEntry[]);
+      for (const url of [a2, a3, b1]) expect(entries.find((e) => e.url === url)?.status).toBe('new');
+      const back = entries.find((e) => e.url === a1)!;
+      const [done, undo] = back.history.slice(-2);
+      expect(done.status).toBe('done');
+      expect(undo).toEqual({ status: 'new', at: done.at + 1 });
+      await page.selectOption('#url-batch', String(older));
+      await expect(button).toHaveText('Open 3 new postings');
+    });
+  } finally {
+    await Promise.all(opened().map((p) => p.close()));
+  }
+});
+
+test('Options: Mark all done marks the waiting postings shown — past ten each bulk action asks first, and both undo', async () => {
+  const at = Date.now() - 3_600_000;
+  const urls = Array.from({ length: 12 }, (_, i) => `https://mark.example/jobs/${i + 1}`);
+  await seedJobUrls(urls.map((url) => jobEntry(url, { addedAt: at, updatedAt: at, history: [{ status: 'new', at }] })));
+  const statuses = async (page: Page) => (await page.evaluate(async () =>
+    ((await chrome.storage.local.get('jobUrls')).jobUrls ?? []) as JobUrlEntry[])).map((e) => e.status);
 
   await onExtensionPage(async (page) => {
     await page.click('#tab-queue');
     await showSection(page, 'postings-section');
-    await page.click('#clear-urls');
-    // Named count — this one is not undoable.
-    await expect(page.locator('#clear-confirm-label')).toContainText('2');
+    const mark = page.locator('#mark-done');
+    const confirm = page.locator('#postings-confirm');
+    await expect(mark).toHaveText('Mark 12 done');
 
-    await page.click('#clear-cancel');
-    await expect(page.locator('#urls-list li')).toHaveCount(2);
+    // Twelve: Open all new asks first, and says what closing a tab will do.
+    await page.click('#open-new');
+    await expect(confirm).toBeVisible();
+    await expect(page.locator('#postings-confirm-label')).toHaveText('Open 12 postings in new tabs? Closing a tab marks its posting done.');
+    await expect(page.locator('#postings-really')).toHaveText('Open');
+    await page.click('#postings-cancel');
+    await expect(confirm).toBeHidden();
+    await expect(page.locator('#open-new')).toBeFocused();
 
-    await page.click('#clear-urls');
-    await page.click('#clear-really');
-    // Cleared, not filtered — the tombstones left behind must not make the queue
-    // claim a filter is hiding them.
-    await expect(page.locator('#urls-list li.empty')).toContainText('No postings yet');
-    await expect(page.locator('#urls-list li:not(.empty)')).toHaveCount(0);
+    // Mark all done asks too; Escape takes the question back.
+    await mark.click();
+    await expect(page.locator('#postings-confirm-label')).toHaveText('Mark 12 postings done?');
+    await expect(page.locator('#postings-really')).toHaveText('Mark done');
+    await page.keyboard.press('Escape');
+    await expect(confirm).toBeHidden();
+    await expect(mark).toBeFocused();
+    expect(new Set(await statuses(page))).toEqual(new Set(['new']));
+
+    await mark.click();
+    await page.click('#postings-really');
+    await expect(page.locator('#postings-result-text')).toHaveText('Marked 12 postings done');
+    await expect.poll(async () => new Set(await statuses(page))).toEqual(new Set(['done']));
+    await expect(mark).toBeDisabled();
+
+    // Undo: each one back to New, in its own batch.
+    await page.click('#postings-undo');
+    await expect(page.locator('#queue-status')).toHaveText('Set those 12 postings back to New');
+    await expect.poll(async () => new Set(await statuses(page))).toEqual(new Set(['new']));
+    await expect(mark).toHaveText('Mark 12 done');
+
+    // Ten or fewer: it acts on the press, and the Undo is the way back.
+    await page.fill('#url-keep', 'jobs/11, jobs/12');
+    await expect(mark).toHaveText('Mark 10 done');
+    await mark.click();
+    await expect(confirm).toBeHidden();
+    await expect(page.locator('#postings-result-text')).toHaveText('Marked 10 postings done');
+    await expect.poll(async () => (await statuses(page)).filter((s) => s === 'done').length).toBe(10);
   });
-
-  // A splice would come straight back on the next sync — a union can only grow.
-  const raw = await readJobUrls();
-  expect(raw).toHaveLength(2);
-  expect(raw.every((e) => e.status === 'deleted')).toBe(true);
 });
 
 test('Options: the phone numbers have their own heading in Your details, and save with the form', async () => {

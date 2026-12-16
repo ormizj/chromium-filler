@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
-  addableBatches, batchForAdd, batchState, batchSummaries, carryOnBatch, nextRunBatch, resolveAddTarget,
-  splitBatches,
+  addableBatches, asksFirst, batchForAdd, batchState, batchSummaries, carryOnBatch, nextRunBatch, openAllUrls,
+  resolveAddTarget, splitBatches,
 } from './batches';
 import { addUrls, applyStatus, deleteUrls } from './jobUrls';
 import type { JobUrlEntry } from './types';
@@ -27,6 +27,26 @@ describe('batchSummaries — the batches, newest first', () => {
   it('counts a newer peer\'s status in the total only', () => {
     const list = applyStatus(build(), 'a', 'interviewing', 400);
     expect(batchSummaries(list)[1]).toEqual({ id: 100, total: 2, waiting: 0, done: 1 });
+  });
+});
+
+describe('openAllUrls — what "Open all new" opens', () => {
+  it('opens the waiting postings of one batch, or of every batch', () => {
+    expect(openAllUrls(build(), 200)).toEqual(['c', 'd', 'e']);
+    expect(openAllUrls(build(), 100)).toEqual(['a']);
+    expect(openAllUrls(build(), undefined)).toEqual(['a', 'c', 'd', 'e']);
+  });
+
+  it('opens nothing in a finished batch or a removed one', () => {
+    const list = applyStatus(build(), 'a', 'done', 500);
+    expect(openAllUrls(list, 100)).toEqual([]);
+    expect(openAllUrls(build(), 300)).toEqual([]);
+  });
+
+  it('leaves out the batch a queue is running: the queue opens those', () => {
+    expect(openAllUrls(build(), 200, 200)).toEqual([]);
+    expect(openAllUrls(build(), undefined, 200)).toEqual(['a']);
+    expect(openAllUrls(build(), 100, 200)).toEqual(['a']);
   });
 });
 
@@ -125,5 +145,13 @@ describe('splitBatches — open ones, then the finished fold', () => {
       finished: [{ id: 100, total: 2, waiting: 0, done: 2 }],
     });
     expect(splitBatches(list, { running: 100, staleLine: 0 }).open.map((x) => x.id)).toEqual([200, 100]);
+  });
+});
+
+describe('asksFirst — a bulk Open or Mark done asks only above ten', () => {
+  it('acts at once up to ten, asks above', () => {
+    expect(asksFirst(0)).toBe(false);
+    expect(asksFirst(10)).toBe(false);
+    expect(asksFirst(11)).toBe(true);
   });
 });

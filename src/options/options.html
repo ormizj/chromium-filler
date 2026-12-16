@@ -124,30 +124,80 @@
           </div>
         </section>
 
-        <!-- A list: what narrows it and what acts on all of it above it — so a long
-             list never pushes them out of reach — then the rows, then Show more. -->
+        <!-- A list, built as Clean up is — the header, Clean up's five filters as
+             fields in its order, the action row, the count, then the rows — because
+             both are one list narrowed by the same matching (`cleanupMatches`), and
+             one code path draws both filter panels (`FilterPanel` in options.ts).
+             What narrows it and what acts on all of it sit above it, so a long list
+             never pushes them out of reach. -->
         <section id="postings-section" hidden>
-          <h2>Postings</h2>
-          <!-- The batches as cards, each with its state (Running, In progress, Not
-               started) in a dot and a word; the finished ones fold under one line.
-               Pressing one shows its postings — the chips below count that batch. -->
-          <div id="url-batches" class="batch-list" role="group" aria-label="Batches" hidden></div>
-          <div class="filters" id="url-filters" role="group" aria-label="Filter by status"></div>
-          <input type="search" id="url-search" class="search" placeholder="Search by host or path…" aria-label="Search postings" />
-          <div class="actions">
-            <button id="open-new">Open all “new” now</button>
-            <button id="remove-stale" hidden>Remove stale</button>
-            <button id="clear-urls" class="btn-danger">Clear all</button>
-            <span id="queue-status" class="status" role="status" aria-live="polite"></span>
+          <h2 id="postings-heading">Postings</h2>
+          <p class="hint"></p>
+          <div class="field">
+            <span class="field-label" id="url-status-label">Status</span>
+            <div class="filters" id="url-status" role="group" aria-labelledby="url-status-label"></div>
           </div>
-          <div id="clear-confirm" class="confirm" hidden>
-            <p class="label" id="clear-confirm-label"></p>
-            <div class="actions">
-              <button id="clear-really" class="btn-danger">Delete</button>
-              <button id="clear-cancel">Cancel</button>
+
+          <div class="field">
+            <label class="field-label" id="url-match-label" for="url-match">Link has</label>
+            <div class="cleanup-v">
+              <input type="search" id="url-match" autocomplete="off" placeholder="linkedin, indeed" />
+              <div class="filters" id="url-sites" role="group" aria-label="Sites in the queue"></div>
             </div>
           </div>
 
+          <!-- Clean up's Keep if: on a list that shows rather than removes, what it
+               spares is left out. -->
+          <div class="field">
+            <label class="field-label" id="url-keep-label" for="url-keep">Leave out if</label>
+            <input type="search" id="url-keep" autocomplete="off" placeholder="senior, intern" />
+          </div>
+
+          <div class="field">
+            <label class="field-label" id="url-added-label" for="url-from">Added</label>
+            <div class="cleanup-v">
+              <div class="cleanup-range">
+                <input type="date" id="url-from" aria-label="Added from" />
+                <span class="cleanup-range-to">to</span>
+                <input type="date" id="url-to" aria-label="Added to" />
+              </div>
+              <div class="filters" id="url-ages" role="group" aria-label="Added, in one press"></div>
+              <p id="url-range-text" class="cleanup-note" aria-live="polite" hidden></p>
+            </div>
+          </div>
+
+          <div class="field">
+            <label class="field-label" id="url-batch-label" for="url-batch">Batch</label>
+            <select id="url-batch"></select>
+          </div>
+
+          <!-- Open all new opens the waiting postings the list shows; Mark all done
+               marks them done. Each is counted in its words as Clean up's Remove is,
+               asks first past ten (#postings-confirm), and has an Undo
+               (#postings-result, held like #add-result). Removing postings is Clean
+               up's (a preview, a confirm and an Undo). -->
+          <div class="actions">
+            <button id="open-new">Open all new</button>
+            <button id="mark-done">Mark all done</button>
+            <button id="url-reset" class="btn-ghost">Clear filters</button>
+            <span id="postings-result" class="add-result" hidden>
+              <span id="postings-result-text" role="status" aria-live="polite"></span>
+              <button id="postings-undo" class="btn-ghost">Undo</button>
+            </span>
+            <span id="queue-status" class="status" role="status" aria-live="polite"></span>
+          </div>
+
+          <!-- Past ten, Open all new and Mark all done ask first, with the count. The
+               count follows the list while this is open. -->
+          <div id="postings-confirm" class="confirm calm" hidden>
+            <p class="label" id="postings-confirm-label"></p>
+            <div class="actions">
+              <button id="postings-really" class="btn-primary">Open</button>
+              <button id="postings-cancel">Cancel</button>
+            </div>
+          </div>
+
+          <p id="url-summary" class="list-caption" role="status" aria-live="polite"></p>
           <ul id="urls-list" class="urls"></ul>
           <div class="more-row"><button id="show-more" hidden>Show more</button></div>
         </section>
@@ -157,7 +207,7 @@
              Undo beside it. Built by options.ts (`renderCleanup`) from module state,
              because the list redraws on every storage change while a queue runs.
              Each filter is a field — its name over its control — and each name's `?`
-             opens under that control (`initCleanup`). -->
+             opens under that control (`initFilterPanel`). -->
         <section id="cleanup-section" hidden>
           <h2 id="cleanup-heading">Clean up</h2>
           <p class="hint"></p>
@@ -491,6 +541,10 @@
             <div class="setrow">
               <div class="setrow-text"><h5></h5></div>
               <label class="switch"><input type="checkbox" id="queue-keeps-group" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
+            </div>
+            <div class="setrow">
+              <div class="setrow-text"><h5></h5></div>
+              <label class="switch"><input type="checkbox" id="opened-tabs-finish" class="switch-input" /><span class="switch-track" aria-hidden="true"><i></i></span></label>
             </div>
             <div class="setrow">
               <div class="setrow-text"><h5></h5></div>

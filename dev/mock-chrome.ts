@@ -20,7 +20,7 @@ import {
 import { clientProblem, normalizeClient, type SyncClient } from '../src/shared/syncConfig';
 import { DEFAULT_SETTINGS } from '../src/shared/defaults';
 import type { FieldKey, JobUrlEntry, Lesson } from '../src/shared/types';
-import { applyStatus, makeEntry } from '../src/shared/jobUrls';
+import { applyStatus, batchOf, makeEntry } from '../src/shared/jobUrls';
 import { batchProgress, nextToOpen } from '../src/shared/queue';
 import { batchSummaries, nextRunBatch } from '../src/shared/batches';
 import { batchName } from '../src/shared/labels';
@@ -58,7 +58,14 @@ const LONG = ['questions-long', 'answers-long'].includes(new URLSearchParams(loc
  * Remove — start from the full seed every time, or the second load would find the
  * first one's postings already gone.
  */
-const RESEED = ['cleanup', 'cleanup-removed'].includes(new URLSearchParams(location.search).get('state') ?? '');
+const STATE = new URLSearchParams(location.search).get('state') ?? '';
+/**
+ * Postings → Open all new past ten (`postings-confirm`, `postings-result`): the seed
+ * waits on five, so these add eight more to its newest batch — from a fresh seed
+ * every load, since `postings-result` acts on the store.
+ */
+const MANY_WAITING = ['postings-confirm', 'postings-result'].includes(STATE);
+const RESEED = ['cleanup', 'cleanup-removed'].includes(STATE) || MANY_WAITING;
 
 /** Seed realistic data on first run so the UI isn't empty. */
 function seedIfEmpty(): void {
@@ -192,9 +199,9 @@ const BATCH_DONE = Date.now() - 10 * HOUR;
 const BATCH_NEW = Date.now() - 3 * HOUR;
 
 /**
- * Sixteen postings in four batches — what Start, Add to, the Postings batch
- * cards and Clean up's Batch list name:
- * - six days ago: five, all done — Stale (its filter, its tile, Remove stale);
+ * Sixteen postings in four batches — what Start, Add to and the Batch lists of
+ * Postings and Clean up name:
+ * - six days ago: five, all done — Stale (its filter, its tile, Clean up's Stale);
  * - yesterday, the batch the latest queue ran: four done, three waiting — two
  *   of them added later into the same batch (Add to);
  * - ten hours ago: two, both done — Finished, not Stale (newer than the run);
@@ -222,6 +229,14 @@ function seedJobUrls(): JobUrlEntry[] {
   });
 }
 seedIfEmpty();
+if (MANY_WAITING) {
+  const all = readAll();
+  const list = (all.jobUrls as JobUrlEntry[]) ?? [];
+  const newest = list.reduce((a, b) => (b.addedAt > a.addedAt ? b : a));
+  const more = Array.from({ length: 8 }, (_, i) =>
+    makeEntry(`https://jobs.many.test/postings/${i + 1}`, newest.addedAt + (i + 1) * 60_000, batchOf(newest)));
+  writeAll({ ...all, jobUrls: [...list, ...more] });
+}
 
 type StorageKeys = string | string[] | Record<string, unknown> | null | undefined;
 
@@ -381,7 +396,10 @@ function fakeSyncState(): SyncState {
 }
 
 function backgroundReply(
-  msg: { type?: string; batchSize?: number; batch?: number; url?: string; clientId?: string; clientSecret?: string },
+  msg: {
+    type?: string; batchSize?: number; batch?: number; url?: string; urls?: string[]; clientId?: string;
+    clientSecret?: string;
+  },
 ): unknown {
   switch (msg?.type) {
     case MSG.SYNC_STATE:
@@ -414,6 +432,11 @@ function backgroundReply(
       return sessionSnapshot();
     case MSG.SESSION_STATE:
       return sessionSnapshot();
+    // Postings → Open all new: nothing opens in the harness; its Undo closes "them".
+    case MSG.OPEN_URLS:
+      return { ok: true, since: Date.now() };
+    case MSG.UNDO_OPEN:
+      return { ok: true, closed: msg.urls?.length ?? 0 };
     case MSG.QUEUE_TAB:
       return {
         inQueue: sessionActive, active: sessionActive, batchName: sessionSnapshot().batchName,

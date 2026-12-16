@@ -239,6 +239,15 @@ export const SETTINGS_HELP: Record<keyof Settings, HelpEntry> = {
       + 'it, the next posting opens outside any group.',
     when: 'Turn it off to have postings open as ordinary tabs.',
   },
+  openedTabsFinish: {
+    title: 'Closing an opened posting marks it done',
+    short: 'A tab that Open all new opened marks its posting done when you close it.',
+    body: 'Postings → Open all new opens each waiting posting in a tab of its own, outside '
+      + 'the queue. With this on, closing one of those tabs marks its posting done, just as '
+      + 'closing a queue tab does. The Undo beside Open all new closes the tabs it opened '
+      + 'without marking anything done, and sets back to New any you had already closed.',
+    when: 'Turn it off to mark those postings done yourself.',
+  },
   markStalePostings: {
     title: 'Set older batches apart',
     short: 'Done postings in batches older than your latest queue’s are shown as Stale.',
@@ -372,8 +381,8 @@ export const DEVICE_ONLY_TEXT: ScopeLine[] = [
 
 export type ConceptKey =
   | 'howItWorks' | 'neverSubmits' | 'learning' | 'fieldMenu' | 'customFields' | 'dots'
-  | 'coverLetter' | 'leftAlone' | 'sessions' | 'batches' | 'queuePill' | 'done' | 'cleanup'
-  | 'alreadyDone' | 'syncClient' | 'phoneParts' | 'latinNames';
+  | 'coverLetter' | 'leftAlone' | 'sessions' | 'batches' | 'queuePill' | 'done' | 'postings'
+  | 'cleanup' | 'alreadyDone' | 'syncClient' | 'phoneParts' | 'latinNames';
 
 /**
  * One numbered step of a guide the user follows with another site open beside it.
@@ -629,10 +638,9 @@ export const CONCEPT_HELP: Record<ConceptKey, HelpEntry> = {
       + 'next links you add begin a new batch, and the ones after them join it. To keep adding '
       + 'to an earlier batch, pick it in Add to: links keep going there until you start a queue '
       + 'again. A batch whose postings are all done is finished, and takes no more. Start offers the batch your last queue ran while anything in it is waiting, '
-      + 'else the newest batch with postings waiting — and you can pick any other. Under '
-      + 'Postings each batch says where it stands: Running, In progress or Not started while '
-      + 'postings wait in it, and — folded under Finished batches — Finished, or Stale once a '
-      + 'later batch has been run. Press a batch to see its postings.',
+      + 'else the newest batch with postings waiting — and you can pick any other. The Batch '
+      + 'filter under Postings and under Clean up names every batch and where it stands: '
+      + 'running, in progress, not started, finished or stale. Pick one to see its postings.',
     when: 'Stale postings are the done ones in batches older than the one your latest queue ran.',
   },
   queuePill: {
@@ -650,11 +658,25 @@ export const CONCEPT_HELP: Record<ConceptKey, HelpEntry> = {
     title: 'New and Done',
     short: 'A posting is waiting, or you have finished with it.',
     body: 'Every posting is New until you finish it, then Done. Closing a tab the queue '
-      + 'opened marks its posting Done and opens the next one; so does Next →. You can also '
-      + 'set any posting either way from its row in Options → Queue. Only you set it: the '
+      + 'opened marks its posting Done and opens the next one; so does Next →. Closing a tab '
+      + 'that Open all new opened marks its posting Done too. You can also set any posting '
+      + 'either way from its row in Options → Queue, or every one the list shows with Mark all done. Only you set it: the '
       + 'extension cannot see a site\'s Submit button being pressed, so it never claims an '
       + 'application went in.',
     when: 'You want to know what the two words in the queue mean.',
+  },
+  postings: {
+    title: 'Postings',
+    short: 'Narrow the list by status, site, words in the link, dates or batch, then open the new ones, mark them done, or set each posting\'s status.',
+    body: 'Set the filters you need; a posting is listed only if it passes all of them. Open all '
+      + 'new opens the waiting postings the list shows, each in a tab of its own — never the '
+      + 'batch a running queue is working through, which opens its own — and closing one of '
+      + 'those tabs marks its posting Done, as closing a queue tab does. Mark all done marks '
+      + 'every waiting posting the list shows Done at once. Either asks first when it would '
+      + 'take more than ten, and has an Undo beside it for a few seconds: the Undo of an open '
+      + 'closes the tabs it opened and sets back to New any you had already closed. Set a '
+      + 'posting New or Done from its row. To remove many at once, use Clean up.',
+    when: 'Finding a posting again, or opening one site\'s postings without a queue.',
   },
   cleanup: {
     title: 'Clean up the queue',
@@ -776,6 +798,52 @@ export const CLEANUP_HELP: Record<CleanupFilterKey, HelpEntry> = {
       + 'next, or into a batch you picked in Add to. Each is listed by the day it began, with '
       + 'how many of its links are left.',
     when: 'Clearing out a round you are finished with, without touching the others.',
+  },
+};
+
+/** The filters of Options → Queue → Postings: Clean up's, every one, in its order. */
+export type PostingsFilterKey = CleanupFilterKey;
+
+/**
+ * How each Postings filter narrows the list — the same matching as Clean up's
+ * (`cleanupMatches`), worded for a list that shows rather than one that removes.
+ * What the list shows is also what Open all new opens and Mark all done marks (its waiting ones).
+ */
+export const POSTINGS_HELP: Record<PostingsFilterKey, HelpEntry> = {
+  status: {
+    title: 'Status',
+    body: 'New postings are still waiting. Stale ones are done, in a batch older than the one '
+      + 'your latest queue ran; Done ones are the rest of the finished. The number on each chip '
+      + 'is how many postings that choice would show.',
+  },
+  match: {
+    title: 'Link has',
+    body: 'Shows every posting whose link contains any of these words, separated by commas. '
+      + 'Capitals and accents do not matter, and a word also matches inside a longer one: dev '
+      + 'shows developer too. Tap a site under the box to add it. Leave it empty to show every '
+      + 'posting.',
+    example: 'linkedin, indeed',
+  },
+  keep: {
+    title: 'Leave out if',
+    body: 'Hides a posting when the part of its link after the site name contains any of these '
+      + 'words — Clean up\'s Keep if, on this list. With senior, remotework.co.il/jobs/senior-dev '
+      + 'is left out, but remotework.co.il/jobs/123 is not.',
+    when: 'Opening a site\'s postings but not all of them: Open all new opens only what shows.',
+    example: 'senior, intern',
+  },
+  added: {
+    title: 'Added',
+    body: 'Shows postings added between these two days, both included. Leave a box empty for no '
+      + 'limit on that side, or tap a chip such as Last 7 days.',
+  },
+  batch: {
+    title: 'Batch',
+    body: 'Shows only the postings in one batch — the links added between one queue and the '
+      + 'next, or into a batch you picked in Add to. Each is listed by the day it began, with '
+      + 'how many links it has and where it stands: running, in progress, not started, '
+      + 'finished or stale.',
+    when: 'Opening one round\'s postings by hand, or seeing how far it got.',
   },
 };
 

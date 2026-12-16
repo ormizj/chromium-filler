@@ -104,6 +104,29 @@ function waitingBatches(list: JobUrlEntry[], seen: readonly string[] = []): numb
 }
 
 /**
+ * How many postings Open all new or Mark all done may take on one press. Above it
+ * the press asks first; at or below, it acts, and its Undo is the way back.
+ */
+export const CONFIRM_ABOVE = 10;
+
+export function asksFirst(n: number): boolean {
+  return n > CONFIRM_ABOVE;
+}
+
+/**
+ * What "Open all new" opens: the postings still waiting, in one batch or in every
+ * batch (`batch` undefined), in the list's order. Never the batch a queue is
+ * running (`running`) — the queue opens those itself, so opening them again would
+ * double every tab. Empty: the button is disabled.
+ */
+export function openAllUrls(list: JobUrlEntry[], batch: number | undefined, running?: number): string[] {
+  return visibleUrls(list)
+    .filter((e) => e.status === 'new')
+    .filter((e) => (batch === undefined || batchOf(e) === batch) && batchOf(e) !== running)
+    .map((e) => e.url);
+}
+
+/**
  * The batch Start offers: the one the latest queue ran while it still has
  * something waiting — a stopped round is carried on, not abandoned — else the
  * newest batch that has. Undefined: nothing waits.

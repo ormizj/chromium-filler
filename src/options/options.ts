@@ -30,8 +30,8 @@ import { fieldChoices, fieldLabel, fieldValue, isDerivedField, newCustomField } 
 import { dropField, forget, lessonsFor, targetField } from '../shared/lessons';
 import { extractUrls } from '../shared/urlImport';
 import {
-  ALL_JOB_STATUSES, addUrls, applyStatus, batchOf, deleteUrls, finishedAt, jobUrlStats, jobView, lastAddedAt,
-  restoreUrls, staleBefore, staleUrls, visibleUrls, type JobView, type RemovedPosting,
+  ALL_JOB_STATUSES, addUrls, applyStatus, deleteUrls, finishedAt, jobUrlStats, jobView, lastAddedAt,
+  markDone, restoreUrls, staleBefore, unfinish, visibleUrls, type JobView, type RemovedPosting,
 } from '../shared/jobUrls';
 import {
   cleanupMatches, CLEANUP_PRESETS, dayStart, dayValue, EMPTY_CLEANUP, parseTerms, presetRange, topSites,
@@ -44,14 +44,16 @@ import {
   getJobUrls, mutateJobUrls, getQueueChoices, setAddTarget,
 } from '../shared/storage';
 import {
-  addableBatches, batchForAdd, batchIsOver, batchState, batchSummaries, resolveAddTarget,
-  type AddTarget, type BatchState, type BatchStateContext, type BatchSummary,
+  addableBatches, asksFirst, batchForAdd, batchIsOver, batchState, batchSummaries, openAllUrls, resolveAddTarget,
+  type AddTarget, type BatchStateContext, type BatchSummary,
 } from '../shared/batches';
 import {
-  ACTION_LABELS, BATCH_STATE_TEXT, CLEANUP_PRESET_LABELS, FINISHED_BATCHES_TEXT, JOB_STATUS_LABELS, JOB_VIEW_LABELS,
+  ACTION_LABELS, CLEANUP_PRESET_LABELS, FINISHED_BATCHES_TEXT, JOB_STATUS_LABELS, JOB_VIEW_LABELS,
   NEW_BATCH_TEXT, QUEUE_CONTROL_ARIA,
-  addedRangeText, addedText, batchAddText, batchCountsText, batchName, batchOptionText, batchPickText, batchTally,
-  cleanupSummary, postingLine,
+  addedRangeText, addedText, batchAddText, batchName, batchOptionText, batchPickText,
+  cleanupSummary, postingLine, postingsSummary,
+  markDoneText, openNewText, postingsConfirmButton, postingsConfirmText, postingsResultText, postingsUndoneText,
+  type PostingsAction,
   phoneSplitLines,
   removedText,
 } from '../shared/labels';
@@ -67,8 +69,9 @@ import { previewType } from '../shared/docPreview';
 import { foldText, matchesQuery, pageOf } from '../shared/listSearch';
 import { readSyncClient } from '../shared/syncConfig';
 import {
-  CLEANUP_HELP, CONCEPT_HELP, DEVICE_ONLY_TEXT, LOCAL_SCOPE_TEXT, SETTINGS_HELP, SYNC_SCOPE_TEXT, SYNC_SETUP_STEPS,
-  SYNC_TROUBLESHOOTING, type CleanupFilterKey, type GuideStep, type HelpEntry, type ScopeLine,
+  CLEANUP_HELP, CONCEPT_HELP, DEVICE_ONLY_TEXT, LOCAL_SCOPE_TEXT, POSTINGS_HELP, SETTINGS_HELP, SYNC_SCOPE_TEXT,
+  SYNC_SETUP_STEPS, SYNC_TROUBLESHOOTING, type CleanupFilterKey, type GuideStep, type HelpEntry,
+  type ScopeLine,
 } from '../shared/help';
 import { helpButton, helpPanel, richText, trailHelp } from '../ui/help';
 import { setLimitAttrs } from '../ui/limits';
@@ -1286,6 +1289,7 @@ async function initSettings(): Promise<void> {
   const keepInBrowser = $<HTMLInputElement>('keep-in-browser');
   const queueTurnsOn = $<HTMLInputElement>('queue-turns-on');
   const keepsGroup = $<HTMLInputElement>('queue-keeps-group');
+  const openedFinish = $<HTMLInputElement>('opened-tabs-finish');
   const markStale = $<HTMLInputElement>('mark-stale');
   const carriesOn = $<HTMLInputElement>('queue-carries-on');
 
@@ -1308,6 +1312,7 @@ async function initSettings(): Promise<void> {
   keepInBrowser.checked = settings.keepInBrowser;
   queueTurnsOn.checked = settings.queueTurnsOn;
   keepsGroup.checked = settings.queueKeepsGroup;
+  openedFinish.checked = settings.openedTabsFinish;
   markStale.checked = settings.markStalePostings;
   carriesOn.checked = settings.queueCarriesOn;
 
@@ -1333,6 +1338,7 @@ async function initSettings(): Promise<void> {
       keepInBrowser: keepInBrowser.checked,
       queueTurnsOn: queueTurnsOn.checked,
       queueKeepsGroup: keepsGroup.checked,
+      openedTabsFinish: openedFinish.checked,
       markStalePostings: markStale.checked,
       queueCarriesOn: carriesOn.checked,
     });
@@ -1342,7 +1348,7 @@ async function initSettings(): Promise<void> {
 
   for (const control of [
     fillAuto, learnTyping, fieldMenu, splitPhones, latinNames, skipFiles, showPill, openCard, movablePill, keepInBrowser, queueTurnsOn, markStale,
-    keepsGroup, carriesOn, webComponents, dropdowns, learnTicks, learnLong, waitUploads, holdScroll,
+    keepsGroup, openedFinish, carriesOn, webComponents, dropdowns, learnTicks, learnLong, waitUploads, holdScroll,
   ]) {
     control.addEventListener('change', persist);
   }
@@ -1370,6 +1376,7 @@ async function initSettings(): Promise<void> {
   attachRowHelp(keepInBrowser, SETTINGS_HELP.keepInBrowser);
   attachRowHelp(queueTurnsOn, SETTINGS_HELP.queueTurnsOn);
   attachRowHelp(keepsGroup, SETTINGS_HELP.queueKeepsGroup);
+  attachRowHelp(openedFinish, SETTINGS_HELP.openedTabsFinish);
   attachRowHelp(markStale, SETTINGS_HELP.markStalePostings);
   attachRowHelp(carriesOn, SETTINGS_HELP.queueCarriesOn);
   attachHelp($('queue-settings-heading'), CONCEPT_HELP.sessions);
@@ -1820,15 +1827,15 @@ function hideAddResult(): void {
 
 /* ---------------- Queue ---------------- */
 
-/** All is every posting, stale ones included; each view has its own filter too. */
-let urlFilter: JobView | 'all' = 'all';
-/** The Postings view's batch (`batchOf`); undefined: every batch. */
-let urlBatch: number | undefined;
+/**
+ * The Postings view's filter — Clean up's five, the same shape and the same matching
+ * (`cleanupMatches`), drawn by the same code (`FilterPanel`).
+ */
+let postingsFilter: CleanupFilter = { ...EMPTY_CLEANUP };
 /** Where the stale line falls (`staleBefore`), read once per `renderQueue`. 0: no line. */
 let staleLine = 0;
 /** The batches as the last `renderQueue` saw them, newest first. */
 let batchList: BatchSummary[] = [];
-let urlQuery = '';
 let shownCount = PAGE_SIZE;
 
 const fmtDate = (ts?: number): string => formatDay(ts);
@@ -1865,6 +1872,151 @@ function postingInfo(entry: JobUrlEntry, day: (ts: number) => string = fmtDate):
   });
 }
 
+/** The batch a queue is running now; undefined while idle. */
+function runningBatch(): number | undefined {
+  return session?.active ? session.batch : undefined;
+}
+
+/**
+ * What "Open all new" opens: the waiting postings the list shows now — every
+ * filter above it, the Batch picked among them (none: every batch) —
+ * so a filter for one site opens that site's postings only. Never the batch a
+ * queue is running: the queue opens those itself (`openAllUrls`).
+ */
+function openNewUrls(list: JobUrlEntry[]): string[] {
+  return openAllUrls(visibleEntries(list), postingsFilter.batch, runningBatch());
+}
+
+/**
+ * What "Mark all done" marks: every waiting posting the list shows — the running
+ * batch's too: the queue skips a posting that is done.
+ */
+function markDoneUrls(list: JobUrlEntry[]): string[] {
+  return visibleEntries(list).filter((e) => e.status === 'new').map((e) => e.url);
+}
+
+function postingsTargets(action: PostingsAction, list: JobUrlEntry[]): string[] {
+  return action === 'open' ? openNewUrls(list) : markDoneUrls(list);
+}
+
+const POSTINGS_BUTTON: Record<PostingsAction, string> = { open: 'open-new', done: 'mark-done' };
+
+/**
+ * Open all new and Mark all done, worded as Clean up's Remove: the count in the
+ * words, disabled at none. An open confirm follows the count, and goes at none.
+ */
+function renderPostingsActions(list: JobUrlEntry[]): void {
+  const open = $<HTMLButtonElement>('open-new');
+  const done = $<HTMLButtonElement>('mark-done');
+  const counts: Record<PostingsAction, number> = {
+    open: openNewUrls(list).length,
+    done: markDoneUrls(list).length,
+  };
+  open.textContent = openNewText(counts.open);
+  open.disabled = counts.open === 0;
+  done.textContent = markDoneText(counts.done);
+  done.disabled = counts.done === 0;
+
+  if (postingsPending) {
+    const n = counts[postingsPending];
+    if (n === 0) closePostingsConfirm();
+    else $('postings-confirm-label').textContent = postingsConfirmText(postingsPending, n, openedFinishOn);
+  }
+}
+
+/** The action the open confirm asks about; undefined while it is closed. */
+let postingsPending: PostingsAction | undefined;
+/** `openedTabsFinish`, as last read: the Open confirm says what closing a tab does. */
+let openedFinishOn = true;
+/** What the last Open all new or Mark all done did — what its Undo takes back. */
+let lastPostings: { action: PostingsAction; urls: string[]; since: number } | undefined;
+let postingsClock: { arm(): void; stop(): void } | undefined;
+
+/**
+ * A press of Open all new or Mark all done: more than `CONFIRM_ABOVE` postings and
+ * it asks first, with the count; fewer, and it acts — its Undo is the way back.
+ */
+async function askPostings(action: PostingsAction): Promise<void> {
+  const n = postingsTargets(action, await getJobUrls()).length;
+  if (n === 0) {
+    setStatus($('queue-status'), 'Nothing waiting among these postings', 'err');
+    return;
+  }
+  if (!asksFirst(n)) {
+    await runPostings(action);
+    return;
+  }
+  openedFinishOn = (await getSettings()).openedTabsFinish;
+  postingsPending = action;
+  $('postings-confirm-label').textContent = postingsConfirmText(action, n, openedFinishOn);
+  $('postings-really').textContent = postingsConfirmButton(action);
+  $('postings-confirm').hidden = false;
+  $('postings-cancel').focus();
+}
+
+/** Close the confirm; `refocus` puts the focus back on the button that opened it. */
+function closePostingsConfirm(refocus = false): void {
+  const was = postingsPending;
+  postingsPending = undefined;
+  $('postings-confirm').hidden = true;
+  if (refocus && was) $(POSTINGS_BUTTON[was]).focus();
+}
+
+/**
+ * Do it, and say so beside the buttons with an Undo. Read again on the press: the
+ * list may have moved since the draw. Opening hands the tabs to the background, with
+ * no queue and no slots; closing one finishes its posting (`openedTabsFinish`).
+ */
+async function runPostings(action: PostingsAction): Promise<void> {
+  closePostingsConfirm();
+  hidePostingsResult();
+  const urls = postingsTargets(action, await getJobUrls());
+  if (urls.length === 0) {
+    setStatus($('queue-status'), 'Nothing waiting among these postings', 'err');
+    return;
+  }
+  let since = Date.now();
+  if (action === 'open') {
+    const resp = await sendBg<{ since?: number }>(MSG.OPEN_URLS, { urls });
+    since = resp?.since ?? since;
+  } else {
+    await mutateJobUrls((list) => markDone(list, urls, since));
+  }
+  lastPostings = { action, urls, since };
+  $('postings-result-text').textContent = postingsResultText(action, urls.length);
+  $('postings-result').hidden = false;
+  postingsClock?.arm();
+  if (action === 'open') setTimeout(renderQueue, 600);
+  else await renderQueue();
+}
+
+/**
+ * The Undo: opening — the tabs it opened close without finishing anything, and a
+ * posting one of them finished is New again; marking — each posting it marked is
+ * New again, in its place and its batch.
+ */
+async function undoPostings(): Promise<void> {
+  const last = lastPostings;
+  hidePostingsResult();
+  if (!last) return;
+  let said = postingsUndoneText('done', last.urls.length);
+  if (last.action === 'open') {
+    const resp = await sendBg<{ closed?: number }>(MSG.UNDO_OPEN, { urls: last.urls, since: last.since });
+    if (resp?.closed) said = postingsUndoneText('open', resp.closed);
+  } else {
+    await mutateJobUrls((list) => unfinish(list, last.urls, last.since));
+  }
+  setStatus($('queue-status'), said, 'ok');
+  await renderQueue();
+}
+
+function hidePostingsResult(): void {
+  postingsClock?.stop();
+  lastPostings = undefined;
+  $('postings-result').hidden = true;
+  $('postings-result-text').textContent = '';
+}
+
 /** A count, drawn as the page's soft badge (`.cf-count`). */
 function countBadge(n: number): HTMLElement {
   const badge = document.createElement('span');
@@ -1894,147 +2046,9 @@ function renderStats(s: JobUrlStats): void {
   }));
 }
 
-function renderFilters(stats: JobUrlStats): void {
-  const views: JobView[] = stats.stale > 0 ? ['new', 'done', 'stale'] : ['new', 'done'];
-  // A Stale filter with nothing left under it (removed, or the setting turned off)
-  // falls back to All rather than showing an empty list with no chip pressed.
-  if (urlFilter !== 'all' && !views.includes(urlFilter)) urlFilter = 'all';
-  const counts: Record<JobView | 'all', number> = { ...stats, all: stats.total };
-  const box = $('url-filters');
-  box.replaceChildren(...(['all', ...views] as const).map((key) => {
-    const b = document.createElement('button');
-    b.className = 'filter';
-    b.type = 'button';
-    b.setAttribute('aria-pressed', String(urlFilter === key));
-    b.append(`${key === 'all' ? 'All' : JOB_VIEW_LABELS[key]} `, countBadge(counts[key]));
-    b.addEventListener('click', () => {
-      urlFilter = key;
-      shownCount = PAGE_SIZE;
-      void renderQueue();
-    });
-    return b;
-  }));
-}
-
-/** The postings in the Postings view's batch, or every one. */
-function inUrlBatch(list: JobUrlEntry[]): JobUrlEntry[] {
-  return urlBatch === undefined ? visibleUrls(list) : visibleUrls(list).filter((e) => batchOf(e) === urlBatch);
-}
-
-/** The finished batches' fold, as the user left it — kept across redraws. */
-let finishedOpen = false;
-
-/** What the batch cards are drawn against: the running batch and the stale line. */
+/** What the Batch lists are drawn against: the running batch and the stale line. */
 function batchContext(): BatchStateContext {
   return { running: session?.active ? session.batch : undefined, staleLine };
-}
-
-/** A batch's mark: an open ring/dot, or the icon dot of a batch that is over. */
-function batchDot(state: BatchState): HTMLElement {
-  const dot = document.createElement('span');
-  dot.setAttribute('aria-hidden', 'true');
-  if (state === 'finished') dot.className = 'cf-dot ok';
-  else if (state === 'stale') dot.className = 'cf-dot idle';
-  else dot.className = `cf-batch-dot ${state}`;
-  return dot;
-}
-
-/**
- * One batch card: its dot and state, its name and tally on the first line; an open
- * batch adds its bar and counts under them. Pressing it shows that batch's
- * postings; pressing it again, every batch's.
- */
-function batchRow(b: BatchSummary, state: BatchState): HTMLButtonElement {
-  const over = batchIsOver(state);
-  const row = document.createElement('button');
-  row.type = 'button';
-  row.className = `batch-row ${state}`;
-  row.dataset.batch = String(b.id);
-  row.dataset.state = state;
-  row.setAttribute('aria-pressed', String(urlBatch === b.id));
-
-  const head = document.createElement('span');
-  head.className = 'batch-head';
-  const word = document.createElement('span');
-  word.className = 'batch-state';
-  word.textContent = BATCH_STATE_TEXT[state];
-  const name = document.createElement('span');
-  name.className = 'batch-name';
-  name.textContent = nameOfBatch(b.id);
-  const tally = document.createElement('span');
-  tally.className = 'batch-tally';
-  tally.textContent = over ? batchCountsText(b) : batchTally(b);
-  head.append(batchDot(state), word, name, tally);
-  row.append(head);
-
-  if (!over) {
-    const foot = document.createElement('span');
-    foot.className = 'batch-foot';
-    const bar = document.createElement('span');
-    bar.className = 'cf-bar';
-    const fill = document.createElement('i');
-    fill.style.width = `${b.total ? Math.round((b.done / b.total) * 100) : 0}%`;
-    bar.append(fill);
-    const counts = document.createElement('span');
-    counts.className = 'batch-counts';
-    counts.textContent = batchCountsText(b, state === 'running' ? session?.progress.inFlight ?? 0 : 0);
-    foot.append(bar, counts);
-    row.append(foot);
-  }
-
-  row.addEventListener('click', () => {
-    urlBatch = urlBatch === b.id ? undefined : b.id;
-    shownCount = PAGE_SIZE;
-    void renderQueue();
-  });
-  return row;
-}
-
-/**
- * The Postings view's batches: the open ones as cards, the running one first and
- * then newest first, then the finished and stale ones folded under one line.
- * Rebuilt only when what it shows changes, so a storage write from a queue tab
- * does not redraw it under the hand.
- * A batch that has gone falls back to every batch; with one batch there is nothing
- * to choose, and no list.
- */
-function renderUrlBatches(): void {
-  if (urlBatch !== undefined && !batchList.some((b) => b.id === urlBatch)) urlBatch = undefined;
-  const box = $('url-batches');
-  const ctx = batchContext();
-  const rows = batchList.map((b) => ({ b, state: batchState(b, ctx) }));
-  // The batch the queue is running leads; the rest stay newest first.
-  const open = rows.filter((r) => !batchIsOver(r.state))
-    .sort((a, b) => Number(b.state === 'running') - Number(a.state === 'running'));
-  const over = rows.filter((r) => batchIsOver(r.state));
-  // The batch picked is in the fold: show it.
-  if (over.some((r) => r.b.id === urlBatch)) finishedOpen = true;
-  const inFlight = ctx.running === undefined ? 0 : session?.progress.inFlight ?? 0;
-  const shape = JSON.stringify([rows, urlBatch, inFlight, finishedOpen, batchList.map((b) => nameOfBatch(b.id))]);
-  box.hidden = batchList.length < 2;
-  if (box.dataset.shape === shape) return;
-  box.dataset.shape = shape;
-
-  const children: HTMLElement[] = open.map((r) => batchRow(r.b, r.state));
-  if (over.length > 0) {
-    const fold = document.createElement('details');
-    fold.className = 'batch-fold';
-    fold.open = finishedOpen;
-    const summary = document.createElement('summary');
-    const label = document.createElement('span');
-    label.textContent = FINISHED_BATCHES_TEXT;
-    summary.append(batchDot('finished'), label, countBadge(over.length));
-    const list = document.createElement('div');
-    list.className = 'batch-fold-list';
-    list.append(...over.map((r) => batchRow(r.b, r.state)));
-    fold.append(summary, list);
-    fold.addEventListener('toggle', () => {
-      finishedOpen = fold.open;
-      box.dataset.shape = '';
-    });
-    children.push(fold);
-  }
-  box.replaceChildren(...children);
 }
 
 /** A select's option, or a labelled group of them. */
@@ -2082,17 +2096,11 @@ function renderAddTarget(list: JobUrlEntry[], stored: number | undefined): void 
 }
 
 function visibleEntries(list: JobUrlEntry[]): JobUrlEntry[] {
-  const q = urlQuery.trim().toLowerCase();
   // Removed postings stay in the database as tombstones so a sync cannot
-  // resurrect them (see jobUrls.deleteUrl); they are never shown.
-  // Newest first: the links just added are the ones being looked for. Stable, so
-  // one paste keeps its own order. Sorted here, not in storage — sync re-sorts
-  // the stored list by URL.
-  return inUrlBatch(list).filter((e) => {
-    if (urlFilter !== 'all' && jobView(e, staleLine) !== urlFilter) return false;
-    if (q && !e.url.toLowerCase().includes(q)) return false;
-    return true;
-  }).sort((a, b) => lastAddedAt(b) - lastAddedAt(a));
+  // resurrect them (see jobUrls.deleteUrl); they are never shown. Newest first:
+  // the links just added are the ones being looked for. Sorted here, not in
+  // storage — sync re-sorts the stored list by URL.
+  return cleanupMatches(list, postingsFilter, staleLine);
 }
 
 /** The Queue view's draw in flight, and whether a call came in during it. */
@@ -2132,30 +2140,29 @@ async function drawQueue(): Promise<void> {
   cleanupSyncOn = settings.syncEnabled;
   batchList = batchSummaries(list);
   renderStats(jobUrlStats(list, staleLine));
-  // The session first: the batch cards name the one it is running.
+  // The session first: the Batch lists put the batch it is running first.
   await renderSession(list);
-  renderUrlBatches();
-  // The chips' counts and Remove stale follow the batch picked beside them.
-  const stats = jobUrlStats(inUrlBatch(list), staleLine);
-  renderFilters(stats);
-  $('remove-stale').hidden = stats.stale === 0;
+  renderFilterPanel(POSTINGS_PANEL, list);
+  $<HTMLButtonElement>('url-reset').disabled = !filterIsSet(postingsFilter);
+  renderPostingsActions(list);
   renderAddTarget(list, choices.addTarget);
 
   renderCleanup(list);
   const shown = visibleEntries(list);
   const page = shown.slice(0, shownCount);
   const ul = $('urls-list');
+  $('url-summary').textContent = postingsSummary(shown.length, filterIsSet(postingsFilter));
 
   if (page.length === 0) {
     const empty = document.createElement('li');
     empty.className = 'empty';
     // Which of the two it is turns on whether anything is *there*, not on how
     // long the stored list is: removed postings stay as tombstones, so after
-    // Clear all the raw list is still full and this read "Nothing matches this
+    // removing them all the raw list is still full and this read "Nothing matches this
     // filter." to someone who had not set one.
     empty.textContent = visibleUrls(list).length === 0
       ? 'No postings yet — paste some links under “Add to the queue”.'
-      : 'Nothing matches this filter.';
+      : 'Nothing matches these filters.';
     ul.replaceChildren(empty);
   } else {
     ul.replaceChildren(...page.map(urlRow));
@@ -2181,7 +2188,7 @@ function urlRow(entry: JobUrlEntry): HTMLElement {
   const sub = document.createElement('div');
   sub.className = 'sub';
   const info = document.createElement('small');
-  info.textContent = postingInfo(entry);
+  info.textContent = postingInfo(entry, (ts) => relativeDay(ts));
   info.title = entry.history.map((h) => `${h.status} @ ${new Date(h.at).toLocaleString()}`).join('\n');
 
   sub.append(info);
@@ -2331,6 +2338,25 @@ let cleanupShownFor = '';
 
 /** The filter, in module state: the list redraws on every storage change. */
 let cleanupFilter: CleanupFilter = { ...EMPTY_CLEANUP };
+
+/** Postings' filters: a change starts the list again at its first page. */
+const POSTINGS_PANEL: FilterPanel = {
+  prefix: 'url',
+  get: () => postingsFilter,
+  put: (filter) => { postingsFilter = filter; },
+  redraw: () => {
+    shownCount = PAGE_SIZE;
+    void renderQueue();
+  },
+};
+
+/** Clean up's filters: redrawn from the latest list, no read. */
+const CLEANUP_PANEL: FilterPanel = {
+  prefix: 'cleanup',
+  get: () => cleanupFilter,
+  put: (filter) => { cleanupFilter = filter; },
+  redraw: () => renderCleanup(),
+};
 /** Rows the user unticked, by URL — kept through filter changes and redraws. */
 const cleanupKept = new Set<string>();
 /** What the last Remove took, as it was — what its Undo puts back. */
@@ -2352,13 +2378,60 @@ function cleanupTargets(list: JobUrlEntry[]): JobUrlEntry[] {
 }
 
 /**
+ * One of the two filter panels over the job list — Postings' and Clean up's. Both
+ * are the same markup under their own id prefix (`url-status`, `cleanup-status`…)
+ * and are drawn and wired by the same functions, so they cannot drift apart.
+ */
+interface FilterPanel {
+  /** The prefix of the panel's ids. */
+  prefix: 'url' | 'cleanup';
+  get(): CleanupFilter;
+  /** Store a filter without drawing — for a render that corrects what it found. */
+  put(filter: CleanupFilter): void;
+  /** Draw the view after a filter change. */
+  redraw(): void;
+}
+
+/** Store a filter change and draw it. */
+function setFilter(panel: FilterPanel, patch: Partial<CleanupFilter>): void {
+  panel.put({ ...panel.get(), ...patch });
+  panel.redraw();
+}
+
+/** One of a panel's controls, by its key: `panelEl(p, 'match')` is `#url-match`. */
+function panelEl<T extends HTMLElement = HTMLElement>(panel: FilterPanel, key: string): T {
+  return $<T>(`${panel.prefix}-${key}`);
+}
+
+/** Anything narrowing the list — what Clear filters clears. */
+function filterIsSet(filter: CleanupFilter): boolean {
+  return Object.entries(filter)
+    .some(([k, v]) => v !== undefined && v !== EMPTY_CLEANUP[k as keyof CleanupFilter]);
+}
+
+/** Every filter back to none, its boxes emptied. */
+function clearFilterPanel(panel: FilterPanel): void {
+  panel.put({ ...EMPTY_CLEANUP });
+  for (const key of ['match', 'keep', 'from', 'to']) panelEl<HTMLInputElement>(panel, key).value = '';
+}
+
+/** Draw a panel's filters from the latest list. */
+function renderFilterPanel(panel: FilterPanel, list: JobUrlEntry[]): void {
+  renderStatusChips(panel, list);
+  renderSiteChips(panelEl(panel, 'sites'), panelEl<HTMLInputElement>(panel, 'match'), list,
+    (match) => setFilter(panel, { match }));
+  renderBatchSelect(panel, list);
+  renderAddedRange(panel, list);
+}
+
+/**
  * Status chips counted against the other filters — "New 12" is how many of the
  * postings the words, age and batch pick out are waiting — so a chip that would
  * leave the list empty says so before it is pressed. Stale only while there is a
  * stale line to draw it with.
  */
-function renderCleanupStatus(list: JobUrlEntry[]): void {
-  const pool = cleanupMatches(list, { ...cleanupFilter, view: 'any' }, staleLine);
+function renderStatusChips(panel: FilterPanel, list: JobUrlEntry[]): void {
+  const pool = cleanupMatches(list, { ...panel.get(), view: 'any' }, staleLine);
   const counts: Record<JobView | 'any', number> = { any: pool.length, new: 0, done: 0, stale: 0 };
   for (const e of pool) {
     const view = jobView(e, staleLine);
@@ -2366,31 +2439,36 @@ function renderCleanupStatus(list: JobUrlEntry[]): void {
   }
   const views: Array<JobView | 'any'> = ['any', 'new', 'done'];
   if (staleLine > 0) views.push('stale');
-  if (!views.includes(cleanupFilter.view)) cleanupFilter = { ...cleanupFilter, view: 'any' };
-  $('cleanup-status').replaceChildren(...views.map((key) => {
+  // A Stale filter with no stale line left (the setting turned off) falls back to
+  // Any rather than showing an empty list with no chip pressed.
+  if (!views.includes(panel.get().view)) panel.put({ ...panel.get(), view: 'any' });
+  const current = panel.get().view;
+  panelEl(panel, 'status').replaceChildren(...views.map((key) => {
     const b = document.createElement('button');
     b.className = 'filter';
     b.type = 'button';
     b.dataset.view = key;
-    b.setAttribute('aria-pressed', String(cleanupFilter.view === key));
+    b.setAttribute('aria-pressed', String(current === key));
     b.append(`${key === 'any' ? 'Any' : JOB_VIEW_LABELS[key]} `, countBadge(counts[key]));
-    b.addEventListener('click', () => {
-      cleanupFilter = { ...cleanupFilter, view: key };
-      renderCleanup();
-    });
+    b.addEventListener('click', () => setFilter(panel, { view: key }));
     return b;
   }));
 }
 
 /**
  * The sites with the most postings, one press each to put the site into (or take
- * it out of) "Link has" — the box stays the one source of truth, so what a chip
- * did is written there for the user to read and edit.
+ * it out of) a "Link has" box — the box stays the one source of truth, so what a
+ * chip did is written there for the user to read and edit. Clean up's and the
+ * Postings view's alike; `onPick` gets the box's new value.
  */
-function renderCleanupSites(list: JobUrlEntry[]): void {
-  const terms = parseTerms(cleanupFilter.match);
+function renderSiteChips(
+  box: HTMLElement,
+  input: HTMLInputElement,
+  list: JobUrlEntry[],
+  onPick: (value: string) => void,
+): void {
+  const terms = parseTerms(input.value);
   const sites = topSites(list);
-  const box = $('cleanup-sites');
   box.hidden = sites.length < 2;
   box.replaceChildren(...sites.map(({ host, count }) => {
     const on = terms.includes(foldText(host));
@@ -2401,40 +2479,42 @@ function renderCleanupSites(list: JobUrlEntry[]): void {
     b.setAttribute('aria-pressed', String(on));
     b.append(`${host} `, countBadge(count));
     b.addEventListener('click', () => {
-      const input = $<HTMLInputElement>('cleanup-match');
       const parts = input.value.split(/[,\n]/).map((t) => t.trim()).filter(Boolean);
       const next = on ? parts.filter((t) => foldText(t) !== foldText(host)) : [...parts, host];
       input.value = next.join(', ');
-      cleanupFilter = { ...cleanupFilter, match: input.value };
-      renderCleanup();
+      onPick(input.value);
     });
     return b;
   }));
 }
 
 /**
- * The batches — the queue's own, the ones Start and Add to name — newest first.
- * Rebuilt only when the batches themselves change: a storage write from a queue
- * tab must not shut a list the user has open.
+ * The batches — the queue's own, the ones Start and Add to name — newest first,
+ * each with its state in words. Rebuilt only when the batches themselves change: a
+ * storage write from a queue tab must not shut a list the user has open. A batch
+ * picked that has gone falls back to every batch.
  */
-function renderCleanupBatches(list: JobUrlEntry[]): void {
+function renderBatchSelect(panel: FilterPanel, list: JobUrlEntry[]): void {
   const batches = batchSummaries(list);
-  if (cleanupFilter.batch !== undefined && !batches.some((b) => b.id === cleanupFilter.batch)) {
-    cleanupFilter = { ...cleanupFilter, batch: undefined };
+  const picked = panel.get().batch;
+  if (picked !== undefined && !batches.some((b) => b.id === picked)) {
+    panel.put({ ...panel.get(), batch: undefined });
   }
-  const select = $<HTMLSelectElement>('cleanup-batch');
+  const select = panelEl<HTMLSelectElement>(panel, 'batch');
   const ids = batches.map((b) => b.id);
-  // Grouped as the batch cards are: the ones with postings waiting, then the finished.
+  // The ones with postings waiting, the running one first, then the finished.
   const ctx = batchContext();
   const item = (b: BatchSummary): [string, string] =>
     [String(b.id), batchOptionText(b, batchName(b.id, ids), batchState(b, ctx))];
-  const open = batches.filter((b) => !batchIsOver(batchState(b, ctx)));
+  const open = batches.filter((b) => !batchIsOver(batchState(b, ctx)))
+    .sort((a, b) => Number(b.id === ctx.running) - Number(a.id === ctx.running));
   const over = batches.filter((b) => batchIsOver(batchState(b, ctx)));
   const groups: SelectItem[] = [];
   if (open.length > 0) groups.push({ group: 'Waiting', options: open.map(item) });
   if (over.length > 0) groups.push({ group: FINISHED_BATCHES_TEXT, options: over.map(item) });
   fillSelectOnce(select, [['', 'Any batch'], ...groups]);
-  select.value = cleanupFilter.batch === undefined ? '' : String(cleanupFilter.batch);
+  const batch = panel.get().batch;
+  select.value = batch === undefined ? '' : String(batch);
 }
 
 function cleanupRow(entry: JobUrlEntry): HTMLElement {
@@ -2481,12 +2561,12 @@ function cleanupRow(entry: JobUrlEntry): HTMLElement {
  * The date boxes reach from the first day anything was added to the last — the
  * picker opens on days that hold postings, not on an empty month.
  */
-function renderCleanupRange(list: JobUrlEntry[]): void {
+function renderAddedRange(panel: FilterPanel, list: JobUrlEntry[]): void {
   const days = visibleUrls(list).map(lastAddedAt);
   const min = days.length ? dayValue(Math.min(...days)) : '';
   const max = days.length ? dayValue(Math.max(...days)) : '';
-  const from = $<HTMLInputElement>('cleanup-from');
-  const to = $<HTMLInputElement>('cleanup-to');
+  const from = panelEl<HTMLInputElement>(panel, 'from');
+  const to = panelEl<HTMLInputElement>(panel, 'to');
   for (const input of [from, to]) {
     input.min = min;
     input.max = max;
@@ -2495,7 +2575,7 @@ function renderCleanupRange(list: JobUrlEntry[]): void {
   // One press each; pressed while the boxes hold exactly its range, and a press
   // on a pressed one empties them.
   const now = Date.now();
-  $('cleanup-ages').replaceChildren(...CLEANUP_PRESETS.map((key) => {
+  panelEl(panel, 'ages').replaceChildren(...CLEANUP_PRESETS.map((key) => {
     const range = presetRange(key, now);
     const on = from.value === range.from && to.value === range.to;
     const b = document.createElement('button');
@@ -2507,25 +2587,44 @@ function renderCleanupRange(list: JobUrlEntry[]): void {
     b.addEventListener('click', () => {
       from.value = on ? '' : range.from;
       to.value = on ? '' : range.to;
-      readCleanupRange();
+      readAddedRange(panel);
     });
     return b;
   }));
 
-  const words = addedRangeText(cleanupFilter.addedFrom, cleanupFilter.addedBefore, now);
-  const line = $('cleanup-range-text');
+  const { addedFrom, addedBefore } = panel.get();
+  const words = addedRangeText(addedFrom, addedBefore, now);
+  const line = panelEl(panel, 'range-text');
   line.textContent = words;
   line.hidden = !words;
 }
 
 /** The two date boxes into the filter: "from" is its day's start, "to" takes all of its day. */
-function readCleanupRange(): void {
-  cleanupFilter = {
-    ...cleanupFilter,
-    addedFrom: dayStart($<HTMLInputElement>('cleanup-from').value),
-    addedBefore: dayStart($<HTMLInputElement>('cleanup-to').value, true),
-  };
-  renderCleanup();
+function readAddedRange(panel: FilterPanel): void {
+  setFilter(panel, {
+    addedFrom: dayStart(panelEl<HTMLInputElement>(panel, 'from').value),
+    addedBefore: dayStart(panelEl<HTMLInputElement>(panel, 'to').value, true),
+  });
+}
+
+/**
+ * Wire a panel's controls: a `?` on each filter's name, its panel opening under
+ * that filter's control — the last thing in its field, so the next filter moves
+ * down rather than apart — then the boxes and the list.
+ */
+function initFilterPanel(panel: FilterPanel, help: Record<CleanupFilterKey, HelpEntry>): void {
+  for (const key of Object.keys(help) as CleanupFilterKey[]) {
+    const name = panelEl(panel, `${key}-label`);
+    attachHelp(name, help[key], (p) => name.closest('.field')!.append(p));
+  }
+  for (const key of ['match', 'keep'] as const) {
+    const input = panelEl<HTMLInputElement>(panel, key);
+    input.addEventListener('input', () => setFilter(panel, { [key]: input.value }));
+  }
+  panelEl(panel, 'from').addEventListener('input', () => readAddedRange(panel));
+  panelEl(panel, 'to').addEventListener('input', () => readAddedRange(panel));
+  const batch = panelEl<HTMLSelectElement>(panel, 'batch');
+  batch.addEventListener('change', () => setFilter(panel, { batch: batch.value ? Number(batch.value) : undefined }));
 }
 
 /** The count, the tick controls and the button: what one press would do. */
@@ -2537,8 +2636,7 @@ function renderCleanupBar(hits: JobUrlEntry[]): void {
   remove.disabled = ticked === 0;
   $<HTMLButtonElement>('cleanup-tick-all').disabled = ticked === hits.length;
   $<HTMLButtonElement>('cleanup-untick-all').disabled = ticked === 0;
-  const filtered = Object.entries(cleanupFilter).some(([k, v]) => v !== undefined && v !== EMPTY_CLEANUP[k as keyof CleanupFilter]);
-  $<HTMLButtonElement>('cleanup-reset').disabled = !filtered && cleanupKept.size === 0;
+  $<HTMLButtonElement>('cleanup-reset').disabled = !filterIsSet(cleanupFilter) && cleanupKept.size === 0;
 
   // An open confirm always names what Remove would take now.
   const confirmBox = $('cleanup-confirm');
@@ -2573,10 +2671,7 @@ function closeCleanupConfirm(): void {
  */
 function renderCleanup(list: JobUrlEntry[] = cleanupList): void {
   cleanupList = list;
-  renderCleanupStatus(list);
-  renderCleanupSites(list);
-  renderCleanupBatches(list);
-  renderCleanupRange(list);
+  renderFilterPanel(CLEANUP_PANEL, list);
 
   const hits = cleanupHits(list);
   renderCleanupBar(hits);
@@ -2651,29 +2746,7 @@ function initCleanup(): void {
   attachHelp($('cleanup-heading'), CONCEPT_HELP.cleanup);
   $('cleanup-section').querySelector('.hint')!.textContent = CONCEPT_HELP.cleanup.short ?? '';
 
-  // A `?` on each filter's name, its panel opening under that filter's control —
-  // the last thing in its field, so the next filter moves down rather than apart.
-  for (const key of Object.keys(CLEANUP_HELP) as CleanupFilterKey[]) {
-    const name = $(`cleanup-${key}-label`);
-    attachHelp(name, CLEANUP_HELP[key], (panel) => name.closest('.field')!.append(panel));
-  }
-
-  const from = $<HTMLInputElement>('cleanup-from');
-  const to = $<HTMLInputElement>('cleanup-to');
-  from.addEventListener('input', readCleanupRange);
-  to.addEventListener('input', readCleanupRange);
-  const batch = $<HTMLSelectElement>('cleanup-batch');
-  batch.addEventListener('change', () => {
-    cleanupFilter = { ...cleanupFilter, batch: batch.value ? Number(batch.value) : undefined };
-    renderCleanup();
-  });
-  for (const key of ['match', 'keep'] as const) {
-    const input = $<HTMLInputElement>(`cleanup-${key}`);
-    input.addEventListener('input', () => {
-      cleanupFilter = { ...cleanupFilter, [key]: input.value };
-      renderCleanup();
-    });
-  }
+  initFilterPanel(CLEANUP_PANEL, CLEANUP_HELP);
 
   $('cleanup-tick-all').addEventListener('click', () => {
     cleanupKept.clear();
@@ -2684,12 +2757,8 @@ function initCleanup(): void {
     renderCleanup();
   });
   $('cleanup-reset').addEventListener('click', () => {
-    cleanupFilter = { ...EMPTY_CLEANUP };
+    clearFilterPanel(CLEANUP_PANEL);
     cleanupKept.clear();
-    $<HTMLInputElement>('cleanup-match').value = '';
-    $<HTMLInputElement>('cleanup-keep').value = '';
-    from.value = '';
-    to.value = '';
     renderCleanup();
   });
 
@@ -2860,10 +2929,12 @@ async function initUrls(): Promise<void> {
     lastAdded = [];
   });
 
-  $('url-search').addEventListener('input', (e) => {
-    urlQuery = (e.target as HTMLInputElement).value;
-    shownCount = PAGE_SIZE;
-    void renderQueue();
+  attachHelp($('postings-heading'), CONCEPT_HELP.postings);
+  $('postings-section').querySelector('.hint')!.textContent = CONCEPT_HELP.postings.short ?? '';
+  initFilterPanel(POSTINGS_PANEL, POSTINGS_HELP);
+  $('url-reset').addEventListener('click', () => {
+    clearFilterPanel(POSTINGS_PANEL);
+    POSTINGS_PANEL.redraw();
   });
 
   $('show-more').addEventListener('click', () => {
@@ -2871,58 +2942,19 @@ async function initUrls(): Promise<void> {
     void renderQueue();
   });
 
-  // Stale postings out in one press, with an Undo — tombstoned like every removal.
-  // The Undo (`restoreUrls`) logs them done again just after the tombstone;
-  // `finishedAt` passes over that, so they come back stale, not as this batch's.
-  $('remove-stale').addEventListener('click', async () => {
-    const urls = staleUrls(inUrlBatch(await getJobUrls()), staleLine);
-    if (urls.length === 0) return;
-    await mutateJobUrls((all) => deleteUrls(all, urls));
-    shownCount = PAGE_SIZE;
-    await renderQueue();
-    showToast(`Removed ${urls.length} stale posting${urls.length === 1 ? '' : 's'}`, 'Undo', async () => {
-      await mutateJobUrls((all) => restoreUrls(all, urls.map((url) => ({ url, status: 'done' }))));
-      await renderQueue();
-    });
+  // The waiting postings shown, each in a tab of its own without a queue; or every
+  // one of them marked done. Past ten, each asks first; either has an Undo.
+  $('open-new').addEventListener('click', () => void askPostings('open'));
+  $('mark-done').addEventListener('click', () => void askPostings('done'));
+  $('postings-really').addEventListener('click', () => {
+    if (postingsPending) void runPostings(postingsPending);
   });
-
-  $('open-new').addEventListener('click', async () => {
-    const list = await getJobUrls();
-    const urls = list.filter((e) => e.status === 'new').map((e) => e.url);
-    if (urls.length === 0) { setStatus($('queue-status'), 'No “new” URLs to open', 'err'); return; }
-    await sendBg(MSG.OPEN_URLS, { urls });
-    setStatus($('queue-status'), `Opening ${urls.length}…`, 'ok');
-    setTimeout(renderQueue, 600);
+  $('postings-cancel').addEventListener('click', () => closePostingsConfirm(true));
+  $('postings-confirm').addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closePostingsConfirm(true);
   });
-
-  // Clearing the database is unrecoverable and used to happen on one tap.
-  const confirmBox = $('clear-confirm');
-  $('clear-urls').addEventListener('click', async () => {
-    // Counted without the tombstones: removed postings are not "in the queue".
-    const list = visibleUrls(await getJobUrls());
-    if (list.length === 0) { setStatus($('queue-status'), 'Queue is already empty', 'err'); return; }
-    // With sync on this is not a local delete: the entries are tombstoned so the
-    // other browser does not resurrect them, which means it clears there too.
-    const shared = (await getSettings()).syncEnabled
-      ? ' Sync is on, so this also clears the other browser at the next sync.'
-      : '';
-    $('clear-confirm-label').textContent =
-      `Delete all ${list.length} posting(s) and their history? `
-      + `Export a backup first (Sync tab) if you want to keep them. This cannot be undone.${shared}`;
-    confirmBox.hidden = false;
-  });
-  $('clear-cancel').addEventListener('click', () => { confirmBox.hidden = true; });
-
-  $('clear-really').addEventListener('click', async () => {
-    // Tombstone rather than truncate. A bare `saveJobUrls([])` is undone by the
-    // next sync — the other device still holds every entry, and a union can only
-    // grow — so the clear would appear to work and then silently reverse itself.
-    await mutateJobUrls((all) => deleteUrls(all, all.map((e) => e.url)));
-    confirmBox.hidden = true;
-    shownCount = PAGE_SIZE;
-    await renderQueue();
-    setStatus($('queue-status'), 'Queue cleared', 'ok');
-  });
+  $('postings-undo').addEventListener('click', () => void undoPostings());
+  postingsClock = holdableResult($('postings-result'), hidePostingsResult);
 
   document.addEventListener('click', () => closeAllMenus());
 
@@ -3357,10 +3389,9 @@ async function renderGettingStarted(): Promise<void> {
     },
     {
       // Named for what the tick actually means. Nothing here requires a
-      // session: "Open all new now" flips every posting to `opened`, applying
-      // or skipping writes a status, and a sync can arrive carrying finished
-      // ones — so a step reading "Start a session" ticked itself with the
-      // session panel never touched. There is no persistent "a session was
+      // session: a posting is marked done from its row, and a sync can arrive
+      // carrying finished ones — so a step reading "Start a session" ticked
+      // itself with the session panel never touched. There is no persistent "a session was
       // started" record to test instead, so the label is what moves. The Go
       // button still points at the session panel: starting one is the way to do
       // this that the extension is built around.

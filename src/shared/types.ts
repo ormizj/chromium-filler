@@ -505,6 +505,12 @@ export interface Settings {
    */
   queueKeepsGroup: boolean;
   /**
+   * Closing a tab that Postings → Open all new opened marks its posting done, as
+   * closing a queue tab does. Read in one place: `finishesOpenedTabs` in
+   * `background/session.ts`.
+   */
+  openedTabsFinish: boolean;
+  /**
    * Show done postings in a batch older than the one the latest queue ran as
    * **Stale**, with a filter of their own (Options → Queue → Postings) and Remove
    * stale. A view only: nothing is stored differently. Read only by `staleBefore`.

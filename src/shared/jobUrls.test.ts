@@ -2,9 +2,10 @@ import { describe, it, expect } from 'vitest';
 import {
   ALL_JOB_STATUSES, addUrls, applyStatus, deleteUrl, finishOnClose, jobUrlStats, makeEntry,
   normalizeEntry, pruneTombstones, recordStatus, removeUrl, statusForUrl, TOMBSTONE_TTL_MS,
-  visibleUrls, lastAddedAt, finishedAt, jobView, staleBefore, staleUrls, deleteUrls, restoreUrls,
-  batchOf, joinEvent,
+  visibleUrls, lastAddedAt, finishedAt, jobView, staleBefore, deleteUrls, restoreUrls,
+  batchOf, joinEvent, markDone, unfinish, RESTORE_GAP_MS,
 } from './jobUrls';
+import { mergeSnapshots, emptySnapshot } from './syncState';
 import type { JobUrlEntry } from './types';
 
 describe('statusForUrl — what the database says about the page in front of you', () => {
@@ -429,12 +430,7 @@ describe('jobView — Stale is a view of done, never a stored status', () => {
     expect(jobUrlStats(build(), 500)).toEqual({ total: 4, new: 2, done: 1, stale: 1 });
   });
 
-  it('lists the stale postings for Remove stale', () => {
-    expect(staleUrls(build(), 500)).toEqual(['a://old']);
-    expect(staleUrls(build(), 0)).toEqual([]);
-  });
-
-  it('keeps a stale posting stale through Remove stale and its Undo', () => {
+  it('keeps a stale posting stale through a removal and its Undo', () => {
     const removed = deleteUrls(build(), ['a://old'], 3000);
     const [back] = restoreUrls(removed, [{ url: 'a://old', status: 'done' }]);
     expect(jobView(back, 500)).toBe('stale');
@@ -530,5 +526,76 @@ describe('joinEvent / normalizeEntry — the batch survives every read', () => {
     const once = normalizeEntry(e);
     expect(once.history).toEqual([{ status: 'new', at: 5, batch: 3 }]);
     expect(normalizeEntry(once)).toEqual(once);
+  });
+});
+
+describe('markDone — many postings to done in one pass', () => {
+  it('moves each waiting posting to done at one time, and leaves the rest alone', () => {
+    let { list } = addUrls([], ['a://1', 'a://2', 'a://3'], 0);
+    list = applyStatus(list, 'a://2', 'done', 5);
+    const out = markDone(list, ['a://1', 'a://2'], 10);
+    expect(out.map((e) => e.status)).toEqual(['done', 'done', 'new']);
+    expect(out[0].history.at(-1)).toEqual({ status: 'done', at: 10 });
+    // Already done: its finish keeps its own day.
+    expect(out[1].history.at(-1)).toEqual({ status: 'done', at: 5 });
+    expect(out[2]).toBe(list[2]);
+  });
+
+  it('never revives a removed posting', () => {
+    const removed = deleteUrls(addUrls([], ['a://1'], 0).list, ['a://1'], 5);
+    expect(markDone(removed, ['a://1'], 10)[0].status).toBe('deleted');
+  });
+});
+
+describe('unfinish — the Undo of a mark done or of a tab that finished its posting', () => {
+  const build = () => {
+    let { list } = addUrls([], ['a://1'], 100);
+    list = addUrls(list, ['a://2'], 200, 100).list; // joins batch 100
+    return list;
+  };
+
+  it('puts each posting back to New just after its finish — same place, same batch', () => {
+    const list = build();
+    const done = markDone(list, ['a://1', 'a://2'], 1000);
+    const back = unfinish(done, ['a://1', 'a://2'], 1000);
+    for (const [i, e] of back.entries()) {
+      expect(e.status).toBe('new');
+      expect(e.history.at(-1)).toEqual({ status: 'new', at: 1000 + RESTORE_GAP_MS });
+      expect(batchOf(e)).toBe(batchOf(list[i]));
+      expect(lastAddedAt(e)).toBe(lastAddedAt(list[i]));
+    }
+  });
+
+  it('leaves a posting finished before the action alone', () => {
+    const list = applyStatus(build(), 'a://1', 'done', 500);
+    const out = unfinish(markDone(list, ['a://2'], 1000), ['a://1', 'a://2'], 1000);
+    expect(out[0].status).toBe('done');
+    expect(out[1].status).toBe('new');
+  });
+
+  it('leaves a posting whose last word is no longer that finish alone', () => {
+    let list = markDone(build(), ['a://1', 'a://2'], 1000);
+    list = applyStatus(list, 'a://1', 'new', 2000); // set back by hand
+    list = deleteUrls(list, ['a://2'], 2000); // removed since
+    const out = unfinish(list, ['a://1', 'a://2'], 1000);
+    expect(out[0].history.at(-1)).toMatchObject({ status: 'new', at: 2000 });
+    expect(out[1].status).toBe('deleted');
+  });
+
+  it('treats unknown postings and an empty list of urls as a no-op', () => {
+    const list = markDone(build(), ['a://1'], 1000);
+    expect(unfinish(list, [], 1000)).toBe(list);
+    expect(unfinish(list, ['a://nope'], 1000)[0]).toBe(list[0]);
+  });
+
+  it('merges commutatively with a peer that never saw the Undo', () => {
+    const done = markDone(build(), ['a://1', 'a://2'], 1000);
+    const back = unfinish(done, ['a://1', 'a://2'], 1000);
+    const a = { ...emptySnapshot(), jobUrls: done };
+    const b = { ...emptySnapshot(), jobUrls: back };
+    const ab = mergeSnapshots(a, b).jobUrls;
+    expect(mergeSnapshots(b, a).jobUrls).toEqual(ab);
+    expect(ab.map((e) => e.status)).toEqual(['new', 'new']);
+    expect(ab.map(batchOf)).toEqual([100, 100]);
   });
 });

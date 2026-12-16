@@ -191,16 +191,18 @@ export function addUrls(
 }
 
 /**
- * How long after its tombstone an Undo logs the posting's old status: one
- * millisecond, exactly. A hand cannot re-add a link that fast, so a `new` that
- * close behind a `deleted` is known to be an Undo (`restoreUrls`), not a re-add.
+ * How long after the event it takes back an Undo logs the posting's old status:
+ * one millisecond, exactly. A hand cannot re-add a link that fast, so a `new` that
+ * close behind a `deleted` (`restoreUrls`) or a `done` (`unfinish`) is known to be
+ * an Undo, not a re-add.
  */
 export const RESTORE_GAP_MS = 1;
 
-/** A status event that is the Undo of the removal logged just before it. */
+/** A status event that is the Undo of the removal or the finish logged just before it. */
 function isRestore(history: JobUrlEntry['history'], i: number): boolean {
   const prev = history[i - 1];
-  return !!prev && prev.status === 'deleted' && history[i].at - prev.at === RESTORE_GAP_MS;
+  if (!prev || history[i].at - prev.at !== RESTORE_GAP_MS) return false;
+  return prev.status === 'deleted' || (prev.status === 'done' && history[i].status === 'new');
 }
 
 /**
@@ -336,9 +338,8 @@ export function deleteUrl(
 }
 
 /**
- * Tombstone many postings in one pass, all at one time — Clean up, Remove stale,
- * Clear all. One read and one write of the list, rather than a whole-list map per
- * link: the background writes the same list as queue tabs close, and the shorter
+ * Tombstone many postings in one pass, all at one time — Clean up's Remove. One
+ * read and one write of the list, rather than a whole-list map per link: the background writes the same list as queue tabs close, and the shorter
  * the read-modify-write, the smaller the window for either side to lose the other's.
  */
 export function deleteUrls(
@@ -380,6 +381,41 @@ export function restoreUrls(list: JobUrlEntry[], removed: RemovedPosting[]): Job
     if (e.status !== 'deleted' || !last || last.status !== 'deleted') return entry;
     const at = last.at + RESTORE_GAP_MS;
     return { ...e, status, updatedAt: at, history: [...e.history, { status, at }] };
+  });
+}
+
+/**
+ * Postings → Mark done: every waiting posting in `urls` to `done`, at one time. A
+ * posting already done keeps its own finish, and a removed one stays removed.
+ */
+export function markDone(list: JobUrlEntry[], urls: string[], now: number = Date.now()): JobUrlEntry[] {
+  const wanted = new Set(urls);
+  return list.map((entry) => {
+    if (!wanted.has(entry.url)) return entry;
+    const e = normalizeEntry(entry);
+    if (e.status !== 'new') return entry;
+    return applyStatus([e], e.url, 'done', now)[0];
+  });
+}
+
+/**
+ * The Undo of a finish the user just made in bulk — Mark done, or the tabs Open all
+ * new opened and closed: each posting whose last word is a `done` logged at or after
+ * `since` goes back to `new`, `RESTORE_GAP_MS` after it. `isRestore` knows that
+ * event for an Undo, so the posting keeps its place, its batch and its "added" day.
+ * A posting finished before `since`, or set back, re-added or removed since, is left
+ * as it is.
+ */
+export function unfinish(list: JobUrlEntry[], urls: string[], since: number): JobUrlEntry[] {
+  if (urls.length === 0) return list;
+  const wanted = new Set(urls);
+  return list.map((entry) => {
+    if (!wanted.has(entry.url)) return entry;
+    const e = normalizeEntry(entry);
+    const last = e.history.at(-1);
+    if (e.status !== 'done' || !last || last.status !== 'done' || last.at < since) return entry;
+    const at = last.at + RESTORE_GAP_MS;
+    return { ...e, status: 'new', updatedAt: at, history: [...e.history, { status: 'new', at }] };
   });
 }
 
@@ -451,11 +487,6 @@ export function jobView(entry: JobUrlEntry, staleBefore: number): JobView | unde
  */
 export function staleBefore(settings: Pick<Settings, 'markStalePostings'>, runBatch: number): number {
   return settings.markStalePostings ? runBatch : 0;
-}
-
-/** The postings Remove stale takes out. */
-export function staleUrls(list: JobUrlEntry[], staleLine: number): string[] {
-  return visibleUrls(list).filter((e) => jobView(e, staleLine) === 'stale').map((e) => e.url);
 }
 
 export function jobUrlStats(list: JobUrlEntry[], staleLine = 0): JobUrlStats {

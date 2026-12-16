@@ -67,9 +67,13 @@ store.
   `sync` (the Sync tab at its "What syncs" lists), `documents` (the seeded
   cover-letter file with Preview · Download beside an empty CV), `sync-guide`, `queue-added`
   (one press of "Add to queue" — the result line with its Undo; it goes after ten
-  seconds, so hover it to keep it), `postings` (the Postings view: All · New · Done ·
-  Stale with their count badges, the batch cards — with `&queue=running` all five
-  states, the fold opened by a press — Remove stale), `batches` (the
+  seconds, so hover it to keep it), `postings` (the Postings view, built as Clean up is:
+  Status with its count badges, Link has with its site chips, Leave out if, Added,
+  Batch — with `&queue=running` the running batch first in it — Open all new and Mark
+  all done with their counts, and the "16 postings" line), `postings-confirm` (Open all
+  new past ten: the calm confirm with its count — the mock adds eight waiting postings
+  for it, re-seeded every load), `postings-result` (the same, answered: "Opened 13
+  postings" with its Undo — hover it to keep it), `batches` (the
   session panel: Start's batch picker), `add-to` (Add to, on the newest batch),
   `cleanup` (the Clean up view with
   "linkedin" in Link has and one row unticked), `cleanup-removed` (the same right after
@@ -759,13 +763,49 @@ the tabs), `pillQueueText`, `queueStateText(state, batchName)`, `queueCountText`
   there is no dialog. The line goes after `ADD_RESULT_MS` (10s), on the next add, or
   when the box is typed in; the clock stops while the pointer is on the line or focus
   is in it, so the Undo never vanishes from under the hand reaching for it); the
-  Postings view is newest first (`lastAddedAt`), ten at a time (`PAGE_SIZE`), with
-  the **batch cards** above the filters (`#url-batches`, `renderUrlBatches`: one
-  `button.batch-row[aria-pressed]` per batch — pressing one is what the chips' counts
-  and Remove stale follow, pressing it again is every batch), the filters All · New ·
-  Done · Stale (All is every posting) and **Remove stale** (one press, one Undo) — see Stale, under Job-URL database. **A row carries
+  Postings view is newest first (`lastAddedAt`), ten at a time (`PAGE_SIZE`), and is
+  **built as Clean up is** (December 2026: it had batch cards above three filters, a
+  different header and no count) — the heading with its `?` and one line
+  (`CONCEPT_HELP.postings`), **Clean up's five filters** as the same fields in the same
+  order (`url-status`, `url-match` + `url-sites`, `url-keep` worded **Leave out if** —
+  on a list that shows, what Keep if spares is left out — `url-from`/`url-to`/`url-ages`,
+  `url-batch`), each with its `?` (`POSTINGS_HELP`, worded "Shows"), the action row
+  (Open all new · Mark all done · Clear filters, then the result with its Undo), the
+  count line (`#url-summary`, `postingsSummary`:
+  "16 postings", "4 postings match"), then the rows. **One code path draws both
+  panels**: `FilterPanel` (`{prefix, get, put, redraw}`, `POSTINGS_PANEL` over
+  `postingsFilter`, `CLEANUP_PANEL` over `cleanupFilter`, both a `CleanupFilter`
+  matched by `cleanupMatches`) with `renderFilterPanel` (`renderStatusChips`,
+  `renderSiteChips`, `renderBatchSelect`, `renderAddedRange`), `initFilterPanel`,
+  `filterIsSet` and `clearFilterPanel` — a change to one view's filters is a change to
+  both. **Open all new**
+  (`openAllUrls` in `shared/batches.ts`) opens the `new` postings the list shows — the
+  Batch picked, or every batch — never the batch a queue is running (the queue opens
+  those), worded as Clean up's Remove ("Open 5 new postings"), disabled when there are
+  none; each in a tab of
+  its own, without a queue (no slots) — but **closing one finishes its posting**, as a
+  queue tab's close does (`openedTabs` in `chrome.storage.session`, beside `queueTabs`;
+  `onTabClosed`; `settings.openedTabsFinish`, on, read only by `finishesOpenedTabs`).
+  **Mark all done** marks every `new` posting the list shows `done` (`markDone` in
+  `jobUrls.ts`) — the running batch's too: the queue skips a done posting. **Past ten
+  either asks first** (`asksFirst`, `CONFIRM_ABOVE` in `batches.ts`; `#postings-confirm`,
+  a `.confirm.calm` — accent, not the warning red, because nothing is removed — its
+  count following the list while open; Cancel or Escape gives the focus back to the
+  button); ten or fewer acts on the press. **Both have an Undo** (`#postings-result`,
+  held like `#add-result`): Mark's sets each back with `unfinish`; Open's is
+  `MSG.UNDO_OPEN` → `undoOpen` — it stops a run still staggering, **unmaps first** (Stop's
+  pattern, so the close finishes nothing), closes the tabs still open, and `unfinish`es
+  what a closed one finished. `OPEN_URLS` answers at once with the run's `since`, which
+  the Undo names: `unfinish` reaches only a `done` logged at or after it. Words:
+  `openNewText`, `markDoneText`, `postingsConfirmText`, `postingsResultText`,
+  `postingsUndoneText` in labels.ts. **Removing
+  postings is Clean up's alone** — there is no Remove stale or Clear all (December
+  2026: Clean up does both, with a preview, a confirm and an Undo; and removing done
+  postings loses what keeps a finished link from being added again as new) — see
+  Stale, under Job-URL database. **A row carries
   no status tag** (the filters say it): its small line does — `postingLine`, "added
-  Dec 5 · done Dec 6 · earlier batch". **Clean up**
+  yesterday · done today · earlier batch", in relative days as Clean up's rows are; its
+  own status select and Remove trail it. **Clean up**
   (`#cleanup-section`, `shared/cleanup.ts` pure) removes a slice of the queue: Status
   (Any · New · Done · Stale, each counted against the other filters), **Link has**
   (any comma-separated term, anywhere in the decoded, folded URL — the top sites are
@@ -1181,12 +1221,11 @@ runs it only resizes.
 **A batch's state is shown, never stored** (`batchState`, pure: `running` — the
 active session's batch — `started` "In progress", `fresh` "Not started", `finished`
 — nothing waiting — and `stale`, finished and older than the stale line;
-`BATCH_STATE_TEXT` words them). The batch cards draw an open batch as a paper card
-with a `.cf-batch-dot` (filled / half / ring), its tally, a `.cf-bar` and its counts,
-the running one first; the finished and stale ones fold under "Finished batches" as
-quiet dashed lines with an icon dot (`.cf-dot.ok` / `.cf-dot.idle`) — shape *and*
-word, never colour alone. Clean up's Batch list groups the same split in
-`<optgroup>`s, the state in each option's words (`batchOptionText`).
+`BATCH_STATE_TEXT` words them). The Batch lists of Postings and Clean up
+(`renderBatchSelect`) name them all, grouping the open — the running one first — and
+the finished in `<optgroup>`s, the state in each option's words (`batchOptionText`).
+There are no batch cards: the session panel and the queue blocks carry the running
+batch's progress.
 
 **Progress is the batch's, not the database's.** `batchProgress(list, inFlight,
 batch)` counts the batch's own postings — waiting, open, done. A batch stopped at
@@ -1236,7 +1275,10 @@ Undo: each posting's own previous status, logged `RESTORE_GAP_MS` (1ms) after it
 tombstone — exactly, so `lastAddedAt` knows a `new` that close behind a `deleted` for
 an Undo, not a re-add, and the posting keeps its place and its batch (a hand cannot
 re-add that fast; a posting whose last event is no longer that tombstone is left
-alone),
+alone), `markDone` moves many `new` postings to `done` in one pass, and `unfinish`
+is the Undo of a bulk finish (Mark all done, or the tabs Open all new opened and the
+user closed): a `new` logged `RESTORE_GAP_MS` after a `done` at or after `since`, which
+`isRestore` also knows for an Undo (same place, same batch),
 `jobUrlStats` aggregates for the dashboard. `urlImport.ts`
 extracts/normalizes/dedupes URLs from a pasted text blob.
 
@@ -1272,8 +1314,8 @@ and no timer assigns anything; before any queue has run nothing is stale.
 `staleBefore` is the one reader of `settings.markStalePostings` (off: no line).
 When a posting was finished is
 `finishedAt`: its latest move into `done`, passing over a `done` logged straight
-after a `deleted` — that is an Undo of a removal, not a finish, so Remove stale's
-Undo brings postings back stale and a restored row does not read "done today".
+after a `deleted` — that is an Undo of a removal, not a finish, so Clean up's
+Undo brings stale postings back stale and a restored row does not read "done today".
 
 ### Syncing
 Two browser profiles on different Google accounts, one state: **everything**,
@@ -1326,7 +1368,7 @@ compare-and-swap retry safe: a lost race is repaired by merging again.
 Things that follow, each with a test:
 
 - **Deletion is a tombstone, never a splice**: a `'deleted'` log event for a
-  posting (`deleteUrl` — including Clear all), a `null` unit for everything else.
+  posting (`deleteUrls` — Clean up's Remove), a `null` unit for everything else.
   A union can only grow, so a spliced entry returns on the next sync. Both kinds
   of tombstone are pruned after 90 days at the storage edge (`pruneTombstones`,
   `pruneUnits`), never in the merge, which must not depend on `now`.
@@ -1508,8 +1550,10 @@ deep-links there rather than carrying a copy, and `CONCEPT_HELP.syncClient` says
   only ever the user's word. Stale is a *view* of done (`jobView`), never stored. On a posting already done the card and its pill retire Next
   (`aria-disabled`, never the `disabled` property, so the press can still explain
   itself) and `nextPosting` refuses.
-- **Closing a queue tab only ever moves `new` → `done`** (`finishOnClose`). A
-  child tab finishes nothing. **Stop finishes nothing**: it unmaps the queue's tabs
+- **Closing a queue tab only ever moves `new` → `done`** (`finishOnClose`) — and so
+  does closing a tab Postings → Open all new opened (`openedTabsFinish`). A
+  child tab finishes nothing. **An Undo that closes tabs unmaps them first**
+  (`undoOpen`), like Stop, so its close finishes nothing. **Stop finishes nothing**: it unmaps the queue's tabs
   before closing them, and their postings stay `new`.
 - **Everything syncs except `LOCAL_SETTINGS` and the OAuth client/tokens**, and
   every synced thing is listed in the Sync tab's "What syncs", rendered from the

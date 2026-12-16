@@ -83,6 +83,10 @@ async function bootPage(name: 'popup' | 'options'): Promise<void> {
     // The Postings view: All · New · Done · Stale chips, the Stale tile, Remove
     // stale, the batch cards above the chips (all five states with &queue=running).
     postings: 'queue&at=postings-section',
+    // Open all new past ten: the confirm with its count; and one press done, the
+    // "Opened n postings" line with its Undo (hover it to keep it).
+    'postings-confirm': 'queue&at=postings-section',
+    'postings-result': 'queue&at=postings-section',
     // The Queue view: Start's batch picker in the session panel, and Add to.
     batches: 'queue&at=urls-section',
     'add-to': 'queue&at=import-section',
@@ -142,6 +146,25 @@ async function bootPage(name: 'popup' | 'options'): Promise<void> {
       if (!document.body.dataset.ready) return;
       obs.disconnect();
       clean();
+    }).observe(document.body, { attributes: true, attributeFilter: ['data-ready'] });
+  }
+
+  // Postings → Open all new pressed: past ten it asks (`postings-confirm`); the
+  // answer given, the result line with its Undo (`postings-result`).
+  if (state === 'postings-confirm' || state === 'postings-result') {
+    const press = () => {
+      document.getElementById('open-new')?.click();
+      if (state !== 'postings-result') return;
+      // The press reads storage before it asks; answer once the confirm is up.
+      setTimeout(() => {
+        if (!document.getElementById('postings-confirm')?.hidden) document.getElementById('postings-really')?.click();
+      }, 100);
+    };
+    if (document.body.dataset.ready) press();
+    else new MutationObserver((_, obs) => {
+      if (!document.body.dataset.ready) return;
+      obs.disconnect();
+      press();
     }).observe(document.body, { attributes: true, attributeFilter: ['data-ready'] });
   }
 
